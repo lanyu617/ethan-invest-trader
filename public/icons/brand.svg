@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="background" x1="64" y1="0" x2="448" y2="512" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#303854"/>
+      <stop offset="1" stop-color="#1C2239"/>
+    </linearGradient>
+    <linearGradient id="upper" x1="124" y1="307" x2="320" y2="128" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#63A9C4"/>
+      <stop offset="1" stop-color="#D5FAFF"/>
+    </linearGradient>
+    <linearGradient id="lower" x1="388" y1="205" x2="192" y2="384" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9BF1FF"/>
+      <stop offset="1" stop-color="#5489B2"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#background)"/>
+  <path d="M256 112 360 172 320 196 256 160 164 213V283L124 307V190Z" fill="url(#upper)"/>
+  <path d="M256 400 152 340 192 316 256 352 348 299V229L388 205V322Z" fill="url(#lower)"/>
+  <path d="M192 281 286 227 320 247 226 301Z" fill="#9BF1FF"/>
+</svg>

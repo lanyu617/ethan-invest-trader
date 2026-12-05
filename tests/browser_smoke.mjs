@@ -25,7 +25,7 @@ try{
  await page.locator('[name=username]').fill('test-owner');await page.locator('[name=password]').fill('wrong');await page.locator('#login-form [type=submit]').click();await page.waitForFunction(()=>document.querySelector('#login-error')?.textContent.includes('不正确'));
  await login(page);
  console.log('PASS: login and authentication boundary');
- for(const width of [320,390,430]){await page.setViewportSize({width,height:844});for(const tab of ['decision','holdings','review','settings']){await page.locator(`.bottom-nav [data-action="nav-${tab}"]`).click();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));}}
+ for(const width of [320,390,393,430]){await page.setViewportSize({width,height:width===393?852:844});for(const tab of ['decision','holdings','review','settings']){await page.locator(`.bottom-nav [data-action="nav-${tab}"]`).click();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));}}
  await page.locator('.bottom-nav [data-action="nav-holdings"]').click();await page.locator('[data-action="record-trade"]').click();
  for(const [name,value] of Object.entries({shares:'60',price:'55',fee:'0'}))await page.locator(`[name=${name}]`).fill(value);
  await page.locator('[name=at]').fill('2026-01-05T22:30:00');await page.locator('#ledger-form [type=submit]').click();await page.waitForSelector('#sheet',{state:'hidden'});

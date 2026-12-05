@@ -13,6 +13,7 @@ import { Transactions } from './portfolio/transactions';
 import { Performance } from './portfolio/performance';
 import { Quote } from './portfolio/shared';
 import { Settings } from './settings';
+import { BrandMark } from './brand-mark';
 
 type Page = 'decision' | 'holdings' | 'review' | 'settings';
 type Dialog = { kind: 'trade'; id?: string } | { kind: 'mark' | 'strategy' | 'analysis' | 'notifications' | 'privacy' | 'install' | 'reset' } | { kind: 'delete'; id: string } | { kind: 'restore'; state: AppState; legacy?: boolean };
@@ -20,7 +21,7 @@ const tabs: [Page, string, string][] = [['decision', 'compass', '总览'], ['hol
 
 export function Workspace() {
   const model = useWorkspace(); const pwa = usePwa();
-  if (model.loading) return <main id="main" className="loading-shell"><span className="brand-mark">E</span><h1>ETHAN</h1><p>正在连接工作台…</p></main>;
+  if (model.loading) return <main id="main" className="loading-shell"><BrandMark/><h1>ETHAN</h1><p>正在连接工作台…</p></main>;
   return <>{pwa.waiting && <div className="update-banner">发现新版本 <button className="text-button" onClick={pwa.update}>立即更新</button></div>}{model.user ? <PrivateWorkspace model={model} pwa={pwa}/> : <Login message={model.message} onLogin={model.login}/>}</>;
 }
 function PrivateWorkspace({ model, pwa }: { model: WorkspaceModel; pwa: ReturnType<typeof usePwa> }) {
@@ -72,7 +73,7 @@ function PrivateWorkspace({ model, pwa }: { model: WorkspaceModel; pwa: ReturnTy
       case 'install': modal = wrap('添加到主屏幕', '在手机浏览器中打开。', <><div className="note-box"><h3>iPhone / iPad</h3><p>Safari → 分享 → 添加到主屏幕。</p></div><div className="note-box"><h3>Android</h3><p>Chrome → 菜单 → 安装应用。</p></div></>); break;
     }
   }
-  return <div className="app-shell"><header className="app-header"><div className="brand"><div className="brand-mark" aria-hidden="true">E</div><div className="brand-text"><strong>ETHAN</strong><small>INVEST TRADER</small></div></div><div className="header-actions"><button className="icon-button" data-action="mask" aria-label={model.state.preferences.mask ? '显示金额' : '隐藏金额'} disabled={model.saving} onClick={() => onAction('mask')}><Icon name={model.state.preferences.mask ? 'eyeoff' : 'eye'}/></button><button className="icon-button" data-action="notifications" aria-label="通知状态" onClick={() => onAction('notifications')}><Icon name="bell"/></button></div></header>
+  return <div className="app-shell"><header className="app-header"><div className="brand"><BrandMark/><div className="brand-text"><strong>ETHAN</strong><small>INVEST TRADER</small></div></div><div className="header-actions"><button className="icon-button" data-action="mask" aria-label={model.state.preferences.mask ? '显示金额' : '隐藏金额'} disabled={model.saving} onClick={() => onAction('mask')}><Icon name={model.state.preferences.mask ? 'eyeoff' : 'eye'}/></button><button className="icon-button" data-action="notifications" aria-label="通知状态" onClick={() => onAction('notifications')}><Icon name="bell"/></button></div></header>
     <main id="main"><div id="network-status" className={`offline-bar ${pwa.online ? 'hidden' : ''}`}>当前离线 · 恢复网络后才能保存</div>
       {page === 'decision' && <Overview {...props} quote={quote}/>}{page === 'holdings' && <Transactions {...props}/>}{page === 'review' && <Performance {...props} quote={quote} saving={model.saving} onSaveNote={note => run(async () => { await model.save(draft => { draft.reviewNote = note; }); notify('笔记已保存。'); })}/>}{page === 'settings' && <Settings model={model} onAction={onAction}/>}
     </main><nav className="bottom-nav" aria-label="主导航">{tabs.map(([key, icon, label]) => <button key={key} className={`nav-item ${key === page ? 'active' : ''}`} data-action={`nav-${key}`} aria-current={key === page ? 'page' : undefined} disabled={model.saving} onClick={() => { setPage(key); window.scrollTo({ top: 0 }); }}><span className="nav-icon"><Icon name={icon} size={21}/></span><span>{label}</span></button>)}</nav>

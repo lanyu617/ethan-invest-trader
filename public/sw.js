@@ -1,7 +1,7 @@
 /* Only cache public offline resources. Never cache Next HTML, RSC, API or credentials. */
-const CACHE_NAME = 'ethan-trader-shell-0.4.0';
+const CACHE_NAME = 'ethan-trader-shell-0.4.3';
 const ROOT = new URL('./', self.location.href);
-const FILES = ['./offline.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png', './icons/apple-touch-icon.png'].map(path => new URL(path, ROOT).href);
+const FILES = ['./offline.html', './manifest.webmanifest', './icons/brand.svg?v=3', './icons/icon-192.png?v=3', './icons/icon-512.png?v=3', './icons/maskable-512.png?v=3', './icons/apple-touch-icon.png?v=3'].map(path => new URL(path, ROOT).href);
 const ALLOWED = new Set(FILES);
 self.addEventListener('install', event => { event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(FILES))); });
 self.addEventListener('activate', event => { event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('ethan-trader-shell-') && k !== CACHE_NAME).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
