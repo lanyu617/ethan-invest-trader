@@ -66,6 +66,8 @@ npm run dev
 
 Vercel 不配置 `LOCAL_DEV`、`LOCAL_DATA_FILE`。不要为密钥添加 `NEXT_PUBLIC_` 等公开前缀。`.env.local` 不会通过 Git 自动同步到 Vercel。
 
+若登录提示「登录配置有误」，按提示中的变量名检查 Production 配置，保存后重新部署。提示只包含变量名和格式要求，不包含配置值。`APP_PASSWORD_HASH` 必须是完整的 scrypt 哈希；服务端兼容复制时保留的 `\$`、外层引号和首尾空白，但无法恢复已丢失的哈希内容。`APP_SESSION_SECRET` 至少 64 个字符，`APP_ORIGIN` 必须是实际使用的 HTTPS 域名。
+
 保持现有域名、数据库和环境变量，可继续使用原账号、云端记录及未过期会话。预览环境若需登录，应单独配置准确域名，建议使用独立数据库。
 
 `npm start` 运行生产构建，生产配置必须使用 HTTPS `APP_ORIGIN` 及云端数据库；本地文件存储仅供 `npm run dev` 使用。
