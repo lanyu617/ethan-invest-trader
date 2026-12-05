@@ -1,4 +1,5 @@
-/** Pure ledger helpers. No brokerage, market-data, AI or network calls. */
+import {validateEntries, book, type Entry, type Mark} from './portfolio';
+/** Legacy snapshot compatibility and authenticated portfolio state. */
 export type Mode = 'demo' | 'manual';
 export type OrderStatus = 'none' | 'yes' | 'unknown';
 export interface Account {
@@ -31,27 +32,23 @@ export interface TradeRecord extends TradeInput {
 }
 export interface AuditEvent { id: string; type: string; at: string; description: string }
 export interface AppState {
+  ledger?: Entry[];
+  valuationMarks?: Mark[];
+  ledgerSplits?: {at:string;ratio:number}[];
   schema: 1; mode: Mode; account: Account | null;
   strategy: Strategy; trades: TradeRecord[]; events: AuditEvent[];
   preferences: { mask: boolean; quiet: boolean };
+  reviewNote?: string;
 }
 export const DEFAULT_STRATEGY: Strategy = {
   version: 1, lookbackDays: 20, entryDipPct: 5, tranches: 5,
   spacingPct: 5, takeProfitPct: 4, budget: 5000, reserve: 2000,
 };
 export function freshState(): AppState {
-  return { schema: 1, mode: 'demo', account: null,
+  return { schema: 1, mode: 'manual', account: null, ledger:[],
     strategy: {...DEFAULT_STRATEGY}, trades: [], events: [],
     preferences: {mask: false, quiet: false} };
 }
-export function demoAccount(): Account {
-  return {shares: 60, avgCost: 55.6, cashTotal: 8000, settledCash: 6000,
-    costSource: 'fills', orders: 'none', orderNote: '', anchorPrice: 59,
-    filledTranches: 2, firstBuyDate: '2026-01-05',
-    verifiedAt: '2026-01-06T12:00:00.000Z', updatedAt: '2026-01-06T12:00:00.000Z', source: 'confirmed'};
-}
-export const cents = (x: number): number => Math.round((x + Number.EPSILON) * 100) / 100;
-export const precision = (x: number): number => Math.round(x * 1e6) / 1e6;
 export function finiteNumber(x: unknown, min=0, max=1e9): x is number {
   return typeof x === 'number' && Number.isFinite(x) && x >= min && x <= max;
 }
@@ -87,52 +84,6 @@ export function validateStrategy(s: Strategy): string | null {
   if (!finiteNumber(s.budget,1,1e9) || !finiteNumber(s.reserve,0,1e9)) return '请输入有效的本轮预算和保留现金。';
   return null;
 }
-export function ladder(s: Strategy, anchor: number | null): {index:number; price:number|null; budget:number}[] {
-  return Array.from({length:s.tranches}, (_, i) => ({index:i+1,
-    price:anchor === null ? null : cents(anchor * (1-i*s.spacingPct/100)),
-    budget:cents(s.budget/s.tranches)}));
-}
-export function takeProfit(a: Account | null, s: Strategy): number | null {
-  return a && a.shares > 0 && a.avgCost !== null ? cents(a.avgCost*(1+s.takeProfitPct/100)) : null;
-}
-export function applyTrade(a: Account, t: TradeInput, existing: TradeRecord[] = [], now = new Date().toISOString()): TradeRecord {
-  const err = validateAccount(a); if (err) throw new Error(err);
-  if (!t.id || existing.some(r => r.id === t.id)) throw new Error('这条成交已记录，未重复计账。');
-  if (!['buy','sell'].includes(t.side)) throw new Error('成交方向无效。');
-  if (!finiteNumber(t.shares,0.000001,1e7) || !finiteNumber(t.price,0.000001,1e7)) throw new Error('成交股数与均价必须大于零。');
-  if (t.fee !== null && !finiteNumber(t.fee,0,1e7)) throw new Error('费用必须为非负数字或留空。');
-  if (!validDate(t.at) || Date.parse(t.at)>Date.parse(now)+60_000) throw new Error('实际成交时间无效，不能记录未来成交。');
-  if (Date.parse(t.at) < Date.parse(a.updatedAt)) throw new Error('这笔成交早于当前快照，可能已包含在持仓中。请用账户核对纠错，不要重复加入历史成交。');
-  if (typeof t.note !== 'string' || t.note.length > 1000) throw new Error('成交备注最多 1,000 字。');
-  if (t.tranche !== null && (!Number.isInteger(t.tranche) || !finiteNumber(t.tranche,1,20))) throw new Error('档位无效。');
-  const after: Account = {...a, source:'calculated', updatedAt:t.at};
-  const fee = t.fee ?? 0; const gross = cents(t.shares*t.price);
-  const warnings: string[] = []; let realized: number | null = null;
-  if (t.fee===null) warnings.push('费用未知，结果暂未计完整费用');
-  if (a.orders !== 'none') warnings.push('挂单信息需要重新核对');
-  if (t.side==='buy') {
-    const payment = cents(gross+fee);
-    if (a.cashTotal!==null && payment > a.cashTotal+0.001) throw new Error('成交金额超过记录的现金总额。请先核实是否有资金转入或账户漏记，再记录成交。');
-    after.shares=precision(a.shares+t.shares);
-    after.avgCost=a.shares===0 ? precision(payment/t.shares) : a.avgCost===null ? null : precision((a.shares*a.avgCost+payment)/after.shares);
-    after.cashTotal=a.cashTotal===null ? null : cents(a.cashTotal-payment);
-    if (a.settledCash!==null && a.settledCash>=payment) after.settledCash=cents(a.settledCash-payment);
-    else { after.settledCash=null; warnings.push('已结算资金来源不足或未知，需要到 Schwab 核对'); }
-    if (a.shares===0) {after.anchorPrice=t.price; after.firstBuyDate=new Date(Date.parse(t.at)+8*3600_000).toISOString().slice(0,10);}
-    after.filledTranches=t.tranche ?? (a.shares===0 ? 1 : null);
-  } else {
-    if (t.shares > a.shares+0.0000001) throw new Error('卖出股数超过本策略持仓。请先核实长期仓位归属或遗漏记录。');
-    if (fee>gross) throw new Error('费用超过成交金额，请核对输入。');
-    after.shares=precision(a.shares-t.shares);
-    after.cashTotal=a.cashTotal===null ? null : cents(a.cashTotal+gross-fee);
-    // Do not automatically add sale proceeds to settled cash (no settlement calendar integration).
-    if (a.avgCost!==null) realized=cents(gross-fee-t.shares*a.avgCost);
-    warnings.push('卖出款未自动计入已结算金额，请结算后核对');
-    if (after.shares===0) {after.avgCost=null; after.anchorPrice=null; after.filledTranches=0; after.firstBuyDate='';}
-  }
-  return {...t,recordedAt:now, realized, feeUnknown:t.fee===null,
-    warning:warnings.join('；'), before:{...a}, after};
-}
 export function decodeState(text: string): AppState {
   if (text.length>5_000_000) throw new Error('文件过大，最多支持 5 MB 的本机备份。');
   const x = JSON.parse(text) as AppState;
@@ -149,6 +100,10 @@ export function decodeState(text: string): AppState {
     if(!e || typeof e.id!=='string' || typeof e.type!=='string' || !validDate(e.at) || typeof e.description!=='string' || e.description.length>4000) throw new Error('备份中的事件记录无效。');
   }
   if(!x.preferences || typeof x.preferences.mask!=='boolean' || typeof x.preferences.quiet!=='boolean') throw new Error('备份偏好设置无效。');
+  if(x.reviewNote!==undefined&&(typeof x.reviewNote!=='string'||x.reviewNote.length>20000))throw new Error('复盘笔记最多 20,000 字。');
+  if(x.ledgerSplits!==undefined&&(!Array.isArray(x.ledgerSplits)||x.ledgerSplits.length>1000||x.ledgerSplits.some(s=>!s||!validDate(s.at)||!finiteNumber(s.ratio,0.000001,1e6))))throw new Error('拆股事件格式无效。');
+  if(x.valuationMarks!==undefined&&(!Array.isArray(x.valuationMarks)||x.valuationMarks.length>10000||x.valuationMarks.some(m=>!m||!validDate(m.at)||Date.parse(m.at)>Date.now()+60000||!finiteNumber(m.price,0.000001,1e9))))throw new Error('估值记录无效。');
+  if(x.ledger!==undefined)book(validateEntries(x.ledger),{price:0,at:'',source:'',marks:[],splits:x.ledgerSplits??[]});
   // Whitelist top-level fields, discard unrelated imported fields.
-  return {schema:1,mode:x.mode,account:x.account,strategy:x.strategy,trades:x.trades,events:x.events,preferences:x.preferences};
+  return {schema:1,mode:'manual',account:x.account,strategy:x.strategy,trades:x.trades,events:x.events,preferences:x.preferences,...(x.valuationMarks===undefined?{}:{valuationMarks:x.valuationMarks}),...(x.ledgerSplits===undefined?{}:{ledgerSplits:x.ledgerSplits}),...(x.ledger===undefined?{}:{ledger:validateEntries(x.ledger)}),...(x.reviewNote===undefined?{}:{reviewNote:x.reviewNote})};
 }

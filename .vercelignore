@@ -1,0 +1,16 @@
+.env*
+.local-data/
+*.backup.json
+docs/
+tests/
+coverage/
+test-results/
+playwright-report/
+*.log
+backups/
+*.dump
+*.sql.gz
+*.pem
+*.key
+*.p12
+*.pfx

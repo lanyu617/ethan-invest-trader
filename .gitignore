@@ -1,6 +1,26 @@
 node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
 .vercel/
 .env*
 !.env.example
 .DS_Store
 *.backup.json
+.local-data/
+
+# Generated reports and local diagnostics
+docs/test-evidence/
+coverage/
+test-results/
+playwright-report/
+*.log
+
+# Private exports and credentials
+backups/
+*.dump
+*.sql.gz
+*.pem
+*.key
+*.p12
+*.pfx

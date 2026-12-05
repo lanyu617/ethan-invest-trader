@@ -1,0 +1,54 @@
+'use client';
+import { useRef, useState, type ReactNode } from 'react';
+import { validateStrategy, type AppState, type Strategy } from '../core';
+import { validateEntries, type Entry } from '../portfolio';
+import type { WorkspaceModel } from '../hooks/use-workspace';
+import { errorMessage } from '../lib/client-api';
+import { localBeijing, parseBeijing } from '../lib/format';
+import { Button, Field } from './ui';
+
+function numeric(data: FormData, name: string) {
+  const n = Number(String(data.get(name) ?? '').trim());
+  if (!Number.isFinite(n)) throw new Error('请输入有效数字。'); return n;
+}
+export function SaveForm({ id, onSave, children, label = '保存', onCancel }: { id: string; onSave: (data: FormData) => Promise<void>; children?: ReactNode; label?: string; onCancel?: () => void }) {
+  const [pending, setPending] = useState(false); const [error, setError] = useState(''); const inFlight = useRef(false);
+  return <form id={id} onSubmit={async event => {
+    event.preventDefault(); if (inFlight.current) return; const fields = new FormData(event.currentTarget);
+    inFlight.current = true; setPending(true); setError('');
+    try { await onSave(fields); } catch (e) { setError(errorMessage(e)); } finally { inFlight.current = false; setPending(false); }
+  }}><fieldset disabled={pending}>{children}<div id="form-error" className={`form-error ${error ? '' : 'hidden'}`} role="alert">{error}</div><div className="form-actions">{onCancel && <Button kind="secondary" action="close-modal" onClick={onCancel}>取消</Button>}<Button type="submit" id={id === 'confirm-form' ? 'confirm-action' : undefined}>{pending ? '保存中…' : label}</Button></div></fieldset></form>;
+}
+interface FormProps { model: WorkspaceModel; onDone: () => void; onCancel: () => void }
+export function TradeForm({ model, id, onDone, onCancel }: FormProps & { id?: string }) {
+  const t = model.state.ledger?.find(entry => entry.id === id);
+  const [recordId] = useState(() => t?.id ?? crypto.randomUUID());
+  const [kind, setKind] = useState<Entry['kind']>(t?.kind ?? 'buy');
+  return <SaveForm id="ledger-form" label="保存记录" onCancel={onCancel} onSave={async data => {
+    const entry: Entry = { id: recordId, kind: data.get('kind') as Entry['kind'], price: numeric(data, 'price'), shares: numeric(data, 'shares'), fee: numeric(data, 'fee'), at: parseBeijing(String(data.get('at'))), note: String(data.get('note') ?? '') };
+    await model.save(draft => { draft.ledger = validateEntries([...(draft.ledger ?? []).filter(e => e.id !== recordId), entry]); }); onDone();
+  }}>
+    <label className="field"><span>记录类型</span><select name="kind" value={kind} onChange={e => setKind(e.target.value as Entry['kind'])}><option value="buy">买入</option><option value="sell">卖出</option><option value="dividend">分红到账</option><option value="split">手动拆股</option></select></label>
+    <div className="form-grid"><Field name="price" label={kind === 'dividend' ? '税前分红 / USD' : kind === 'split' ? '拆后份数' : '成交价 / USD'} defaultValue={t?.price ?? ''} required/><Field name="shares" label={kind === 'split' ? '拆前份数' : '数量 / 股'} defaultValue={t?.shares ?? ''} required={kind !== 'dividend'}/><Field name="fee" label="费用 / USD" defaultValue={t?.fee ?? 0}/></div>
+    <Field name="at" label="成交时间（北京时间）" type="datetime-local" defaultValue={t ? localBeijing(new Date(t.at)) : localBeijing()} required/>
+    <Field name="note" label="备注" type="text" maxLength={1000} defaultValue={t?.note ?? ''} placeholder="可留空"/>
+    <details><summary>分红与拆股怎么填</summary><p className="small">分红填税前总额与税费，数量可留空。拆股填拆后与拆前份数，例如 2 和 1。历史涉及拆股且行情不可用时请手动补录。</p></details>
+  </SaveForm>;
+}
+export function MarkForm({ model, onDone, onCancel }: FormProps) {
+  return <SaveForm id="mark-form" label="保存估值" onCancel={onCancel} onSave={async data => {
+    const mark = { price: numeric(data, 'price'), at: parseBeijing(String(data.get('at'))) };
+    await model.save(draft => { draft.valuationMarks = [...(draft.valuationMarks ?? []).filter(m => m.at !== mark.at), mark]; }); onDone();
+  }}><Field name="price" label="TQQQ 价格 / USD" defaultValue={model.market?.price ?? ''} required/><Field name="at" label="报价时间（北京时间）" type="datetime-local" defaultValue={localBeijing()} required/></SaveForm>;
+}
+export function StrategyForm({ model, onDone, onCancel }: FormProps) {
+  const fields: [keyof Omit<Strategy, 'version'>, string][] = [['lookbackDays', '历史观察窗口 / 交易日'], ['entryDipPct', '首次入场回撤 / %'], ['tranches', '最多买入档数'], ['spacingPct', '每档距首次价 / %'], ['takeProfitPct', '成本上止盈幅度 / %'], ['budget', '计划预算 / USD'], ['reserve', '保留现金 / USD']];
+  return <SaveForm id="strategy-form" label="保存参数" onCancel={onCancel} onSave={async data => {
+    await model.save((draft: AppState) => {
+      const next = { ...draft.strategy, version: draft.strategy.version + 1 }; fields.forEach(([key]) => { next[key] = numeric(data, key); });
+      const error = validateStrategy(next); if (error) throw new Error(error);
+      if ((draft.account?.filledTranches ?? 0) > next.tranches) throw new Error('新档数小于已执行档数。');
+      draft.strategy = next; draft.events.unshift({ id: crypto.randomUUID(), type: '策略参数更新', description: `研究参数 v${next.version}`, at: new Date().toISOString() });
+    }); onDone();
+  }}><p className="section-note">参数用于计划计算，不代表交易建议。</p><div className="form-grid">{fields.map(([name, label]) => <Field key={name} name={name} label={label} defaultValue={model.state.strategy[name]} required/>)}</div></SaveForm>;
+}

@@ -1,0 +1,82 @@
+'use client';
+import { useEffect, useRef, useState } from 'react';
+import { decodeState, freshState, type AppState } from '../core';
+import { LEGACY_KEY, useWorkspace, type WorkspaceModel } from '../hooks/use-workspace';
+import { usePwa } from '../hooks/use-pwa';
+import { errorMessage } from '../lib/client-api';
+import { Login } from './login';
+import { Modal } from './modal';
+import { Button, Icon } from './ui';
+import { MarkForm, SaveForm, StrategyForm, TradeForm } from './forms';
+import { Overview } from './portfolio/overview';
+import { Transactions } from './portfolio/transactions';
+import { Performance } from './portfolio/performance';
+import { Quote } from './portfolio/shared';
+import { Settings } from './settings';
+
+type Page = 'decision' | 'holdings' | 'review' | 'settings';
+type Dialog = { kind: 'trade'; id?: string } | { kind: 'mark' | 'strategy' | 'analysis' | 'notifications' | 'privacy' | 'install' | 'reset' } | { kind: 'delete'; id: string } | { kind: 'restore'; state: AppState; legacy?: boolean };
+const tabs: [Page, string, string][] = [['decision', 'compass', '总览'], ['holdings', 'wallet', '成交'], ['review', 'chart', '收益'], ['settings', 'settings', '设置']];
+
+export function Workspace() {
+  const model = useWorkspace(); const pwa = usePwa();
+  if (model.loading) return <main id="main" className="loading-shell"><span className="brand-mark">E</span><h1>ETHAN</h1><p>正在连接工作台…</p></main>;
+  return <>{pwa.waiting && <div className="update-banner">发现新版本 <button className="text-button" onClick={pwa.update}>立即更新</button></div>}{model.user ? <PrivateWorkspace model={model} pwa={pwa}/> : <Login message={model.message} onLogin={model.login}/>}</>;
+}
+function PrivateWorkspace({ model, pwa }: { model: WorkspaceModel; pwa: ReturnType<typeof usePwa> }) {
+  const [page, setPage] = useState<Page>('decision'); const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [toast, setToast] = useState(''); const timer = useRef<ReturnType<typeof setTimeout> | null>(null); const fileInput = useRef<HTMLInputElement>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const notify = (text: string) => { if (timer.current) clearTimeout(timer.current); setToast(text); timer.current = setTimeout(() => setToast(''), 4500); };
+  const run = (task: () => Promise<unknown>) => { void task().catch(error => notify(errorMessage(error))); };
+  const close = () => { if (!model.saving) setDialog(null); };
+  const done = (message = '已保存。') => { setDialog(null); notify(message); };
+  const exportBackup = () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(model.state, null, 2)], { type: 'application/json' }));
+    const a = document.createElement('a'); a.href = url; a.download = `ETHAN_TRADER_${new Date().toISOString().slice(0, 10)}.backup.json`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 3000); notify('备份已导出。');
+  };
+  const onAction = (action: string) => {
+    if (model.saving) { notify('正在保存，请稍候。'); return; }
+    if (action.startsWith('ledger-edit:')) { setDialog({ kind: 'trade', id: action.slice(12) }); return; }
+    if (action.startsWith('ledger-delete:')) { setDialog({ kind: 'delete', id: action.slice(14) }); return; }
+    switch (action) {
+      case 'record-trade': setDialog({ kind: 'trade' }); break;
+      case 'manual-price': setDialog({ kind: 'mark' }); break;
+      case 'market-refresh': run(model.refreshMarket); break;
+      case 'mask': run(() => model.save(draft => { draft.preferences.mask = !draft.preferences.mask; })); break;
+      case 'logout': run(model.logout); break;
+      case 'reload-cloud': run(async () => { await model.load(); notify('已重新载入。'); }); break;
+      case 'export': exportBackup(); break;
+      case 'import': fileInput.current?.click(); break;
+      case 'import-legacy': try { const raw = localStorage.getItem(LEGACY_KEY); if (!raw) throw new Error('未找到旧版记录。'); setDialog({ kind: 'restore', state: decodeState(raw), legacy: true }); } catch (error) { notify(errorMessage(error)); } break;
+      case 'install': run(async () => { if (!await pwa.install()) setDialog({ kind: 'install' }); }); break;
+      case 'analysis': case 'notifications': case 'privacy': case 'strategy': case 'reset': setDialog({ kind: action }); break;
+    }
+  };
+  const quote = <Quote market={model.market} masked={model.state.preferences.mask} error={model.marketError} refreshing={model.refreshing} onAction={onAction}/>;
+  const props = { state: model.state, market: model.market, onAction };
+  let modal: React.ReactNode = null;
+  if (dialog) {
+    const wrap = (title: string, subtitle: string, content: React.ReactNode) => <Modal key={dialog.kind + ('id' in dialog ? dialog.id ?? '' : '')} title={title} subtitle={subtitle} onClose={close} busy={model.saving}>{content}</Modal>;
+    const formProps = { model, onCancel: close, onDone: () => done() };
+    switch (dialog.kind) {
+      case 'trade': modal = wrap(dialog.id ? '编辑记录' : '录入成交', '美元 · 北京时间', <TradeForm {...formProps} id={dialog.id} onDone={() => { done('记录已保存，持仓已重算。'); setPage('holdings'); }}/>); break;
+      case 'mark': modal = wrap('更新估值', '填写券商报价及对应时间。', <MarkForm {...formProps}/>); break;
+      case 'strategy': modal = wrap('策略参数', '设置预算与分批计划。', <StrategyForm {...formProps}/>); break;
+      case 'delete': modal = wrap('删除这条记录？', '删除后将重算后续持仓与收益。', <SaveForm id="delete-form" label="确认删除" onCancel={close} onSave={async () => { await model.save(draft => { draft.ledger = (draft.ledger ?? []).filter(t => t.id !== dialog.id); }); done('记录已删除。'); }}/>); break;
+      case 'restore': modal = wrap(dialog.legacy ? '导入旧版记录？' : '恢复这份备份？', '将覆盖云端记录，请先导出备份。', <SaveForm id="restore-form" label={dialog.legacy ? '确认导入' : '确认恢复'} onCancel={close} onSave={async () => { await model.save(dialog.state); done('已恢复到云端，请核对记录。'); setPage('holdings'); }}><p>{dialog.state.ledger?.length ?? dialog.state.trades.length} 条成交记录</p></SaveForm>); break;
+      case 'reset': modal = wrap('清空云端记录？', '不可撤销，请先导出备份。', <><Button kind="secondary full" onClick={exportBackup}>先导出备份</Button><SaveForm id="reset-form" label="确认清空" onCancel={close} onSave={async () => { await model.save(freshState()); done('云端记录已清空。'); setPage('decision'); }}/></>); break;
+      case 'analysis': modal = wrap('AI 持仓分析', '即将上线', <p>这里将分析当前持仓与下一次买入计划。</p>); break;
+      case 'notifications': modal = wrap('通知', '尚未启用', <p>暂不支持行情监控、后台任务与推送提醒。</p>); break;
+      case 'privacy': modal = wrap('数据与隐私', '私人账户 · 云端保存', <><div className="note-box"><h3>记录与备份</h3><p>登录后才能读取或修改记录。可随时导出备份，退出登录会清除页面中的数据。</p></div><div className="note-box"><h3>服务状态</h3><p>未连接券商或 AI，不自动下单。</p></div></>); break;
+      case 'install': modal = wrap('添加到主屏幕', '在手机浏览器中打开。', <><div className="note-box"><h3>iPhone / iPad</h3><p>Safari → 分享 → 添加到主屏幕。</p></div><div className="note-box"><h3>Android</h3><p>Chrome → 菜单 → 安装应用。</p></div></>); break;
+    }
+  }
+  return <div className="app-shell"><header className="app-header"><div className="brand"><div className="brand-mark" aria-hidden="true">E</div><div className="brand-text"><strong>ETHAN</strong><small>INVEST TRADER</small></div></div><div className="header-actions"><button className="icon-button" data-action="mask" aria-label={model.state.preferences.mask ? '显示金额' : '隐藏金额'} disabled={model.saving} onClick={() => onAction('mask')}><Icon name={model.state.preferences.mask ? 'eyeoff' : 'eye'}/></button><button className="icon-button" data-action="notifications" aria-label="通知状态" onClick={() => onAction('notifications')}><Icon name="bell"/></button></div></header>
+    <main id="main"><div id="network-status" className={`offline-bar ${pwa.online ? 'hidden' : ''}`}>当前离线 · 恢复网络后才能保存</div>
+      {page === 'decision' && <Overview {...props} quote={quote}/>}{page === 'holdings' && <Transactions {...props}/>}{page === 'review' && <Performance {...props} quote={quote} saving={model.saving} onSaveNote={note => run(async () => { await model.save(draft => { draft.reviewNote = note; }); notify('笔记已保存。'); })}/>}{page === 'settings' && <Settings model={model} onAction={onAction}/>}
+    </main><nav className="bottom-nav" aria-label="主导航">{tabs.map(([key, icon, label]) => <button key={key} className={`nav-item ${key === page ? 'active' : ''}`} data-action={`nav-${key}`} aria-current={key === page ? 'page' : undefined} disabled={model.saving} onClick={() => { setPage(key); window.scrollTo({ top: 0 }); }}><span className="nav-icon"><Icon name={icon} size={21}/></span><span>{label}</span></button>)}</nav>
+    {modal}<div id="toast" className={`toast ${toast ? 'visible' : ''}`} role="status" aria-live="polite">{toast}</div>
+    <input type="file" id="backup-input" ref={fileInput} accept="application/json,.json" hidden onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (!file || model.saving) return; run(async () => { if (file.size > 4_000_000) throw new Error('备份超过 4 MB。'); setDialog({ kind: 'restore', state: decodeState(await file.text()) }); }); }}/>
+  </div>;
+}
