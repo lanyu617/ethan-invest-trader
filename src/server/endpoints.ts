@@ -3,6 +3,7 @@ import { store } from '../../server/store.mjs';
 import { market } from '../../server/market.mjs';
 import { HttpError } from '../../server/config.mjs';
 import { decodeState } from '../core';
+import { validSymbol, symbolOf, isCash, type Entry } from '../portfolio';
 import { body, endpoint, sameOrigin } from './http';
 const cookieRequest = (request: Request) => ({ headers: { cookie: request.headers.get('cookie') || '' } });
 const cookieResponse = (headers: Headers) => ({ setHeader: (key: string, value: string) => headers.set(key, value) });
@@ -34,5 +35,13 @@ export const stateEndpoint = endpoint(async (request, headers) => {
 export const marketEndpoint = endpoint(async (request) => {
   await session(cookieRequest(request));
   if (request.method !== 'GET') throw new HttpError(405, '不支持此操作。');
-  return market();
+  const saved=await store('state_get');
+  const symbols=[...new Set<string>((saved?.state?.ledger??[]).filter((e:Entry)=>!isCash(e.kind)).map((e:Entry)=>symbolOf(e)))].filter(s=>s!=='TQQQ'&&validSymbol(s));
+  if(symbols.length>20)throw new HttpError(400,'最多支持 20 只证券的行情。');
+  const results=await Promise.allSettled(['TQQQ',...symbols].map(symbol=>market({symbol})));
+  const root=results[0].status==='fulfilled'?results[0].value:{price:0,at:'',source:'TQQQ 行情暂不可用',marks:[],splits:[]};
+  const assets:Record<string,Awaited<ReturnType<typeof market>>>={};
+  results.slice(1).forEach((result,i)=>{if(result.status==='fulfilled')assets[symbols[i]]=result.value;});
+  if(results.every(r=>r.status==='rejected'))throw new HttpError(503,'行情暂不可用，可手动估值。');
+  return {...root,assets};
 });

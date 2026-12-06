@@ -81,7 +81,7 @@ export function useWorkspace() {
     try {
       const next = typeof update === 'function' ? structuredClone(snapshot.current.state) : structuredClone(update);
       if (typeof update === 'function') update(next);
-      if (marketRef.current) next.ledgerSplits = marketRef.current.splits;
+      if (marketRef.current) { const q=marketRef.current; const refreshed=new Set(['TQQQ',...Object.keys(q.assets??{})]); next.ledgerSplits=[...(next.ledgerSplits??[]).filter(s=>!refreshed.has(s.symbol??'TQQQ')),...q.splits,...Object.entries(q.assets??{}).flatMap(([symbol,m])=>m.splits.map(s=>({...s,symbol})))]; }
       const valid = decodeState(JSON.stringify(next));
       const saved = await api<Saved>('state', 'PUT', { state: valid, version: snapshot.current.version });
       if (current !== generation.current) throw new Error('会话已改变，请重新登录。');
@@ -90,10 +90,19 @@ export function useWorkspace() {
     finally { busy.current = false; setSaving(false); }
   };
   const market = useMemo(() => {
-    const manual = [...(state.valuationMarks ?? [])].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)); const latest = manual.at(-1);
-    if (!latest) return marketData;
-    if (!marketData || Date.parse(latest.at) > Date.parse(marketData.at)) return { price: latest.price, at: latest.at, source: '手动估值', marks: [...(marketData?.marks ?? []), ...manual], splits: marketData?.splits ?? state.ledgerSplits ?? [] };
-    return { ...marketData, marks: [...marketData.marks, ...manual] };
+    if(!marketData&&!state.valuationMarks?.length&&!state.ledgerSplits?.length)return null;
+    const empty=():Market=>({price:0,at:'',source:'',marks:[],splits:[]});
+    const root:Market={...(marketData??empty()),assets:{...marketData?.assets}};
+    const symbols=new Set(['TQQQ',...Object.keys(root.assets??{}),...(state.valuationMarks??[]).map(m=>m.symbol??'TQQQ'),...(state.ledgerSplits??[]).map(s=>s.symbol??'TQQQ')]);
+    for(const symbol of symbols){
+      let q=symbol==='TQQQ'?root:root.assets![symbol]??empty();
+      const manual=(state.valuationMarks??[]).filter(m=>(m.symbol??'TQQQ')===symbol).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
+      const latest=manual.at(-1);const stored=(state.ledgerSplits??[]).filter(s=>(s.symbol??'TQQQ')===symbol);
+      q={...q,marks:[...q.marks,...manual],splits:q.splits.length?q.splits:stored};
+      if(latest&&(!q.at||Date.parse(latest.at)>Date.parse(q.at)))q={...q,price:latest.price,at:latest.at,source:'Manual quote'};
+      if(symbol==='TQQQ')Object.assign(root,q);else root.assets![symbol]=q;
+    }
+    return root;
   }, [state.valuationMarks, state.ledgerSplits, marketData]);
   return { user, state, loading, message, saving, market, marketError, refreshing, legacyAvailable, login, logout, load, save, refreshMarket };
 }

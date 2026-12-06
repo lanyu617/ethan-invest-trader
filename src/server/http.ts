@@ -15,7 +15,7 @@ export async function body(request: Request, max = 4_000_000): Promise<unknown> 
 }
 export function endpoint(handler: (request: Request, headers: Headers) => Promise<unknown>) {
   return async (request: Request) => {
-    const headers = new Headers({ 'Cache-Control': 'no-store, private', 'Vercel-CDN-Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    const headers = new Headers({ 'Cache-Control': 'no-store, private', 'Vercel-CDN-Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Ethan-Ledger-Version': '2' });
     try { return Response.json(await handler(request, headers), { headers }); }
     catch (error) { return Response.json({ error: error instanceof HttpError ? error.message : '服务暂时不可用，请重试。' }, { status: error instanceof HttpError ? error.status : 500, headers }); }
   };

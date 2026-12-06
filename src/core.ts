@@ -1,4 +1,4 @@
-import {validateEntries, book, type Entry, type Mark} from './portfolio';
+import {validateEntries, book, validSymbol, type Entry, type Mark} from './portfolio';
 /** Legacy snapshot compatibility and authenticated portfolio state. */
 export type Mode = 'demo' | 'manual';
 export type OrderStatus = 'none' | 'yes' | 'unknown';
@@ -34,8 +34,8 @@ export interface AuditEvent { id: string; type: string; at: string; description:
 export interface AppState {
   ledger?: Entry[];
   valuationMarks?: Mark[];
-  ledgerSplits?: {at:string;ratio:number}[];
-  schema: 1; mode: Mode; account: Account | null;
+  ledgerSplits?: {at:string;ratio:number;symbol?:string}[];
+  schema: 1 | 2; mode: Mode; account: Account | null;
   strategy: Strategy; trades: TradeRecord[]; events: AuditEvent[];
   preferences: { mask: boolean; quiet: boolean };
   reviewNote?: string;
@@ -87,7 +87,7 @@ export function validateStrategy(s: Strategy): string | null {
 export function decodeState(text: string): AppState {
   if (text.length>5_000_000) throw new Error('文件过大，最多支持 5 MB 的本机备份。');
   const x = JSON.parse(text) as AppState;
-  if (!x || x.schema!==1 || !['demo','manual'].includes(x.mode)) throw new Error('不是兼容的 ETHAN INVEST TRADER 备份。');
+  if (!x || ![1,2].includes(x.schema) || !['demo','manual'].includes(x.mode)) throw new Error('不是兼容的 ETHAN INVEST TRADER 备份。');
   if (x.account!==null) { const err=validateAccount(x.account); if(err) throw new Error(err); }
   const err=validateStrategy(x.strategy); if(err) throw new Error(err);
   if (!Array.isArray(x.trades) || x.trades.length>10000 || !Array.isArray(x.events) || x.events.length>20000) throw new Error('备份记录格式或数量异常。');
@@ -101,9 +101,9 @@ export function decodeState(text: string): AppState {
   }
   if(!x.preferences || typeof x.preferences.mask!=='boolean' || typeof x.preferences.quiet!=='boolean') throw new Error('备份偏好设置无效。');
   if(x.reviewNote!==undefined&&(typeof x.reviewNote!=='string'||x.reviewNote.length>20000))throw new Error('复盘笔记最多 20,000 字。');
-  if(x.ledgerSplits!==undefined&&(!Array.isArray(x.ledgerSplits)||x.ledgerSplits.length>1000||x.ledgerSplits.some(s=>!s||!validDate(s.at)||!finiteNumber(s.ratio,0.000001,1e6))))throw new Error('拆股事件格式无效。');
-  if(x.valuationMarks!==undefined&&(!Array.isArray(x.valuationMarks)||x.valuationMarks.length>10000||x.valuationMarks.some(m=>!m||!validDate(m.at)||Date.parse(m.at)>Date.now()+60000||!finiteNumber(m.price,0.000001,1e9))))throw new Error('估值记录无效。');
+  if(x.ledgerSplits!==undefined&&(!Array.isArray(x.ledgerSplits)||x.ledgerSplits.length>1000||x.ledgerSplits.some(s=>!s||!validDate(s.at)||!finiteNumber(s.ratio,0.000001,1e6)||(s.symbol!==undefined&&!validSymbol(s.symbol)))))throw new Error('拆股事件格式无效。');
+  if(x.valuationMarks!==undefined&&(!Array.isArray(x.valuationMarks)||x.valuationMarks.length>10000||x.valuationMarks.some(m=>!m||!validDate(m.at)||Date.parse(m.at)>Date.now()+60000||!finiteNumber(m.price,0.000001,1e9)||(m.symbol!==undefined&&!validSymbol(m.symbol)))))throw new Error('估值记录无效。');
   if(x.ledger!==undefined)book(validateEntries(x.ledger),{price:0,at:'',source:'',marks:[],splits:x.ledgerSplits??[]});
   // Whitelist top-level fields, discard unrelated imported fields.
-  return {schema:1,mode:'manual',account:x.account,strategy:x.strategy,trades:x.trades,events:x.events,preferences:x.preferences,...(x.valuationMarks===undefined?{}:{valuationMarks:x.valuationMarks}),...(x.ledgerSplits===undefined?{}:{ledgerSplits:x.ledgerSplits}),...(x.ledger===undefined?{}:{ledger:validateEntries(x.ledger)}),...(x.reviewNote===undefined?{}:{reviewNote:x.reviewNote})};
+  return {schema:x.schema===2||x.ledger?.some(e=>e.symbol||e.amount!==undefined||e.tradeDate)?2:1,mode:'manual',account:x.account,strategy:x.strategy,trades:x.trades,events:x.events,preferences:x.preferences,...(x.valuationMarks===undefined?{}:{valuationMarks:x.valuationMarks}),...(x.ledgerSplits===undefined?{}:{ledgerSplits:x.ledgerSplits}),...(x.ledger===undefined?{}:{ledger:validateEntries(x.ledger)}),...(x.reviewNote===undefined?{}:{reviewNote:x.reviewNote})};
 }

@@ -1,7 +1,9 @@
-export interface Entry {id:string;kind:'buy'|'sell'|'dividend'|'split'|'cash'|'cash-out';at:string;price:number;shares:number;fee:number;note:string}
+export interface Entry {id:string;kind:'buy'|'sell'|'dividend'|'split'|'cash'|'cash-out';at:string;price:number;shares:number;fee:number;note:string;symbol?:string;amount?:number;tradeDate?:string;datePrecision?:'day'}
 export const isCash = (kind: Entry['kind']) => kind === 'cash' || kind === 'cash-out';
-export interface Mark {at:string;price:number}
-export interface Market {price:number;at:string;source:string;marks:Mark[];splits:{at:string;ratio:number}[]}
+export const symbolOf = (entry: Entry) => entry.symbol ?? 'TQQQ';
+export const validSymbol = (symbol: unknown): symbol is string => typeof symbol==='string'&&/^[A-Z][A-Z0-9.-]{0,9}$/.test(symbol);
+export interface Mark {at:string;price:number;symbol?:string}
+export interface Market {price:number;at:string;source:string;marks:Mark[];splits:{at:string;ratio:number;symbol?:string}[];assets?:Record<string,Market>}
 export const beijingDay=(at:string)=>new Date(Date.parse(at)+28800000).toISOString().slice(0,10);
 export function validateEntries(input:unknown):Entry[]{
  if(!Array.isArray(input)||input.length>10000)throw Error('成交记录最多 10,000 条。');
@@ -11,17 +13,21 @@ export function validateEntries(input:unknown):Entry[]{
   for(const k of ['price','shares','fee'])if(!Number.isFinite(t[k])||t[k]<0||t[k]>1e9)throw Error('价格、数量和费用需为有效非负数字。');
   if(t.price<=0||(!isCash(t.kind)&&t.kind!=='dividend'&&t.shares<=0))throw Error('请填写大于零的价格与数量。');
   if(isCash(t.kind)&&(t.shares!==0||t.fee!==0))throw Error('现金记录只填写实际存入或取出的金额。');
+  if(t.symbol!==undefined&&!validSymbol(t.symbol))throw Error('证券代码无效。');
+  if(t.amount!==undefined&&(!['buy','sell'].includes(t.kind)||!Number.isFinite(t.amount)||t.amount<=0||Math.abs(t.amount-(t.shares*t.price+(t.kind==='buy'?t.fee:-t.fee)))>0.011))throw Error('实际成交金额与价格、数量不一致。');
+  if(t.tradeDate!==undefined&&(!/^\d{4}-\d{2}-\d{2}$/.test(t.tradeDate)||!Number.isFinite(Date.parse(t.tradeDate))||t.datePrecision!=='day'))throw Error('交易日期无效。');
+  if(t.datePrecision!==undefined&&!t.tradeDate)throw Error('缺少交易日期。');
   ids.add(t.id);
  }
- return input.map(t=>({id:t.id,kind:t.kind,at:t.at,price:t.price,shares:t.shares,fee:t.fee,note:t.note})).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)||a.id.localeCompare(b.id));
+ return input.map(t=>({id:t.id,kind:t.kind,at:t.at,price:t.price,shares:t.shares,fee:t.fee,note:t.note,...(t.symbol?{symbol:t.symbol}:{}),...(t.amount===undefined?{}:{amount:t.amount}),...(t.tradeDate?{tradeDate:t.tradeDate,datePrecision:t.datePrecision}:{})})).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)||a.id.localeCompare(b.id));
 }
-export function book(entries:Entry[],market?:Market|null,until=Infinity){
+function singleBook(entries:Entry[],market?:Market|null,until=Infinity){
  let shares=0,cost=0,realized=0,bought=0,fees=0,dividends=0,sold=0,deposits=0,withdrawals=0,cashRecorded=false;
  const first=entries.length?Math.min(...entries.map(t=>Date.parse(t.at))):Infinity;
  const events=[...entries,...(market?.splits??[]).filter(s=>Date.parse(s.at)>first&&!entries.some(t=>t.kind==='split'&&beijingDay(t.at)===beijingDay(s.at))).map(s=>({id:'split-'+s.at,kind:'split' as const,at:s.at,price:s.ratio,shares:1,fee:0,note:''}))].sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)||a.id.localeCompare(b.id));
  for(const t of events){if(Date.parse(t.at)>until)break;
-  if(t.kind==='buy'){const payment=t.shares*t.price+t.fee;cost+=payment;bought+=payment;shares+=t.shares;fees+=t.fee;}
-  else if(t.kind==='sell'){if(t.shares>shares+1e-7)throw Error('卖出数量超过当时持仓，请补录较早的买入或核对拆股。');const removed=shares?cost*t.shares/shares:0;realized+=t.shares*t.price-t.fee-removed;sold+=t.shares*t.price-t.fee;cost-=removed;shares-=t.shares;fees+=t.fee;if(Math.abs(shares)<1e-7){shares=0;cost=0;}}
+  if(t.kind==='buy'){const payment=t.amount??(t.shares*t.price+t.fee);cost+=payment;bought+=payment;shares+=t.shares;fees+=t.fee;}
+  else if(t.kind==='sell'){if(t.shares>shares+1e-7)throw Error('卖出数量超过当时持仓，请补录较早的买入或核对拆股。');const removed=shares?cost*t.shares/shares:0;realized+=(t.amount??(t.shares*t.price-t.fee))-removed;sold+=t.amount??(t.shares*t.price-t.fee);cost-=removed;shares-=t.shares;fees+=t.fee;if(Math.abs(shares)<1e-7){shares=0;cost=0;}}
   else if(t.kind==='dividend'){dividends+=t.price-t.fee;fees+=t.fee;}
   else if(t.kind==='cash'){deposits+=t.price;cashRecorded=true;}
   else if(t.kind==='cash-out'){withdrawals+=t.price;cashRecorded=true;}
@@ -31,18 +37,61 @@ export function book(entries:Entry[],market?:Market|null,until=Infinity){
  const cash=cashRecorded||(!bought&&!sold&&!dividends)?deposits-withdrawals-bought+sold+dividends:null;
  return {shares,cost,average:shares?cost/shares:null,realized,bought,fees,dividends,sold,cash,deposits,withdrawals};
 }
-export function value(entries:Entry[],market:Market|null,mark:Mark|null,until=Infinity){
- const b=book(entries,market,until);const valid=mark&&Date.parse(mark.at)<=until&&!entries.some(t=>Date.parse(t.at)>Date.parse(mark.at)&&Date.parse(t.at)<=until&&(t.kind==='buy'||t.kind==='sell'||t.kind==='split'));
+function singleValue(entries:Entry[],market:Market|null,mark:Mark|null,until=Infinity){
+ const b=singleBook(entries,market,until);const valid=mark&&Date.parse(mark.at)<=until&&!entries.some(t=>Date.parse(t.at)>Date.parse(mark.at)&&Date.parse(t.at)<=until&&(t.kind==='buy'||t.kind==='sell'||t.kind==='split'));
  const unrealized=b.shares===0?0:valid?b.shares*mark!.price-b.cost:null;
  const total=unrealized===null?null:b.realized+b.dividends+unrealized;
  const marketValue=unrealized===null?null:b.cost+unrealized;
  return {...b,unrealized,total,rate:total!==null&&b.bought?total/b.bought*100:null,marketValue,totalAssets:b.cash===null||marketValue===null?null:b.cash+marketValue};
 }
+export function marketFor(market:Market|null|undefined,symbol:string):Market|null {
+ if(!market)return null;
+ if(symbol==='TQQQ')return market.splits.some(s=>s.symbol&&s.symbol!=='TQQQ')?{...market,splits:market.splits.filter(s=>!s.symbol||s.symbol==='TQQQ')}:market;
+ return market.assets?.[symbol]??{price:0,at:'',source:'',marks:[],splits:market.splits.filter(s=>s.symbol===symbol)};
+}
+function groups(entries:Entry[]){
+ const result=new Map<string,Entry[]>();
+ for(const entry of entries){if(isCash(entry.kind))continue;const symbol=symbolOf(entry);const list=result.get(symbol)??[];list.push(entry);result.set(symbol,list);}
+ return [...result];
+}
+export function book(entries:Entry[],market?:Market|null,until=Infinity){
+ const base=singleBook(entries.filter(e=>isCash(e.kind)),null,until);
+ const positions=groups(entries).map(([symbol,rows])=>({symbol,...singleBook(rows,marketFor(market,symbol),until)}));
+ for(const p of positions)for(const key of ['shares','cost','realized','bought','fees','dividends','sold'] as const)base[key]+=p[key];
+ base.average=positions.length===1?positions[0].average:null;
+ const funded=entries.some(e=>isCash(e.kind)&&Date.parse(e.at)<=until);
+ base.cash=funded||(!base.bought&&!base.sold&&!base.dividends)?base.deposits-base.withdrawals-base.bought+base.sold+base.dividends:null;
+ return {...base,positions};
+}
+const markSeries=new WeakMap<Market,Mark[]>();
+function latestMark(market:Market|null,until:number):Mark|null {
+ if(!market)return null;
+ let series=markSeries.get(market);
+ if(!series){series=[...market.marks,{at:market.at,price:market.price}].filter(m=>m.price>0&&Number.isFinite(Date.parse(m.at))).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));markSeries.set(market,series);}
+ let lo=0,hi=series.length;
+ while(lo<hi){const mid=(lo+hi)>>>1;if(Date.parse(series[mid].at)<=until)lo=mid+1;else hi=mid;}
+ return series[lo-1]??null;
+}
+export function value(entries:Entry[],market:Market|null,mark:Mark|null,until=Infinity){
+ const b=book(entries,market,until);
+ const positions=groups(entries).map(([symbol,rows])=>{
+  const quote=marketFor(market,symbol);
+  const estimate=mark&&mark.price>0&&(mark.symbol??'TQQQ')===symbol?mark:latestMark(quote,until);
+  return {symbol,...singleValue(rows,quote,estimate,until)};
+ });
+ const known=positions.every(p=>p.unrealized!==null);
+ const unrealized=known?positions.reduce((n,p)=>n+p.unrealized!,0):null;
+ const total=unrealized===null?null:b.realized+b.dividends+unrealized;
+ const marketValue=unrealized===null?null:b.cost+unrealized;
+ return {...b,positions,unrealized,total,rate:total!==null&&b.bought?total/b.bought*100:null,marketValue,totalAssets:b.cash===null||marketValue===null?null:b.cash+marketValue};
+}
 export function history(entries:Entry[],market:Market|null){
  if(!entries.length||!market)return [];
- const first=Math.min(...entries.map(t=>Date.parse(t.at)));const marks=[...market.marks,{at:market.at,price:market.price}].filter(m=>Date.parse(m.at)>=first).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
+ const first=Math.min(...entries.map(t=>Date.parse(t.at)));
+ const quotes=[market,...Object.values(market.assets??{})];
+ const timestamps=[...new Set(quotes.flatMap(q=>[...q.marks,{at:q.at,price:q.price}].map(m=>m.at)))].filter(at=>Date.parse(at)>=first).sort((a,b)=>Date.parse(a)-Date.parse(b));
  const days=new Map<string,ReturnType<typeof value>&{day:string;at:string}>();
- for(const mark of marks)days.set(beijingDay(mark.at),{...value(entries,market,mark,Date.parse(mark.at)),day:beijingDay(mark.at),at:mark.at});
+ for(const at of timestamps)days.set(beijingDay(at),{...value(entries,market,latestMark(market,Date.parse(at)),Date.parse(at)),day:beijingDay(at),at});
  return [...days.values()];
 }
 export function periodKey(day:string,period:string){
