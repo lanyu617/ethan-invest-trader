@@ -4,7 +4,7 @@ import { beijingTime, formatters } from '../../lib/format';
 import { Button } from '../ui';
 export interface PortfolioProps { state: AppState; market: Market | null; onAction: (action: string) => void }
 export function TradeActions({ onAction }: Pick<PortfolioProps, 'onAction'>) {
-  return <div className="actions mb16"><Button action="record-trade" onClick={() => onAction('record-trade')}>＋ 录入成交</Button><Button kind="secondary" action="analysis" onClick={() => onAction('analysis')}>AI 分析</Button></div>;
+  return <div className="actions mb16"><Button action="record-trade" onClick={() => onAction('record-trade')}>＋ 录入记录</Button><Button kind="secondary" action="analysis" onClick={() => onAction('analysis')}>AI 分析</Button></div>;
 }
 export function LegacyNotice({ state }: { state: AppState }) { return state.ledger === undefined && (state.account || state.trades.length) ? <div className="notice">旧版快照已保留。请补录完整成交后使用新账本收益。</div> : null; }
 export function Quote({ market, masked, error, refreshing, onAction }: { market: Market | null; masked: boolean; error: string; refreshing: boolean; onAction: (action: string) => void }) {

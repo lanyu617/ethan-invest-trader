@@ -16,10 +16,17 @@ export function Overview({ state, market, onAction, quote }: PortfolioProps & { 
   }, [state.ledger, state.ledgerSplits, market]);
   const b = stats.current;
   return <><Intro english="MY PORTFOLIO">投资总览</Intro><LegacyNotice state={state}/>{quote}
-    <section className="profit-hero"><small>累计收益</small><div className={`value-big num ${b.total !== null && b.total < 0 ? 'negative' : 'positive'}`}>{usd(b.total)}</div><span>累计收益率 {pct(b.rate)}</span></section><TradeActions onAction={onAction}/>
+    <section className="profit-hero" aria-label="账户概况">
+      <small>当前账户金额</small><div className="value-big num">{usd(b.totalAssets)}</div>
+      <span>{b.cash===null ? '待补录现金存入' : b.marketValue===null ? '等待持仓估值' : '现金＋持仓市值 · USD'}</span>
+      <div className="account-returns">
+        <div><small>持有收益</small><strong className={`num ${b.unrealized!==null&&b.unrealized<0 ? 'negative' : 'positive'}`}>{usd(b.unrealized)}</strong><small>收益率 {pct(b.unrealized!==null&&b.cost>0 ? b.unrealized/b.cost*100 : null)}</small></div>
+        <div><small>累计收益</small><strong className={`num ${b.total!==null&&b.total<0 ? 'negative' : 'positive'}`}>{usd(b.total)}</strong><small>收益率 {pct(b.rate)}</small></div>
+      </div>
+    </section><TradeActions onAction={onAction}/>
     <div className="review-metrics">
-      <Metric label="持仓浮盈亏" value={usd(b.unrealized)}/><Metric label="已实现收益" value={usd(b.realized)}/>
-      <Metric label="最新估值日收益" value={usd(stats.daily?.complete ? stats.daily.pnl : null)} note={stats.today?.day ?? '待行情'}/><Metric label="持仓市值" value={usd(b.marketValue)}/>
+      <Metric label="现金余额" value={usd(b.cash)} note={b.cash===null ? '待补录现金存入' : b.cash<0 ? '余额为负，请核对历史入金' : undefined}/><Metric label="持仓市值" value={usd(b.marketValue)}/>
+      <Metric label="最新估值日收益" value={usd(stats.daily?.complete ? stats.daily.pnl : null)} note={stats.today?.day ?? '待行情'}/><Metric label="已实现收益" value={usd(b.realized)}/>
       <Metric label="持仓成本 / 股" value={usd(b.average)}/><Metric label="持仓数量" value={`${qty(b.shares)} 股`}/>
       <Metric label="最高累计收益" value={usd(stats.top)} note="已观测值"/><Metric label="最高累计收益率" value={pct(stats.topRate)} note="已观测值"/>
       <Metric label="最近成交前累计收益" value={usd(stats.before?.total)} note="按该笔成交价估算"/><Metric label="最近成交前收益率" value={pct(stats.before?.rate)} note="按该笔成交价估算"/>

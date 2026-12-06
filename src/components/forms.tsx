@@ -1,7 +1,7 @@
 'use client';
 import { useRef, useState, type ReactNode } from 'react';
 import { validateStrategy, type AppState, type Strategy } from '../core';
-import { validateEntries, type Entry } from '../portfolio';
+import { isCash, validateEntries, type Entry } from '../portfolio';
 import type { WorkspaceModel } from '../hooks/use-workspace';
 import { errorMessage } from '../lib/client-api';
 import { localBeijing, parseBeijing } from '../lib/format';
@@ -24,13 +24,15 @@ export function TradeForm({ model, id, onDone, onCancel }: FormProps & { id?: st
   const t = model.state.ledger?.find(entry => entry.id === id);
   const [recordId] = useState(() => t?.id ?? crypto.randomUUID());
   const [kind, setKind] = useState<Entry['kind']>(t?.kind ?? 'buy');
+  const cash = isCash(kind);
   return <SaveForm id="ledger-form" label="保存记录" onCancel={onCancel} onSave={async data => {
-    const entry: Entry = { id: recordId, kind: data.get('kind') as Entry['kind'], price: numeric(data, 'price'), shares: numeric(data, 'shares'), fee: numeric(data, 'fee'), at: parseBeijing(String(data.get('at'))), note: String(data.get('note') ?? '') };
+    const entry: Entry = { id: recordId, kind, price: numeric(data, 'price'), shares: cash ? 0 : numeric(data, 'shares'), fee: cash ? 0 : numeric(data, 'fee'), at: parseBeijing(String(data.get('at'))), note: String(data.get('note') ?? '') };
     await model.save(draft => { draft.ledger = validateEntries([...(draft.ledger ?? []).filter(e => e.id !== recordId), entry]); }); onDone();
   }}>
-    <label className="field"><span>记录类型</span><select name="kind" value={kind} onChange={e => setKind(e.target.value as Entry['kind'])}><option value="buy">买入</option><option value="sell">卖出</option><option value="dividend">分红到账</option><option value="split">手动拆股</option></select></label>
-    <div className="form-grid"><Field name="price" label={kind === 'dividend' ? '税前分红 / USD' : kind === 'split' ? '拆后份数' : '成交价 / USD'} defaultValue={t?.price ?? ''} required/><Field name="shares" label={kind === 'split' ? '拆前份数' : '数量 / 股'} defaultValue={t?.shares ?? ''} required={kind !== 'dividend'}/><Field name="fee" label="费用 / USD" defaultValue={t?.fee ?? 0}/></div>
-    <Field name="at" label="成交时间（北京时间）" type="datetime-local" defaultValue={t ? localBeijing(new Date(t.at)) : localBeijing()} required/>
+    <label className="field"><span>记录类型</span><select name="kind" value={kind} onChange={e => setKind(e.target.value as Entry['kind'])}><option value="buy">买入</option><option value="sell">卖出</option><option value="cash">Cash · 现金存入</option><option value="cash-out">Cash · 现金取出</option><option value="dividend">分红到账</option><option value="split">手动拆股</option></select></label>
+    <div className="form-grid"><Field name="price" label={cash ? '金额 / USD' : kind === 'dividend' ? '税前分红 / USD' : kind === 'split' ? '拆后份数' : '成交价 / USD'} defaultValue={t?.price ?? ''} required/>{!cash && <><Field name="shares" label={kind === 'split' ? '拆前份数' : '数量 / 股'} defaultValue={t?.shares ?? ''} required={kind !== 'dividend'}/><Field name="fee" label="费用 / USD" defaultValue={t?.fee ?? 0}/></>}</div>
+    {cash && <p className="section-note">填写实际存入或取出金额。首次补录请填写第一笔交易前的现金，买卖会自动增减余额。</p>}
+    <Field name="at" label="发生时间（北京时间）" type="datetime-local" defaultValue={t ? localBeijing(new Date(t.at)) : localBeijing()} required/>
     <Field name="note" label="备注" type="text" maxLength={1000} defaultValue={t?.note ?? ''} placeholder="可留空"/>
     <details><summary>分红与拆股怎么填</summary><p className="small">分红填税前总额与税费，数量可留空。拆股填拆后与拆前份数，例如 2 和 1。历史涉及拆股且行情不可用时请手动补录。</p></details>
   </SaveForm>;
