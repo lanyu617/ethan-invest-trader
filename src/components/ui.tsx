@@ -10,6 +10,7 @@ export function Metric({ label, value, note }: { label: string; value: string; n
 export function InfoRow({ label, children }: { label: string; children: ReactNode }) { return <div className="info-row"><span>{label}</span><span>{children}</span></div>; }
 export function Icon({ name, size = 20 }: { name: string; size?: number }) {
   const paths: Record<string, ReactNode> = {
+    spark: <><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z"/><path d="M20 2v4M18 4h4"/></>,
     compass: <><circle cx="12" cy="12" r="9"/><path d="m16 8-3 5-5 3 3-5z"/></>,
     wallet: <path d="M20 8V6a2 2 0 0 0-2-2H6a3 3 0 0 0 0 6h14v9a1 1 0 0 1-1 1H6a3 3 0 0 1-3-3V7M20 12h-5v4h5"/>,
     chart: <path d="M4 4v16h16M8 15l4-5 4 3 4-7"/>,

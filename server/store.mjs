@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {config,HttpError} from './config.mjs';
+import {localAiBudget} from './ai-local-budget.mjs';
 let localQueue=Promise.resolve();
 // Local disk is only for development. It is never used by Vercel functions.
 async function localCall(action,args){
@@ -24,7 +25,8 @@ async function localCall(action,args){
     else if(action==='state_save'){
       if(db.version!==args.expected_version)result=null;
       else{db.state=args.new_state;db.version++;result={state:db.state,version:db.version};}
-    }else throw Error('Unknown storage action');
+    }else if(action.startsWith('ai_'))result=localAiBudget(db,action,args,now);
+    else throw Error('Unknown storage action');
     await fs.mkdir(path.dirname(file),{recursive:true});
     await fs.writeFile(file+'.tmp',JSON.stringify(db),{mode:0o600});
     await fs.rename(file+'.tmp',file);

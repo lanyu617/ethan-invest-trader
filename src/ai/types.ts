@@ -1,0 +1,32 @@
+export type AnalysisMode = 'compare' | 'short' | 'grid' | 'long';
+export interface RiskSettings { maxPositionPct: number; maxLossPct: number; reserveCash: number }
+export interface AnalysisRequest { requestId: string; mode: AnalysisMode; news: boolean; risk: RiskSettings }
+export interface Budget {
+  month: string; spent: number; reserved: number; remaining: number; limit: number;
+  recent: { id: string; at: string; status: string; amount: number }[];
+}
+export interface StrategyAdvice {
+  kind: 'short' | 'grid' | 'long'; verdict: 'observe' | 'consider' | 'avoid';
+  reason: string; trigger: string; exit: string; invalidation: string;
+}
+export interface AnalysisContent {
+  summary: string; regime: string; evidence: string[]; portfolio: string;
+  strategies: StrategyAdvice[]; nextStep: string; risks: string[];
+}
+export interface Source { title: string; url: string }
+export interface AnalysisReport {
+  id: string; createdAt: string; expiresAt: string; model: string; mode: AnalysisMode;
+  portfolioFingerprint: string; quoteAt: string; content: AnalysisContent;
+  sources: Source[]; limitations: string[]; cost: number; inputTokens: number; outputTokens: number;
+  budget: Budget; snapshot: { cash: number | null; assets: number | null; maxAdditionalBuy: number; positions: { symbol: string; shares: number; average: number | null; unrealized: number | null }[] };
+}
+export const MODE_LABELS: Record<AnalysisMode, string> = { compare: '综合比较', short: '短线', grid: '网格', long: '长期持有' };
+// Only investment inputs invalidate a report; visual preferences and notes do not.
+export function portfolioFingerprint(state: { ledger?: unknown[]; ledgerSplits?: unknown[]; valuationMarks?: unknown[] }) {
+  // Change detector only, not an authentication hash. Avoid copying the full
+  // ledger (including notes) into every locally saved/exported report.
+  const text = JSON.stringify([state.ledger ?? [], state.ledgerSplits ?? [], state.valuationMarks ?? []]);
+  let a = 2166136261, b = 0x9e3779b9;
+  for (let i = 0; i < text.length; i++) { a = Math.imul(a ^ text.charCodeAt(i), 16777619); b = Math.imul(b ^ text.charCodeAt(i), 2246822519); }
+  return (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0');
+}

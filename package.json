@@ -1,6 +1,6 @@
 {
   "name": "ethan-invest-trader-mobile",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "description": "ETHAN INVEST TRADER - private mobile PWA with authenticated cloud records",
@@ -15,12 +15,15 @@
     "check:services": "node scripts/check-services.mjs",
     "backup:db": "node --import tsx scripts/backup-database.mjs",
     "backup:verify": "node scripts/verify-backup.mjs",
-    "check:schedule": "node --import tsx scripts/check-schedule.mjs"
+    "check:schedule": "node --import tsx scripts/check-schedule.mjs",
+    "ai:cache": "node --import tsx scripts/ai-cache.mjs",
+    "ai:migrate": "node scripts/migrate-ai.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "pg": "^8.23.1",
     "playwright": "^1.65.1",
     "tsx": "^4.23.15",
     "typescript": "5.8.3"

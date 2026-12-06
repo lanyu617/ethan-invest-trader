@@ -14,10 +14,11 @@ import { Performance } from './portfolio/performance';
 import { Quote } from './portfolio/shared';
 import { Settings } from './settings';
 import { BrandMark } from './brand-mark';
+import { AiAnalysis } from './ai-analysis';
 
-type Page = 'decision' | 'holdings' | 'review' | 'settings';
+type Page = 'decision' | 'holdings' | 'review' | 'analysis' | 'settings';
 type Dialog = { kind: 'trade'; id?: string } | { kind: 'mark' | 'strategy' | 'analysis' | 'notifications' | 'privacy' | 'install' | 'reset' } | { kind: 'delete'; id: string } | { kind: 'restore'; state: AppState; legacy?: boolean };
-const tabs: [Page, string, string][] = [['decision', 'compass', '总览'], ['holdings', 'wallet', '成交'], ['review', 'chart', '收益'], ['settings', 'settings', '设置']];
+const tabs: [Page, string, string][] = [['decision', 'compass', '总览'], ['holdings', 'wallet', '成交'], ['review', 'chart', '收益'], ['analysis', 'spark', 'AI 分析'], ['settings', 'settings', '设置']];
 
 export function Workspace() {
   const model = useWorkspace(); const pwa = usePwa();
@@ -51,7 +52,8 @@ function PrivateWorkspace({ model, pwa }: { model: WorkspaceModel; pwa: ReturnTy
       case 'import': fileInput.current?.click(); break;
       case 'import-legacy': try { const raw = localStorage.getItem(LEGACY_KEY); if (!raw) throw new Error('未找到旧版记录。'); setDialog({ kind: 'restore', state: decodeState(raw), legacy: true }); } catch (error) { notify(errorMessage(error)); } break;
       case 'install': run(async () => { if (!await pwa.install()) setDialog({ kind: 'install' }); }); break;
-      case 'analysis': case 'notifications': case 'privacy': case 'strategy': case 'reset': setDialog({ kind: action }); break;
+      case 'analysis': setPage('analysis'); window.scrollTo({ top: 0 }); break;
+      case 'notifications': case 'privacy': case 'strategy': case 'reset': setDialog({ kind: action }); break;
     }
   };
   const quote = <Quote market={model.market} masked={model.state.preferences.mask} error={model.marketError} refreshing={model.refreshing} onAction={onAction}/>;
@@ -67,14 +69,14 @@ function PrivateWorkspace({ model, pwa }: { model: WorkspaceModel; pwa: ReturnTy
       case 'delete': modal = wrap('删除这条记录？', '删除后将重算后续持仓与收益。', <SaveForm id="delete-form" label="确认删除" onCancel={close} onSave={async () => { await model.save(draft => { draft.ledger = (draft.ledger ?? []).filter(t => t.id !== dialog.id); }); done('记录已删除。'); }}/>); break;
       case 'restore': modal = wrap(dialog.legacy ? '导入旧版记录？' : '恢复这份备份？', '将覆盖云端记录，请先导出备份。', <SaveForm id="restore-form" label={dialog.legacy ? '确认导入' : '确认恢复'} onCancel={close} onSave={async () => { await model.save(dialog.state); done('已恢复到云端，请核对记录。'); setPage('holdings'); }}><p>{dialog.state.ledger?.length ?? dialog.state.trades.length} 条成交记录</p></SaveForm>); break;
       case 'reset': modal = wrap('清空云端记录？', '不可撤销，请先导出备份。', <><Button kind="secondary full" onClick={exportBackup}>先导出备份</Button><SaveForm id="reset-form" label="确认清空" onCancel={close} onSave={async () => { await model.save(freshState()); done('云端记录已清空。'); setPage('decision'); }}/></>); break;
-      case 'analysis': modal = wrap('AI 持仓分析', '即将上线', <p>这里将分析当前持仓与下一次买入计划。</p>); break;
       case 'notifications': modal = wrap('通知', '尚未启用', <p>暂不支持行情监控、后台任务与推送提醒。</p>); break;
-      case 'privacy': modal = wrap('数据与隐私', '私人账户 · 云端保存', <><div className="note-box"><h3>记录与备份</h3><p>登录后才能读取或修改记录。可随时导出备份，退出登录会清除页面中的数据。</p></div><div className="note-box"><h3>服务状态</h3><p>未连接券商或 AI，不自动下单。</p></div></>); break;
+      case 'privacy': modal = wrap('数据与隐私', '私人账户 · 云端保存', <><div className="note-box"><h3>记录与备份</h3><p>交易记录保存在云端。AI 报告只保存在本机，可在 AI 页面下载或清除，退出登录不会删除本机报告。</p></div><div className="note-box"><h3>AI 分析</h3><p>分析时发送持仓摘要给 OpenAI，费用记录保存在云端。不连接券商，不自动下单。</p></div></>); break;
       case 'install': modal = wrap('添加到主屏幕', '在手机浏览器中打开。', <><div className="note-box"><h3>iPhone / iPad</h3><p>Safari → 分享 → 添加到主屏幕。</p></div><div className="note-box"><h3>Android</h3><p>Chrome → 菜单 → 安装应用。</p></div></>); break;
     }
   }
   return <div className="app-shell"><header className="app-header"><div className="brand"><BrandMark/><div className="brand-text"><strong>ETHAN</strong><small>INVEST TRADER</small></div></div><div className="header-actions"><button className="icon-button" data-action="mask" aria-label={model.state.preferences.mask ? '显示金额' : '隐藏金额'} disabled={model.saving} onClick={() => onAction('mask')}><Icon name={model.state.preferences.mask ? 'eyeoff' : 'eye'}/></button><button className="icon-button" data-action="notifications" aria-label="通知状态" onClick={() => onAction('notifications')}><Icon name="bell"/></button></div></header>
     <main id="main"><div id="network-status" className={`offline-bar ${pwa.online ? 'hidden' : ''}`}>当前离线 · 恢复网络后才能保存</div>
+      <div hidden={page !== 'analysis'}><AiAnalysis state={model.state} owner={model.user!.username}/></div>
       {page === 'decision' && <Overview {...props} quote={quote}/>}{page === 'holdings' && <Transactions {...props}/>}{page === 'review' && <Performance {...props} quote={quote} saving={model.saving} onSaveNote={note => run(async () => { await model.save(draft => { draft.reviewNote = note; }); notify('笔记已保存。'); })}/>}{page === 'settings' && <Settings model={model} onAction={onAction}/>}
     </main><nav className="bottom-nav" aria-label="主导航">{tabs.map(([key, icon, label]) => <button key={key} className={`nav-item ${key === page ? 'active' : ''}`} data-action={`nav-${key}`} aria-current={key === page ? 'page' : undefined} disabled={model.saving} onClick={() => { setPage(key); window.scrollTo({ top: 0 }); }}><span className="nav-icon"><Icon name={icon} size={21}/></span><span>{label}</span></button>)}</nav>
     {modal}<div id="toast" className={`toast ${toast ? 'visible' : ''}`} role="status" aria-live="polite">{toast}</div>
