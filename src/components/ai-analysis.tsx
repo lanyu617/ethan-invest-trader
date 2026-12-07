@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import type { AppState } from '../core';
-import { MODE_LABELS, portfolioFingerprint, type AnalysisMode, type AnalysisReport, type Budget } from '../ai/types';
+import { isLegacyReport, portfolioFingerprint, type AnalysisReport, type Budget } from '../ai/types';
 import { clearLocalReports, downloadReport, localReports, saveLocalReport } from '../ai/local-reports';
 import { api, errorMessage } from '../lib/client-api';
 import { Button, Field, Icon } from './ui';
@@ -14,7 +14,7 @@ const verdicts = { observe: '先观察', consider: '有条件考虑', avoid: '�
 export function AiAnalysis({ state, owner }: { state: AppState; owner: string }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState(''); const [notice, setNotice] = useState('');
-  const [mode, setMode] = useState<AnalysisMode>('compare'); const [news, setNews] = useState(false);
+  const [news, setNews] = useState(false);
   const [maxPosition, setMaxPosition] = useState('30'); const [maxLoss, setMaxLoss] = useState('2'); const [reserve, setReserve] = useState('0');
   const [busy, setBusy] = useState(false); const [loading, setLoading] = useState(true);
   const [reports, setReports] = useState<AnalysisReport[]>([]); const [report, setReport] = useState<AnalysisReport | null>(null);
@@ -37,7 +37,7 @@ export function AiAnalysis({ state, owner }: { state: AppState; owner: string })
     inFlight.current = true; setBusy(true); setError(''); setNotice('正在分析，请保持页面打开。');
     try {
       const result = await fetch('/api/ai', { method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(235000),
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requestId: crypto.randomUUID(), mode, news, risk: { maxPositionPct: Number(maxPosition), maxLossPct: Number(maxLoss), reserveCash: Number(reserve) } }) });
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requestId: crypto.randomUUID(), mode: 'short', news, risk: { maxPositionPct: Number(maxPosition), maxLossPct: Number(maxLoss), reserveCash: Number(reserve) } }) });
       const data = await result.json();
       if (!result.ok) throw Error(data.error || '分析失败，请查看费用状态。');
       if (!alive.current) return;
@@ -55,17 +55,17 @@ export function AiAnalysis({ state, owner }: { state: AppState; owner: string })
     } finally { inFlight.current = false; if (alive.current) setBusy(false); }
   };
   const masked = state.preferences.mask;
+  const legacy = report ? isLegacyReport(report) : false;
   const stale = report && (report.portfolioFingerprint !== portfolioFingerprint(state) || Date.parse(report.expiresAt) < Date.now());
   const validRisk = maxPosition !== '' && maxLoss !== '' && reserve !== '' && Number(maxPosition) >= 1 && Number(maxPosition) <= 100 && Number(maxLoss) >= 0.1 && Number(maxLoss) <= 30 && Number(reserve) >= 0 && Number(reserve) <= 1e9;
   const reserved = news ? status?.reserveNews ?? 9000000 : status?.reserveBasic ?? 200000;
   return <section className="ai-page" aria-labelledby="ai-title">
-    <header className="page-intro"><div className="eyebrow">RESEARCH DESK</div><h1 id="ai-title">AI 分析</h1><p>持仓 · 市场 · 下一步</p></header>
+    <header className="page-intro"><div className="eyebrow">RESEARCH DESK</div><h1 id="ai-title">AI 分析</h1><p>短线机会 · 持仓 · 下一步</p></header>
     <div className="card ai-budget"><div className="between"><span className="label">本月预算</span><button className="text-button" onClick={() => void refresh()} disabled={busy}>刷新费用</button></div>
       <div className="ai-budget-value num">{status ? money(status.budget.spent) : '—'} <small>/ $100</small></div>
       <div className="between small"><span>可用 {status ? money(status.budget.remaining) : '—'}</span><span>预留 {status ? money(status.budget.reserved) : '—'}</span></div>
       <p className="section-note">{status?.budget.month ?? '北京时间自然月'} · 留出 $1 安全余量<br/>应用预算，非 OpenAI 赠送额度余额。费用按用量估算。</p>
     </div>
-    <div className="ai-mode" aria-label="分析方向">{Object.entries(MODE_LABELS).map(([key, label]) => <button key={key} aria-pressed={mode === key} disabled={busy} onClick={() => setMode(key as AnalysisMode)}>{label}</button>)}</div>
     <details className="card ai-options"><summary>风险与数据设置</summary><div className="ai-fields">
       <Field label="TQQQ 仓位上限（%）" value={maxPosition} min={1} max={100} disabled={busy} onChange={e => setMaxPosition(e.target.value)}/>
       <Field label="单次风险预算（账户 %）" value={maxLoss} min={0.1} max={30} disabled={busy} onChange={e => setMaxLoss(e.target.value)}/>
@@ -78,15 +78,18 @@ export function AiAnalysis({ state, owner }: { state: AppState; owner: string })
     <p className="small" role="status" aria-live="polite">{notice}</p>
     {report && <>
       <div className="section-heading"><h2>分析报告</h2><button className="text-button" disabled={masked} onClick={() => downloadReport(report)}>下载</button></div>
-      {reports.length > 1 && <label className="field"><span>本机历史</span><select value={report.id} onChange={e => setReport(reports.find(r => r.id === e.target.value) ?? null)}>{reports.map(r => <option key={r.id} value={r.id}>{time(r.createdAt)} · {MODE_LABELS[r.mode]}</option>)}</select></label>}
+      {reports.length > 1 && <label className="field"><span>本机历史</span><select value={report.id} onChange={e => setReport(reports.find(r => r.id === e.target.value) ?? null)}>{reports.map(r => <option key={r.id} value={r.id}>{time(r.createdAt)} · {isLegacyReport(r) ? '历史报告' : '短线分析'}</option>)}</select></label>}
       <p className="section-note">{time(report.createdAt)} · {report.model}<br/>本次 {money(report.cost)} · 输入 {report.inputTokens.toLocaleString()} / 输出 {report.outputTokens.toLocaleString()} tokens</p>
       {stale && <p className="notice">持仓已变化或报告超过 12 小时，请重新分析。</p>}
       {masked ? <div className="card empty"><p>报告包含持仓金额，已随隐私模式隐藏。</p></div> : <article className="ai-report">
+        {legacy && <p className="notice">旧版报告仅展示短线部分，请重新生成完整短线分析。下载可保留原报告。</p>}
+        {!legacy && <>
         <div className="card"><div className="eyebrow">{report.content.regime}</div><h2>{report.content.summary}</h2><p>{report.content.portfolio}</p><div className="ai-summary-values"><span>现金 <strong>{usd(report.snapshot.cash)}</strong></span><span>新增买入上限 <strong>{usd(report.snapshot.maxAdditionalBuy)}</strong></span></div><small>金额上限由现金和仓位约束计算，并非建议买入金额。</small></div>
         <div className="card"><h3>判断依据</h3><ul>{report.content.evidence.map((t, i) => <li key={i}>{t}</li>)}</ul></div>
-        {report.content.strategies.map(s => <div className="card ai-strategy" key={s.kind}><div className="between"><h3>{MODE_LABELS[s.kind]}</h3><span className="ai-verdict">{verdicts[s.verdict]}</span></div><p>{s.reason}</p><dl><dt>触发条件</dt><dd>{s.trigger}</dd><dt>退出条件</dt><dd>{s.exit}</dd><dt>何时失效</dt><dd>{s.invalidation}</dd></dl></div>)}
-        <div className="card"><h3>下一步</h3><p>{report.content.nextStep}</p></div>
-        <details className="card"><summary>风险与数据边界</summary><ul>{[...report.content.risks, ...report.limitations].map((t, i) => <li key={i}>{t}</li>)}</ul><p className="section-note">行情时间：{time(report.quoteAt)}<br/>条件式分析，不自动下单；尚未进行策略回测。</p></details>
+        </>}
+        {report.content.strategies.filter(s => s.kind === 'short').map(s => <div className="card ai-strategy" key={s.kind}><div className="between"><h3>短线方案</h3><span className="ai-verdict">{verdicts[s.verdict]}</span></div><p>{s.reason}</p><dl><dt>触发条件</dt><dd>{s.trigger}</dd><dt>退出条件</dt><dd>{s.exit}</dd><dt>何时失效</dt><dd>{s.invalidation}</dd></dl></div>)}
+        {!legacy && <div className="card"><h3>下一步</h3><p>{report.content.nextStep}</p></div>}
+        <details className="card"><summary>风险与数据边界</summary><ul>{[...(legacy ? [] : report.content.risks), ...report.limitations].map((t, i) => <li key={i}>{t}</li>)}</ul><p className="section-note">行情时间：{time(report.quoteAt)}<br/>条件式分析，不自动下单；尚未进行策略回测。</p></details>
         {report.sources.length > 0 && <details className="card"><summary>新闻来源</summary><ul>{report.sources.map((s, i) => <li key={i}><a href={s.url} target="_blank" rel="noopener noreferrer">{s.title}</a></li>)}</ul></details>}
       </article>}
     </>}

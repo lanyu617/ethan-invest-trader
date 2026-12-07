@@ -1,4 +1,6 @@
-export type AnalysisMode = 'compare' | 'short' | 'grid' | 'long';
+export type AnalysisMode = 'short';
+// Historical reports remain readable/exportable; new requests only support short-term analysis.
+type ReportMode = AnalysisMode | 'compare' | 'grid' | 'long';
 export interface RiskSettings { maxPositionPct: number; maxLossPct: number; reserveCash: number }
 export interface AnalysisRequest { requestId: string; mode: AnalysisMode; news: boolean; risk: RiskSettings }
 export interface Budget {
@@ -15,12 +17,12 @@ export interface AnalysisContent {
 }
 export interface Source { title: string; url: string }
 export interface AnalysisReport {
-  id: string; createdAt: string; expiresAt: string; model: string; mode: AnalysisMode;
+  id: string; createdAt: string; expiresAt: string; model: string; mode: ReportMode;
   portfolioFingerprint: string; quoteAt: string; content: AnalysisContent;
   sources: Source[]; limitations: string[]; cost: number; inputTokens: number; outputTokens: number;
   budget: Budget; snapshot: { cash: number | null; assets: number | null; maxAdditionalBuy: number; positions: { symbol: string; shares: number; average: number | null; unrealized: number | null }[] };
 }
-export const MODE_LABELS: Record<AnalysisMode, string> = { compare: '综合比较', short: '短线', grid: '网格', long: '长期持有' };
+export const isLegacyReport = (report: AnalysisReport) => report.mode !== 'short' || report.content.strategies.some(s => s.kind !== 'short');
 // Only investment inputs invalidate a report; visual preferences and notes do not.
 export function portfolioFingerprint(state: { ledger?: unknown[]; ledgerSplits?: unknown[]; valuationMarks?: unknown[] }) {
   // Change detector only, not an authentication hash. Avoid copying the full

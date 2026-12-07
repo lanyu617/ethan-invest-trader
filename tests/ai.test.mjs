@@ -1,14 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { runAnalysis, validateRequest } from '../src/server/ai.ts';
+import { runAnalysis, validateRequest, validateContent } from '../src/server/ai.ts';
+import { isLegacyReport } from '../src/ai/types.ts';
 import { indicators } from '../src/ai/metrics.ts';
 import { usageCost } from '../src/server/ai-pricing.ts';
 import { localAiBudget } from '../server/ai-local-budget.mjs';
 import { freshState } from '../src/core.ts';
 
-const request = () => ({ requestId: randomUUID(), mode: 'compare', news: false, risk: { maxPositionPct: 30, maxLossPct: 2, reserveCash: 0 } });
-const content = { summary: '等待条件', regime: '震荡', evidence: ['均线'], portfolio: '现金有限', nextStep: '观察', risks: ['波动风险'], strategies: ['short','grid','long'].map(kind => ({ kind, verdict: 'observe', reason: '等待', trigger: '确认趋势', exit: '风险条件', invalidation: '趋势失效' })) };
+const request = () => ({ requestId: randomUUID(), mode: 'short', news: false, risk: { maxPositionPct: 30, maxLossPct: 2, reserveCash: 0 } });
+const content = { summary: '等待条件', regime: '震荡', evidence: ['均线'], portfolio: '现金有限', nextStep: '观察', risks: ['波动风险'], strategies: ['short'].map(kind => ({ kind, verdict: 'observe', reason: '等待', trigger: '确认趋势', exit: '风险条件', invalidation: '趋势失效' })) };
 function fixture(overrides = {}) {
   process.env.OPENAI_API_KEY = 'isolated-test-key';
   const db = {}; const saved = freshState();
@@ -26,6 +27,21 @@ function fixture(overrides = {}) {
   };
   return { deps, db, saved, calls };
 }
+test('only short-term requests and a single short-term strategy are accepted', () => {
+  assert.equal(validateRequest(request()).mode, 'short');
+  assert.deepEqual(validateContent(content), content);
+  for (const mode of ['compare', 'grid', 'long', undefined]) {
+    assert.throws(() => validateRequest({ ...request(), mode }));
+  }
+  for (const strategies of [[], [null], [content.strategies[0], content.strategies[0]], ...['grid', 'long'].map(kind => [{ ...content.strategies[0], kind }])]) {
+    assert.throws(() => validateContent({ ...content, strategies }));
+  }
+  assert.equal(isLegacyReport({ mode: 'short', content }), false);
+  assert.equal(isLegacyReport({ mode: 'compare', content }), true);
+  // The previous short mode also produced three strategies.
+  assert.equal(isLegacyReport({ mode: 'short', content: { ...content, strategies: [...content.strategies, { ...content.strategies[0], kind: 'grid' }] } }), true);
+});
+
 test('split-adjusted indicators do not interpret a split as a crash', () => {
   const q = { price: 50, at: '2026-01-04T00:00:00Z', splits: [{ at: '2026-01-03T00:00:00Z', ratio: 2 }], marks: [{ at: '2026-01-01T00:00:00Z', price: 100 }, { at: '2026-01-02T00:00:00Z', price: 100 }, { at: '2026-01-04T00:00:00Z', price: 50 }] };
   const m = indicators(q, Date.parse(q.at)); assert.equal(m.maxDrawdownObservedPct, 0); assert.equal(m.sma20, null); assert.equal(m.rsi14Simple, null);
@@ -52,6 +68,7 @@ test('budget rejects duplicate, concurrent and over-budget requests; unresolved 
 test('analysis uses server ledger, settles real usage, and never persists report in expense store', async () => {
   const f = fixture(); const r = request();
   const result = await runAnalysis(r, f.deps);
+  assert.equal(result.mode, 'short'); assert.deepEqual(result.content.strategies.map(s => s.kind), ['short']);
   assert.equal(result.snapshot.cash, 100); assert.equal(result.snapshot.maxAdditionalBuy, 30); assert.equal(result.cost, 4000);
   assert.equal(f.db.aiUsage[0].status, 'complete');
   assert(!JSON.stringify(f.db).includes('等待条件')); assert(!JSON.stringify(f.db).includes('PRIVATE'));

@@ -21,10 +21,10 @@ try{
  let aiCalls=0;
  await context.route('**/api/ai',async route=>{
    if(route.request().method()!=='POST')return route.continue();
-   aiCalls++;const request=route.request().postDataJSON();
+   aiCalls++;const request=route.request().postDataJSON();assert.equal(request.mode,'short');
    const current=(await(await page.request.get(base+'/api/state')).json()).state;
    const budget={month:'2026-12',spent:36000,reserved:0,remaining:98964000,limit:100000000,recent:[]};
-   const report={id:request.requestId,createdAt:new Date().toISOString(),expiresAt:new Date(Date.now()+43200000).toISOString(),model:'test-model',mode:request.mode,portfolioFingerprint:portfolioFingerprint(current),quoteAt:new Date().toISOString(),cost:36000,inputTokens:8000,outputTokens:2000,budget,snapshot:{cash:100,assets:200,maxAdditionalBuy:10,positions:[]},sources:[{title:'Test source',url:'https://www.proshares.com/'}],limitations:['测试数据，无实际 AI 调用'],content:{summary:'先观察趋势',regime:'震荡',portfolio:'测试持仓',evidence:['测试依据'],nextStep:'等待条件',risks:['测试风险'],strategies:['short','grid','long'].map(kind=>({kind,verdict:'observe',reason:'先观察',trigger:'测试触发',exit:'测试退出',invalidation:'测试失效'}))}};
+   const report={id:request.requestId,createdAt:new Date().toISOString(),expiresAt:new Date(Date.now()+43200000).toISOString(),model:'test-model',mode:request.mode,portfolioFingerprint:portfolioFingerprint(current),quoteAt:new Date().toISOString(),cost:36000,inputTokens:8000,outputTokens:2000,budget,snapshot:{cash:100,assets:200,maxAdditionalBuy:10,positions:[]},sources:[{title:'Test source',url:'https://www.proshares.com/'}],limitations:['测试数据，无实际 AI 调用'],content:{summary:'先观察趋势',regime:'震荡',portfolio:'测试持仓',evidence:['测试依据'],nextStep:'等待条件',risks:['测试风险'],strategies:['short'].map(kind=>({kind,verdict:'observe',reason:'先观察',trigger:'测试触发',exit:'测试退出',invalidation:'测试失效'}))}};
    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(report)});
  });
  page.on('pageerror',e=>errors.push(e.message));
@@ -66,6 +66,9 @@ try{
  await page.locator('[data-action="analysis"]').click();await page.getByRole('heading',{name:'AI 分析',exact:true}).waitFor();
  await page.getByRole('button',{name:'生成分析',exact:true}).click();await page.getByText('报告已保存在本机。',{exact:true}).waitFor();
  assert.equal(aiCalls,1);await page.getByRole('heading',{name:'先观察趋势',exact:true}).waitFor();
+ assert.equal(await page.locator('.ai-strategy').count(),1);
+ await page.getByRole('heading',{name:'短线方案',exact:true}).waitFor();
+ assert.equal(await page.getByRole('button',{name:/^(网格|长期持有|综合比较)$/}).count(),0);
  await page.reload();await page.waitForSelector('.bottom-nav');await page.locator('[data-action="nav-analysis"]').click();await page.getByRole('heading',{name:'先观察趋势',exact:true}).waitFor();
  const aiDownload=page.waitForEvent('download');await page.getByRole('button',{name:'下载',exact:true}).click();assert.match((await aiDownload).suggestedFilename(),/^ETHAN_AI_/);
  await page.setViewportSize({width:320,height:844});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -73,7 +76,23 @@ try{
  await page.locator('[data-action="mask"]').click();await page.getByRole('heading',{name:'先观察趋势',exact:true}).waitFor();
  await fs.mkdir('.local-data/test-evidence/ai',{recursive:true});await page.screenshot({path:'.local-data/test-evidence/ai/report.png',fullPage:true});
  assert.equal((await(await page.request.get(base+'/api/state')).json()).state.aiReports,undefined);
- await page.getByRole('button',{name:'清除本机报告',exact:true}).click();await page.getByRole('button',{name:'确认清除',exact:true}).click();await page.getByRole('heading',{name:'先观察趋势',exact:true}).waitFor({state:'hidden'});
+ // Legacy reports (including old short mode) keep their original export but show only short-term advice.
+ await page.evaluate(()=>new Promise((resolve,reject)=>{
+   const request=indexedDB.open('ethan-ai-reports-v1',1);
+   request.onerror=()=>reject(request.error);
+   request.onsuccess=()=>{
+     const db=request.result;const tx=db.transaction('reports','readwrite');const store=tx.objectStore('reports');
+     const rows=store.getAll();rows.onsuccess=()=>{for(const row of rows.result){row.content.strategies.push(...['grid','long'].map(kind=>({...row.content.strategies[0],kind,reason:'LEGACY NONSHORT ADVICE'})));row.content.nextStep='LEGACY NEXT STEP';store.put(row);}};
+     tx.oncomplete=()=>{db.close();resolve();};tx.onerror=()=>{db.close();reject(tx.error);};
+   };
+ }));
+ await page.reload();await page.waitForSelector('.bottom-nav');await page.locator('[data-action="nav-analysis"]').click();
+ await page.getByText('旧版报告仅展示短线部分，请重新生成完整短线分析。下载可保留原报告。',{exact:true}).waitFor();
+ assert.equal(await page.locator('.ai-strategy').count(),1);
+ assert.equal(await page.getByText('LEGACY NONSHORT ADVICE',{exact:true}).count(),0);
+ assert.equal(await page.getByText('LEGACY NEXT STEP',{exact:true}).count(),0);
+ await page.getByRole('heading',{name:'短线方案',exact:true}).waitFor();
+ await page.getByRole('button',{name:'清除本机报告',exact:true}).click();await page.getByRole('button',{name:'确认清除',exact:true}).click();await page.getByRole('heading',{name:'短线方案',exact:true}).waitFor({state:'hidden'});
  console.log('PASS: AI navigation, local report persistence/export/delete, masking and 320px layout; no paid API calls');
  await page.locator('[data-action="nav-decision"]').click();
  await fs.mkdir('.local-data/test-evidence/portfolio',{recursive:true});await page.screenshot({path:'.local-data/test-evidence/portfolio/overview.png',fullPage:true});

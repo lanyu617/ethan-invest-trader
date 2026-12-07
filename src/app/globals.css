@@ -76,9 +76,6 @@ main{padding:20px 20px 0;max-width:none;margin:auto}
 .nav-item:hover{color:white}
 .ai-budget-value{font-size:30px;margin:6px 0 12px;overflow-wrap:anywhere}
 .ai-budget-value small{font-size:14px}
-.ai-mode{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--line);margin-bottom:16px}
-.ai-mode button{font-size:12px;padding:10px 2px}
-.ai-mode button[aria-pressed=true]{background:var(--accent);color:var(--bg);font-weight:600}
 .ai-options summary,.ai-report summary,.ai-costs summary{cursor:pointer;min-height:28px;font-size:14px}
 .ai-fields{display:grid;gap:12px;margin-top:20px}
 .ai-toggle{display:flex;align-items:center;gap:10px;font-size:13px;min-height:44px;margin-top:12px}

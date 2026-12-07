@@ -161,7 +161,7 @@ npm run backup:verify -- .local-data/backups/<备份目录>
 
 ### AI 分析
 
-底部新增 AI 分析页：读取持仓与行情，比较短线、网格、长期持有；可选新闻检索。报告仅保存在当前设备（可下载），Supabase 只保存费用账本。每次显示用量估算、预算余额和预留金额；北京时间自然月 $100 上限，预留 $1 安全余量。需要额外执行 `supabase/ai.sql` 并在 Vercel Production 配置 `OPENAI_API_KEY`。详见 [AI 配置、存储及费用规则](docs/ai-analysis.md)。
+底部新增 AI 分析页：读取持仓与行情，聚焦短线机会、入场与退出条件；可选新闻检索。报告仅保存在当前设备（可下载），Supabase 只保存费用账本。每次显示用量估算、预算余额和预留金额；北京时间自然月 $100 上限，预留 $1 安全余量。需要额外执行 `supabase/ai.sql` 并在 Vercel Production 配置 `OPENAI_API_KEY`。详见 [AI 配置、存储及费用规则](docs/ai-analysis.md)。
 
 ### 服务诊断
 
