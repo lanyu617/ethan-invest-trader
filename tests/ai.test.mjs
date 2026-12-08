@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { runAnalysis, validateRequest, validateContent } from '../src/server/ai.ts';
+import { runAnalysis, validateRequest, validateContent, validatePlanContent } from '../src/server/ai.ts';
 import { isLegacyReport } from '../src/ai/types.ts';
 import { indicators } from '../src/ai/metrics.ts';
 import { usageCost } from '../src/server/ai-pricing.ts';
@@ -22,7 +22,7 @@ function fixture(overrides = {}) {
     fetch: async (url, options) => {
       const body = JSON.parse(options.body); calls.push(body);
       assert(!options.body.includes('PRIVATE NOTE'));
-      return Response.json({ status: 'completed', usage: { input_tokens: 1000, output_tokens: 200, input_tokens_details: { cached_tokens: 0 } }, output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(content) }] }] });
+      return Response.json({ status: 'completed', usage: { input_tokens: 1000, output_tokens: 200, input_tokens_details: { cached_tokens: 0 } }, output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({...content,action:JSON.parse(body.input).plan.action,evidenceRefs:['ACCOUNT']}) }] }] });
     }, ...overrides
   };
   return { deps, db, saved, calls };
@@ -69,7 +69,7 @@ test('analysis uses server ledger, settles real usage, and never persists report
   const f = fixture(); const r = request();
   const result = await runAnalysis(r, f.deps);
   assert.equal(result.mode, 'short'); assert.deepEqual(result.content.strategies.map(s => s.kind), ['short']);
-  assert.equal(result.snapshot.cash, 100); assert.equal(result.snapshot.maxAdditionalBuy, 30); assert.equal(result.cost, 4000);
+  assert.equal(result.snapshot.cash, 100); assert.equal(result.snapshot.maxAdditionalBuy, 0); assert.equal(result.cost, 4000);
   assert.equal(f.db.aiUsage[0].status, 'complete');
   assert(!JSON.stringify(f.db).includes('等待条件')); assert(!JSON.stringify(f.db).includes('PRIVATE'));
   assert.equal(f.calls[0].store, false); assert.equal(f.calls[0].max_output_tokens, 6000); assert.equal(f.calls[0].service_tier, 'default');

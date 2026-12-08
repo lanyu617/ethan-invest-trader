@@ -12,11 +12,15 @@ export interface StrategyAdvice {
   reason: string; trigger: string; exit: string; invalidation: string;
 }
 export interface AnalysisContent {
+  action?: import('./plan').RiskPlan['action']; evidenceRefs?: string[];
   summary: string; regime: string; evidence: string[]; portfolio: string;
   strategies: StrategyAdvice[]; nextStep: string; risks: string[];
 }
 export interface Source { title: string; url: string }
 export interface AnalysisReport {
+  plan?: import('./plan').RiskPlan;
+  events?: import('./events').MarketEvent[];
+  evidenceSources?: {id:string;title:string;at:string;url?:string}[];
   id: string; createdAt: string; expiresAt: string; model: string; mode: ReportMode;
   portfolioFingerprint: string; quoteAt: string; content: AnalysisContent;
   sources: Source[]; limitations: string[]; cost: number; inputTokens: number; outputTokens: number;

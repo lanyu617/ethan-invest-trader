@@ -1,0 +1,49 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {riskPlan} from '../src/ai/plan.ts';
+import {indicators} from '../src/ai/metrics.ts';
+import {validatePlanContent} from '../src/server/ai.ts';
+import {parseChart} from '../server/market.mjs';
+import {sourcedEvents} from '../src/ai/events.ts';
+import {backtest} from '../src/ai/backtest.ts';
+const now=Date.parse('2026-12-07T17:00:00Z');
+function quote(){const bars=Array.from({length:60},(_,i)=>({at:new Date(now-(60-i)*86400000).toISOString(),open:40+i*.1,high:41+i*.1,low:39+i*.1,close:40+i*.1,volume:1000}));return {price:46,at:new Date(now).toISOString(),marks:bars.map(b=>({at:b.at,price:b.close})),bars,splits:[],session:{start:'2026-12-07T14:30:00Z',end:'2026-12-07T21:00:00Z'}};}
+function input(){return {cash:10000,assets:10000,positions:[],quotes:{TQQQ:quote(),QQQ:quote()},risk:{maxPositionPct:30,maxLossPct:2,reserveCash:0}};}
+test('ATR, volume and risk sizing reserve losses and round shares down',()=>{
+ const q=quote();assert.equal(indicators(q,now).atr14Simple,2);assert.equal(indicators(q,now).volumeRatio20,1);
+ const p=riskPlan(input(),now);assert.equal(p.action,'conditional_buy');assert.equal(p.stop,42);assert.equal(p.maxShares,48);
+ assert(p.maxShares*(p.entry-p.stop+p.entry*.002)<=p.remainingRisk);
+ const x=input();x.positions=[{symbol:'QQQ',shares:20}];const held=riskPlan(x,now);assert(held.maxShares<p.maxShares);assert(Math.abs(held.existingRisk-81.84)<1e-9);
+});
+test('risk, cash and concentration each cap new buys; data gaps fail closed',()=>{
+ for(const edit of [x=>{x.cash=0;},x=>{x.assets=null;},x=>{x.positions=[{symbol:'QQQ',shares:100}];},x=>{delete x.quotes.QQQ.bars;},x=>{x.quotes.TQQQ.at='invalid';},x=>{x.quotes.TQQQ.at=new Date(now-21*60000).toISOString();},x=>{delete x.quotes.TQQQ.session;},x=>{x.quotes.TQQQ.bars.pop();}]){const x=input();edit(x);assert.equal(riskPlan(x,now).maxShares,0);}
+ const x=input();x.positions=[{symbol:'TQQQ',shares:100}];const p=riskPlan(x,now);assert.equal(p.maxShares,0);assert.equal(p.action,'review_reduce');assert.equal(p.excessPosition,1600);
+});
+test('split basis is consistent across OHLCV and closes',()=>{
+ const q=quote();const expected=indicators(q,now);q.splits=[{at:new Date(now-10*86400000).toISOString(),ratio:2}];
+ for(const b of q.bars)if(Date.parse(b.at)<Date.parse(q.splits[0].at)){for(const key of ['open','high','low','close'])b[key]*=2;b.volume/=2;}
+ q.marks=q.bars.map(b=>({at:b.at,price:b.close}));const actual=indicators(q,now);assert.equal(actual.atr14Simple,expected.atr14Simple);assert.equal(actual.volumeRatio20,expected.volumeRatio20);
+});
+test('unsupported action, buy verdict and unknown or mismatched references are rejected',()=>{
+ const p=riskPlan({...input(),cash:0},now);const good={action:p.action,evidence:['x'],evidenceRefs:['ACCOUNT'],strategies:[{verdict:'observe'}]};
+ assert.equal(validatePlanContent(good,p,['ACCOUNT']),good);
+ for(const bad of [{...good,action:'conditional_buy'},{...good,evidenceRefs:['FAKE']},{...good,evidenceRefs:[]},{...good,strategies:[{verdict:'consider'}]}])assert.throws(()=>validatePlanContent(bad,p,['ACCOUNT']));
+});
+test('provider session end and 2026 early close exclude unfinished daily candles',()=>{
+ const data={chart:{result:[{meta:{symbol:'TQQQ',currency:'USD',regularMarketPrice:50,regularMarketTime:Date.parse('2026-11-27T18:01:00Z')/1000},timestamp:[Date.parse('2026-11-27T14:30:00Z')/1000],indicators:{quote:[{open:[49],high:[51],low:[48],close:[50],volume:[1000]}]}}]}};
+ assert.equal(parseChart(data).bars[0].at,'2026-11-27T18:00:00.000Z');
+ data.chart.result[0].meta.regularMarketTime=Date.parse('2026-11-27T17:59:00Z')/1000;assert.equal(parseChart(data).bars.length,0);
+});
+test('events require retrieved sources and explicit valid dates without inventing publication time',()=>{
+ const sources=[{url:'https://example.com/event',title:'event'}];const e={title:'event',url:sources[0].url,publishedAt:null,eventAt:null};
+ assert.deepEqual(sourcedEvents([e],sources,now),[e]);
+ assert.deepEqual(sourcedEvents([{...e,url:'https://unverified.com'},{...e,publishedAt:'2027-01-01T00:00:00Z'},{...e,eventAt:'tomorrow'}],sources,now),[]);
+});
+test('research simulation uses prior bars, includes costs and fills gaps below stops',()=>{
+ const bars=quote().bars;const regular=backtest(bars,bars,50);assert(regular.trades>0);assert(regular.final<10000+regular.fills.reduce((n,t)=>n+Math.max(t.pnl,0),0)+1e-8);
+ const gap=structuredClone(bars);gap[51]={...gap[51],open:30,high:32,low:29,close:31};const result=backtest(gap,bars,50);
+ assert.equal(result.fills[0].reason,'stop');assert(result.fills[0].pnl<0);
+ // Future data cannot change already completed trades.
+ const changed=structuredClone(bars);changed[58]={...changed[58],open:1,high:2,low:.5,close:1};
+ assert.deepEqual(backtest(changed,bars,50).fills.filter(t=>t.at<bars[58].at),regular.fills.filter(t=>t.at<bars[58].at));
+});

@@ -24,7 +24,7 @@ try{
    aiCalls++;const request=route.request().postDataJSON();assert.equal(request.mode,'short');
    const current=(await(await page.request.get(base+'/api/state')).json()).state;
    const budget={month:'2026-12',spent:36000,reserved:0,remaining:98964000,limit:100000000,recent:[]};
-   const report={id:request.requestId,createdAt:new Date().toISOString(),expiresAt:new Date(Date.now()+43200000).toISOString(),model:'test-model',mode:request.mode,portfolioFingerprint:portfolioFingerprint(current),quoteAt:new Date().toISOString(),cost:36000,inputTokens:8000,outputTokens:2000,budget,snapshot:{cash:100,assets:200,maxAdditionalBuy:10,positions:[]},sources:[{title:'Test source',url:'https://www.proshares.com/'}],limitations:['测试数据，无实际 AI 调用'],content:{summary:'先观察趋势',regime:'震荡',portfolio:'测试持仓',evidence:['测试依据'],nextStep:'等待条件',risks:['测试风险'],strategies:['short'].map(kind=>({kind,verdict:'observe',reason:'先观察',trigger:'测试触发',exit:'测试退出',invalidation:'测试失效'}))}};
+   const report={plan:{version:2,action:'observe',horizonSessions:3,quoteAt:new Date().toISOString(),dailyAt:new Date().toISOString(),marketStatus:'regular',entry:50,stop:46,riskBudget:4,existingRisk:4,remainingRisk:0,maxShares:0,maxAmount:0,excessPosition:0,reasons:['新增风险额度不足'],assumptions:['风险测算测试']},id:request.requestId,createdAt:new Date().toISOString(),expiresAt:new Date(Date.now()+43200000).toISOString(),model:'test-model',mode:request.mode,portfolioFingerprint:portfolioFingerprint(current),quoteAt:new Date().toISOString(),cost:36000,inputTokens:8000,outputTokens:2000,budget,snapshot:{cash:100,assets:200,maxAdditionalBuy:10,positions:[]},sources:[{title:'Test source',url:'https://www.proshares.com/'}],limitations:['测试数据，无实际 AI 调用'],content:{summary:'先观察趋势',regime:'震荡',portfolio:'测试持仓',evidence:['测试依据'],nextStep:'等待条件',risks:['测试风险'],strategies:['short'].map(kind=>({kind,verdict:'observe',reason:'先观察',trigger:'测试触发',exit:'测试退出',invalidation:'测试失效'}))}};
    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(report)});
  });
  page.on('pageerror',e=>errors.push(e.message));
@@ -66,7 +66,7 @@ try{
  await page.locator('[data-action="analysis"]').click();await page.getByRole('heading',{name:'AI 分析',exact:true}).waitFor();
  await page.getByRole('button',{name:'生成分析',exact:true}).click();await page.getByText('报告已保存在本机。',{exact:true}).waitFor();
  assert.equal(aiCalls,1);await page.getByRole('heading',{name:'先观察趋势',exact:true}).waitFor();
- assert.equal(await page.locator('.ai-strategy').count(),1);
+ assert.equal(await page.locator('.ai-strategy').count(),2);
  await page.getByRole('heading',{name:'短线方案',exact:true}).waitFor();
  assert.equal(await page.getByRole('button',{name:/^(网格|长期持有|综合比较)$/}).count(),0);
  await page.reload();await page.waitForSelector('.bottom-nav');await page.locator('[data-action="nav-analysis"]').click();await page.getByRole('heading',{name:'先观察趋势',exact:true}).waitFor();
@@ -88,7 +88,7 @@ try{
  }));
  await page.reload();await page.waitForSelector('.bottom-nav');await page.locator('[data-action="nav-analysis"]').click();
  await page.getByText('旧版报告仅展示短线部分，请重新生成完整短线分析。下载可保留原报告。',{exact:true}).waitFor();
- assert.equal(await page.locator('.ai-strategy').count(),1);
+ assert.equal(await page.locator('.ai-strategy').count(),2);
  assert.equal(await page.getByText('LEGACY NONSHORT ADVICE',{exact:true}).count(),0);
  assert.equal(await page.getByText('LEGACY NEXT STEP',{exact:true}).count(),0);
  await page.getByRole('heading',{name:'短线方案',exact:true}).waitFor();

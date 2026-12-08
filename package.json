@@ -16,6 +16,7 @@
     "backup:db": "node --import tsx scripts/backup-database.mjs",
     "backup:verify": "node scripts/verify-backup.mjs",
     "check:schedule": "node --import tsx scripts/check-schedule.mjs",
+    "ai:backtest": "node --import tsx scripts/ai-backtest.mjs",
     "ai:cache": "node --import tsx scripts/ai-cache.mjs",
     "ai:migrate": "node scripts/migrate-ai.mjs"
   },

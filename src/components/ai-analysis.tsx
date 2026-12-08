@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AppState } from '../core';
 import { isLegacyReport, portfolioFingerprint, type AnalysisReport, type Budget } from '../ai/types';
+import { ACTION_LABELS } from '../ai/plan';
 import { clearLocalReports, downloadReport, localReports, saveLocalReport } from '../ai/local-reports';
 import { api, errorMessage } from '../lib/client-api';
 import { Button, Field, Icon } from './ui';
@@ -82,14 +83,20 @@ export function AiAnalysis({ state, owner }: { state: AppState; owner: string })
       <p className="section-note">{time(report.createdAt)} · {report.model}<br/>本次 {money(report.cost)} · 输入 {report.inputTokens.toLocaleString()} / 输出 {report.outputTokens.toLocaleString()} tokens</p>
       {stale && <p className="notice">持仓已变化或报告超过 12 小时，请重新分析。</p>}
       {masked ? <div className="card empty"><p>报告包含持仓金额，已随隐私模式隐藏。</p></div> : <article className="ai-report">
+        {report.plan && <div className="card ai-strategy"><div className="eyebrow">当前行动</div><h2>{ACTION_LABELS[report.plan.action]}</h2>
+          <p>{report.plan.reasons.join('；') || '先在券商核对报价和交易成本，再评估条件是否满足。'}</p>
+          <div className="ai-summary-values"><span>新增整股测算上限 <strong>{report.plan.maxShares} 股</strong></span><span>剩余风险额度 <strong>{usd(report.plan.remainingRisk)}</strong></span><span>超出仓位上限 <strong>{usd(report.plan.excessPosition)}</strong></span></div>
+          <details><summary>测算依据</summary><dl><dt>参考价格 / 风险参考价</dt><dd>{usd(report.plan.entry)} / {usd(report.plan.stop)}</dd><dt>风险预算 / 已占用</dt><dd>{usd(report.plan.riskBudget)} / {usd(report.plan.existingRisk)}</dd><dt>观察期限</dt><dd>{report.plan.horizonSessions} 个交易日；报价变化后重新测算</dd></dl><ul>{report.plan.assumptions.map(t=><li key={t}>{t}</li>)}</ul><p className="section-note">报价：{time(report.plan.quoteAt)}<br/>完整日线：{report.plan.dailyAt?time(report.plan.dailyAt):'缺失'}<br/>数量为测算上限，不是买入指令。</p></details>
+        </div>}
         {legacy && <p className="notice">旧版报告仅展示短线部分，请重新生成完整短线分析。下载可保留原报告。</p>}
         {!legacy && <>
         <div className="card"><div className="eyebrow">{report.content.regime}</div><h2>{report.content.summary}</h2><p>{report.content.portfolio}</p><div className="ai-summary-values"><span>现金 <strong>{usd(report.snapshot.cash)}</strong></span><span>新增买入上限 <strong>{usd(report.snapshot.maxAdditionalBuy)}</strong></span></div><small>金额上限由现金和仓位约束计算，并非建议买入金额。</small></div>
-        <div className="card"><h3>判断依据</h3><ul>{report.content.evidence.map((t, i) => <li key={i}>{t}</li>)}</ul></div>
+        <div className="card"><h3>判断依据</h3><ul>{report.content.evidence.map((t, i) => { const source=report.evidenceSources?.find(s=>s.id===report.content.evidenceRefs?.[i]);return <li key={i}>{t}{source&&<small className="evidence-source"><br/>{source.url?<a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a>:source.title} · {source.id.startsWith('NEWS_')?'检索时间：':''}{time(source.at)}</small>}</li>;})}</ul></div>
         </>}
         {report.content.strategies.filter(s => s.kind === 'short').map(s => <div className="card ai-strategy" key={s.kind}><div className="between"><h3>短线方案</h3><span className="ai-verdict">{verdicts[s.verdict]}</span></div><p>{s.reason}</p><dl><dt>触发条件</dt><dd>{s.trigger}</dd><dt>退出条件</dt><dd>{s.exit}</dd><dt>何时失效</dt><dd>{s.invalidation}</dd></dl></div>)}
         {!legacy && <div className="card"><h3>下一步</h3><p>{report.content.nextStep}</p></div>}
         <details className="card"><summary>风险与数据边界</summary><ul>{[...(legacy ? [] : report.content.risks), ...report.limitations].map((t, i) => <li key={i}>{t}</li>)}</ul><p className="section-note">行情时间：{time(report.quoteAt)}<br/>条件式分析，不自动下单；尚未进行策略回测。</p></details>
+        {!!report.events?.length && <details className="card"><summary>市场事件</summary>{report.events.map((e,i)=><div key={i}><p><a href={e.url} target="_blank" rel="noopener noreferrer">{e.title}</a></p><small>发布：{e.publishedAt?time(e.publishedAt):'未核实'}<br/>事件：{e.eventAt?time(e.eventAt):'未核实'}</small></div>)}<p className="section-note">来源由搜索返回，交易前仍需核对原文。</p></details>}
         {report.sources.length > 0 && <details className="card"><summary>新闻来源</summary><ul>{report.sources.map((s, i) => <li key={i}><a href={s.url} target="_blank" rel="noopener noreferrer">{s.title}</a></li>)}</ul></details>}
       </article>}
     </>}

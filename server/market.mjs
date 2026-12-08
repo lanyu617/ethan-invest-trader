@@ -9,8 +9,22 @@ export function parseChart(data,symbol='TQQQ'){
  if(!Number.isFinite(price)||price<=0||!Number.isFinite(stamp))throw Error('Invalid quote');
  const splits=Object.values(r.events?.splits??{}).map(s=>({day:nyDate(s.date),at:nyTime(nyDate(s.date),0),ratio:Number(s.numerator)/Number(s.denominator)}));
  if(splits.some(s=>!Number.isFinite(s.ratio)||s.ratio<=0))throw Error('Invalid split');
- const marks=(r.timestamp??[]).flatMap((t,i)=>{const p=r.indicators?.quote?.[0]?.close?.[i];const day=nyDate(t);const at=nyTime(day,16);if(!Number.isFinite(p)||p<=0||Date.parse(at)>stamp*1000)return [];const factor=splits.filter(s=>s.day>day).reduce((n,s)=>n*s.ratio,1);return [{at,price:p*factor}];});
- return {price,at:new Date(stamp*1000).toISOString(),source:'Yahoo Finance · 公开行情，可能延迟',marks,splits:splits.map(({at,ratio})=>({at,ratio}))};
+ const period=r.meta.currentTradingPeriod?.regular;
+ const session=Number.isFinite(period?.start)&&Number.isFinite(period?.end)&&period.end>period.start?{start:new Date(period.start*1000).toISOString(),end:new Date(period.end*1000).toISOString()}:undefined;
+ const bars=[];
+ const marks=(r.timestamp??[]).flatMap((t,i)=>{
+   const q=r.indicators?.quote?.[0];const p=q?.close?.[i];const day=nyDate(t);
+   // Use provider session end where available. Published 2026 early closes:
+   // https://www.nasdaq.com/market-activity/stock-market-holiday-schedule
+   const at=session&&nyDate(period.start)===day?session.end:nyTime(day,['2026-11-27','2026-12-24'].includes(day)?13:16);
+   if(!Number.isFinite(p)||p<=0||Date.parse(at)>stamp*1000)return [];
+   const factor=splits.filter(s=>s.day>day).reduce((n,s)=>n*s.ratio,1);
+   const [open,high,low,volume]=[q.open?.[i],q.high?.[i],q.low?.[i],q.volume?.[i]];
+   // Store contemporaneous prices/volume, matching ledger marks. Metrics reverse splits once.
+   if([open,high,low].every(v=>Number.isFinite(v)&&v>0)&&Number.isFinite(volume)&&volume>=0&&low<=Math.min(open,p)&&high>=Math.max(open,p))bars.push({at,open:open*factor,high:high*factor,low:low*factor,close:p*factor,volume:volume/factor});
+   return [{at,price:p*factor}];
+ });
+ return {price,at:new Date(stamp*1000).toISOString(),source:'Yahoo Finance · 公开行情，可能延迟',marks,bars,splits:splits.map(({at,ratio})=>({at,ratio})),session,fetchedAt:new Date().toISOString()};
 }
 export async function market({force=false,symbol='TQQQ'}={}){
  if(!/^[A-Z][A-Z0-9.-]{0,9}$/.test(symbol))throw new HttpError(400,'Invalid symbol');

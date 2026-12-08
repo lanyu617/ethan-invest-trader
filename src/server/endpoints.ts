@@ -43,5 +43,7 @@ export const marketEndpoint = endpoint(async (request) => {
   const assets:Record<string,Awaited<ReturnType<typeof market>>>={};
   results.slice(1).forEach((result,i)=>{if(result.status==='fulfilled')assets[symbols[i]]=result.value;});
   if(results.every(r=>r.status==='rejected'))throw new HttpError(503,'行情暂不可用，可手动估值。');
-  return {...root,assets};
+  // OHLCV is for server-side research; don't send years of extra bars to phones.
+  const compact=(q:Awaited<ReturnType<typeof market>>)=>{const {bars,...rest}=q;void bars;return rest;};
+  return {...compact(root),assets:Object.fromEntries(Object.entries(assets).map(([s,q])=>[s,compact(q)]))};
 });
