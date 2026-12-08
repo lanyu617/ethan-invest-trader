@@ -100,6 +100,8 @@ export function periodKey(day:string,period:string){
  if(period==='week'){const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+6)%7);return d.toISOString().slice(0,10)+' 周';}return day;
 }
 export function periods(points:ReturnType<typeof history>,period:string,entries:Entry[]){
+ // Open periods accumulate through the latest available valuation; complete refers
+ // to valuation coverage, not whether the calendar day/week/month/year has ended.
  const groups=new Map<string,{key:string;pnl:number;rate:number|null;complete:boolean}>();
  for(const p of points){const key=periodKey(p.day,period);let g=groups.get(key);if(!g){g={key,pnl:0,rate:null,complete:true};groups.set(key,g);}
   // Period return uses beginning market value plus gross purchases during the period (not annualized/TWR).

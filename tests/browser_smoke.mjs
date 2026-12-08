@@ -96,7 +96,34 @@ try{
  console.log('PASS: AI navigation, local report persistence/export/delete, masking and 320px layout; no paid API calls');
  await page.locator('[data-action="nav-decision"]').click();
  await fs.mkdir('.local-data/test-evidence/portfolio',{recursive:true});await page.screenshot({path:'.local-data/test-evidence/portfolio/overview.png',fullPage:true});
- await page.locator('.bottom-nav [data-action="nav-review"]').click();await page.locator('[data-action="profit-period:year"]').click();await page.screenshot({path:'.local-data/test-evidence/portfolio/returns.png',fullPage:true});
+ await page.locator('.bottom-nav [data-action="nav-review"]').click();
+ const calendar=page.getByRole('region',{name:'收益日历'});
+ for(const width of [320,390]){
+   await page.setViewportSize({width,height:844});
+   for(const period of ['day','week','month','year']){
+     await page.locator(`[data-action="profit-period:${period}"]`).click();
+     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+     if(period==='month')assert.equal(await calendar.locator('.calendar-cell').count(),12);
+     if(period==='year')assert.equal(await calendar.locator('.calendar-cell-label').first().textContent(),'2026年');
+     await calendar.screenshot({path:`.local-data/test-evidence/portfolio/calendar-${period}-${width}.png`});
+   }
+ }
+ await page.locator('[data-action="profit-period:day"]').click();
+ const initialMonth=await calendar.locator('.calendar-navigation strong').textContent();
+ assert(await calendar.getByRole('button',{name:'下个月',exact:true}).isDisabled());
+ await calendar.getByRole('button',{name:'上个月',exact:true}).click();
+ assert.notEqual(await calendar.locator('.calendar-navigation strong').textContent(),initialMonth);
+ await calendar.getByRole('button',{name:'下个月',exact:true}).click();
+ assert.equal(await calendar.locator('.calendar-navigation strong').textContent(),initialMonth);
+ await calendar.getByRole('button',{name:'收益率',exact:true}).click();
+ assert.equal(await calendar.getByRole('button',{name:'收益率',exact:true}).getAttribute('aria-pressed'),'true');
+ await page.locator('[data-action="profit-period:year"]').click();
+ await page.locator('[data-action="mask"]').click();
+ await page.waitForFunction(()=>!document.querySelector('.profit-calendar .calendar-cell.positive,.profit-calendar .calendar-cell.negative'));
+ assert.equal(await calendar.locator('.calendar-cell.positive,.calendar-cell.negative').count(),0);
+ await page.locator('[data-action="mask"]').click();
+ console.log('PASS: calendar periods, 2026 start, month navigation, metrics, masking and mobile widths');
+ await page.screenshot({path:'.local-data/test-evidence/portfolio/returns.png',fullPage:true});
  await page.locator('.bottom-nav [data-action="nav-review"]').click();await page.locator('#review-note').fill('Private test note <script>not executable</script>');
  await page.locator('[data-action="market-refresh"]').click();await page.waitForFunction(()=>!document.querySelector('[data-action="market-refresh"]').disabled);
  assert.equal(await page.locator('#review-note').inputValue(),'Private test note <script>not executable</script>');
