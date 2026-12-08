@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { history, periods, value, symbolOf } from '../../portfolio';
 import { formatters } from '../../lib/format';
 import { Intro, Metric } from '../ui';
-import { LegacyNotice, Methodology, TradeActions, type PortfolioProps } from './shared';
+import { LegacyNotice, TradeActions, type PortfolioProps } from './shared';
 export function Overview({ state, market, onAction, quote }: PortfolioProps & { quote: React.ReactNode }) {
   const { usd, pct, qty } = formatters(state.preferences.mask);
   const stats = useMemo(() => {
@@ -31,5 +31,5 @@ export function Overview({ state, market, onAction, quote }: PortfolioProps & { 
       <Metric label="最高累计收益" value={usd(stats.top)} note="已观测值"/><Metric label="最高累计收益率" value={pct(stats.topRate)} note="已观测值"/>
       <Metric label="最近成交前累计收益" value={usd(stats.before?.total)} note="按该笔成交价估算"/><Metric label="最近成交前收益率" value={pct(stats.before?.rate)} note="按该笔成交价估算"/>
       <Metric label="累计买入支出" value={usd(b.bought)}/><Metric label="净分红 / 总费用" value={usd(b.dividends)} note={`${usd(b.fees)} 费用`}/>
-    </div><Methodology/></>;
+    </div></>;
 }

@@ -56,5 +56,5 @@ export function StrategyForm({ model, onDone, onCancel }: FormProps) {
       if ((draft.account?.filledTranches ?? 0) > next.tranches) throw new Error('新档数小于已执行档数。');
       draft.strategy = next; draft.events.unshift({ id: crypto.randomUUID(), type: '策略参数更新', description: `研究参数 v${next.version}`, at: new Date().toISOString() });
     }); onDone();
-  }}><p className="section-note">参数用于计划计算，不代表交易建议。</p><div className="form-grid">{fields.map(([name, label]) => <Field key={name} name={name} label={label} defaultValue={model.state.strategy[name]} required/>)}</div></SaveForm>;
+  }}>{/* 策略参数仅用于计划计算，不作为交易指令。 */}<div className="form-grid">{fields.map(([name, label]) => <Field key={name} name={name} label={label} defaultValue={model.state.strategy[name]} required/>)}</div></SaveForm>;
 }

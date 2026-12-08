@@ -25,10 +25,11 @@
 .calendar-cell.is-future{opacity:.4}
 .calendar-cell-label{color:var(--text);font-size:13px;font-weight:500}
 .calendar-cell strong{max-width:100%;font-size:12px;line-height:1.4;letter-spacing:0;overflow-wrap:anywhere;text-align:center}
-.calendar-grid-day .calendar-cell{min-height:66px;padding:8px 1px;gap:6px}
-.calendar-grid-day .calendar-cell strong{font-size:10px}
+.calendar-grid-day .calendar-cell{width:100%;aspect-ratio:1;min-height:0;padding:2px 1px;display:grid;grid-template-rows:repeat(2,minmax(0,1fr));align-items:center;gap:0;container-type:inline-size;overflow:hidden}
+.calendar-grid-day .calendar-cell-label{font-size:12px;line-height:1;text-align:center;font-variant-numeric:tabular-nums}
+.calendar-grid-day .calendar-cell strong{width:100%;min-width:0;font-size:10px;line-height:1.2;white-space:nowrap;overflow-wrap:normal;overflow:hidden;text-overflow:ellipsis}
 .calendar-grid-week .calendar-cell-label{font-size:11px;letter-spacing:-.4px;white-space:nowrap}
-@media(max-width:360px){.profit-calendar.card{padding:12px}.calendar-grid,.calendar-weekdays{gap:3px}.calendar-grid-day .calendar-cell strong{font-size:9px}.calendar-grid-week .calendar-cell-label{font-size:10px}.calendar-cell strong{font-size:11px}}
+@media(max-width:360px){.profit-calendar.card{padding:12px}.calendar-grid,.calendar-weekdays{gap:3px}.calendar-grid-week .calendar-cell-label{font-size:10px}.calendar-cell strong{font-size:11px}}
 *{box-sizing:border-box}
 html{min-width:320px;background:var(--bg);scroll-behavior:smooth}
 body{margin:0;color:var(--text);font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}

@@ -37,10 +37,10 @@ export function ProfitCalendar({ points, entries, masked }: { points: ReturnType
         const tone = masked || value === null || Math.abs(value) < .005 ? 'neutral' : value > 0 ? 'positive' : 'negative';
         const display = future ? '—' : row && !row.complete ? '不完整' : value === null ? '—' : masked ? '••••' : `${value > 0 ? '+' : ''}${value.toFixed(2)}${metric === 'rate' ? '%' : ''}`;
         return <div key={slot.key} className={`calendar-cell ${tone}${current ? ' is-current' : ''}${future ? ' is-future' : ''}`} aria-current={current ? 'date' : undefined} aria-label={`${slot.label}${current ? '，当前' : ''}，${display}`} title={`${slot.start} — ${slot.end}：${display}`}>
-          <span className="calendar-cell-label">{slot.label}</span><strong className="num">{display}</strong>
+          <span className="calendar-cell-label">{slot.label}</span><strong className="num" style={period === 'day' ? { fontSize: `clamp(7px, ${150 / Math.max(5, display.length)}cqi, 10px)` } : undefined}>{display}</strong>
         </div>;
       })}
     </div>
-    <p className="section-note">当前日、周、月、年均累计至最新估值，不必等周期结束。{period === 'week' ? '每周从周一开始，跨月不截断。' : ''}「—」表示暂无数据或尚未发生；「不完整」表示缺少计算所需估值。</p>
+    {/* 未结束周期累计至最新估值；周一开周、跨月不截断。缺失估值不补零。 */}
   </section>;
 }

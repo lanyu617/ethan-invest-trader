@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { beijingDay, history, periods } from '../../portfolio';
 import { formatters } from '../../lib/format';
 import { Button, Intro } from '../ui';
-import { Methodology, type PortfolioProps } from './shared';
+import type { PortfolioProps } from './shared';
 import { ProfitChart } from './profit-chart';
 import { ProfitCalendar } from './profit-calendar';
 export function Performance({ state, market, quote, onSaveNote, saving }: PortfolioProps & { quote: React.ReactNode; onSaveNote: (note: string) => void; saving: boolean }) {
@@ -28,7 +28,7 @@ export function Performance({ state, market, quote, onSaveNote, saving }: Portfo
   }, [state.ledger, market, year, metric]);
   return <><Intro english="PERFORMANCE">收益明细</Intro>{quote}
     <div className="performance-controls"><label>年份 <select id="profit-year" value={year} onChange={e => setYear(e.target.value)}>{result.years.map(y => <option key={y}>{y}</option>)}</select></label><select id="profit-metric" aria-label="曲线指标" value={metric} onChange={e => setMetric(e.target.value)}><option value="amount">收益金额</option><option value="rate">收益率</option></select></div>
-    <section className="card"><small>{year} 年累计收益</small><div className="value-big num">{usd(result.annual)}</div>{state.preferences.mask ? <p>金额已隐藏</p> : <ProfitChart curve={result.curve} year={year} metric={metric}/>}<p className="section-note">按已有估值点绘制，缺失日期不补造。</p></section>
+    <section className="card"><small>{year} 年累计收益</small><div className="value-big num">{usd(result.annual)}</div>{state.preferences.mask ? <p>金额已隐藏</p> : <ProfitChart curve={result.curve} year={year} metric={metric}/>}{/* 仅绘制已有估值点，不补造缺失日期。 */}</section>
     <ProfitCalendar points={result.points} entries={state.ledger ?? []} masked={state.preferences.mask}/>
-    <section className="card"><label className="field"><span>复盘笔记</span><textarea id="review-note" maxLength={20000} rows={4} value={note} onChange={e => setNote(e.target.value)}/></label><Button kind="secondary full" action="save-note" disabled={saving} onClick={() => onSaveNote(note)}>{saving ? '保存中…' : '保存笔记'}</Button></section><Methodology/></>;
+    <section className="card"><label className="field"><span>复盘笔记</span><textarea id="review-note" maxLength={20000} rows={4} value={note} onChange={e => setNote(e.target.value)}/></label><Button kind="secondary full" action="save-note" disabled={saving} onClick={() => onSaveNote(note)}>{saving ? '保存中…' : '保存笔记'}</Button></section></>;
 }

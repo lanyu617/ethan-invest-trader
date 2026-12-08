@@ -2,6 +2,7 @@ export type AnalysisMode = 'short';
 // Historical reports remain readable/exportable; new requests only support short-term analysis.
 type ReportMode = AnalysisMode | 'compare' | 'grid' | 'long';
 export interface RiskSettings { maxPositionPct: number; maxLossPct: number; reserveCash: number }
+export const DEFAULT_RISK_SETTINGS: RiskSettings = { maxPositionPct: 100, maxLossPct: 30, reserveCash: 0 };
 export interface AnalysisRequest { requestId: string; mode: AnalysisMode; news: boolean; risk: RiskSettings }
 export interface Budget {
   month: string; spent: number; reserved: number; remaining: number; limit: number;
@@ -18,6 +19,7 @@ export interface AnalysisContent {
 }
 export interface Source { title: string; url: string }
 export interface AnalysisReport {
+  trading?: ReturnType<typeof import('./trading-context').tradingContext>;
   plan?: import('./plan').RiskPlan;
   events?: import('./events').MarketEvent[];
   evidenceSources?: {id:string;title:string;at:string;url?:string}[];

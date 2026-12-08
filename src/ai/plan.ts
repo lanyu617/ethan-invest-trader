@@ -10,7 +10,7 @@ export interface RiskPlan {
   existingRisk: number | null; remainingRisk: number | null; maxShares: number; maxAmount: number;
   excessPosition: number | null; reasons: string[]; assumptions: string[];
 }
-export const ACTION_LABELS = { observe:'等待确认',review_reduce:'优先核对超限仓位',conditional_buy:'满足条件后再评估买入' };
+export const ACTION_LABELS = { observe:'暂不新增 · 评估持有与退出',review_reduce:'核对自设仓位上限',conditional_buy:'可评估条件式买入' };
 export function riskPlan(input: { cash: number | null; assets: number | null; positions: {symbol:string;shares:number}[]; quotes:Record<string,Market>; risk:RiskSettings }, now=Date.now()):RiskPlan {
   const {cash,assets,positions,quotes,risk}=input;const q=quotes.TQQQ;const m=q?indicators(q,now):null;
   const usable=(v:number|null|undefined):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>0;

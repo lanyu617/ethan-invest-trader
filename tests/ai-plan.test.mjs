@@ -6,6 +6,8 @@ import {validatePlanContent} from '../src/server/ai.ts';
 import {parseChart} from '../server/market.mjs';
 import {sourcedEvents} from '../src/ai/events.ts';
 import {backtest} from '../src/ai/backtest.ts';
+import {tradingContext} from '../src/ai/trading-context.ts';
+import {DEFAULT_RISK_SETTINGS} from '../src/ai/types.ts';
 const now=Date.parse('2026-12-07T17:00:00Z');
 function quote(){const bars=Array.from({length:60},(_,i)=>({at:new Date(now-(60-i)*86400000).toISOString(),open:40+i*.1,high:41+i*.1,low:39+i*.1,close:40+i*.1,volume:1000}));return {price:46,at:new Date(now).toISOString(),marks:bars.map(b=>({at:b.at,price:b.close})),bars,splits:[],session:{start:'2026-12-07T14:30:00Z',end:'2026-12-07T21:00:00Z'}};}
 function input(){return {cash:10000,assets:10000,positions:[],quotes:{TQQQ:quote(),QQQ:quote()},risk:{maxPositionPct:30,maxLossPct:2,reserveCash:0}};}
@@ -18,6 +20,28 @@ test('ATR, volume and risk sizing reserve losses and round shares down',()=>{
 test('risk, cash and concentration each cap new buys; data gaps fail closed',()=>{
  for(const edit of [x=>{x.cash=0;},x=>{x.assets=null;},x=>{x.positions=[{symbol:'QQQ',shares:100}];},x=>{delete x.quotes.QQQ.bars;},x=>{x.quotes.TQQQ.at='invalid';},x=>{x.quotes.TQQQ.at=new Date(now-21*60000).toISOString();},x=>{delete x.quotes.TQQQ.session;},x=>{x.quotes.TQQQ.bars.pop();}]){const x=input();edit(x);assert.equal(riskPlan(x,now).maxShares,0);}
  const x=input();x.positions=[{symbol:'TQQQ',shares:100}];const p=riskPlan(x,now);assert.equal(p.maxShares,0);assert.equal(p.action,'review_reduce');assert.equal(p.excessPosition,1600);
+});
+
+test('active trading permits positions above 30% and full allocation without a forced sell',()=>{
+ const x=input();x.risk={...DEFAULT_RISK_SETTINGS};x.positions=[{symbol:'TQQQ',shares:100}];x.cash=5400;
+ const p=riskPlan(x,now);assert.equal(p.excessPosition,0);assert.equal(p.action,'conditional_buy');assert(p.maxShares>0);
+ const trading=tradingContext({...x,heldShares:100,quote:x.quotes.TQQQ,plan:p},now);
+ assert.equal(trading.currentPositionPct,46);assert.equal(trading.scenarios.length,4);
+ const full=trading.scenarios.at(-1);assert(full.actualPct>99);assert(full.withinRisk);assert(full.canAddNow);
+ assert(full.changeShares*46*1.002<=x.cash);
+ x.assets=4600;x.cash=0;
+ const held=riskPlan(x,now);assert.equal(held.action,'observe');assert.equal(held.excessPosition,0);
+ // Exceeding a stricter risk reference blocks additions, not an automatic sell.
+ x.risk.maxLossPct=1;assert.equal(riskPlan(x,now).action,'observe');
+});
+
+test('position scenarios respect cash reserves, other holdings, custom caps and missing data',()=>{
+ const x=input();x.risk={maxPositionPct:60,maxLossPct:30,reserveCash:2000};x.cash=3000;x.positions=[{symbol:'QQQ',shares:50}];
+ const p=riskPlan(x,now), context=tradingContext({...x,heldShares:0,quote:x.quotes.TQQQ,plan:p},now);
+ assert.deepEqual(context.scenarios.map(s=>s.targetPct),[25,50,60]);
+ for(const s of context.scenarios){assert(s.changeShares*46*1.002<=1000);assert(s.loss>=p.existingRisk);}
+ x.quotes.TQQQ.bars=[];const unavailable=riskPlan(x,now);
+ assert(tradingContext({...x,heldShares:0,quote:x.quotes.TQQQ,plan:unavailable},now).scenarios.every(s=>s.loss===null&&!s.canAddNow));
 });
 test('split basis is consistent across OHLCV and closes',()=>{
  const q=quote();const expected=indicators(q,now);q.splits=[{at:new Date(now-10*86400000).toISOString(),ratio:2}];
