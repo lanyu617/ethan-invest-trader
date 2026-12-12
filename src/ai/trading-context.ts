@@ -1,5 +1,6 @@
 import type { Market } from '../portfolio';
 import { indicators } from './metrics';
+import { tradeIdeas } from './trade-ideas';
 import type { RiskPlan } from './plan';
 import type { RiskSettings } from './types';
 
@@ -24,7 +25,7 @@ export function tradingContext(input: { cash: number | null; assets: number | nu
   });
   return { style: 'TQQQ 波动交易；允许在条件满足时重仓或接近满仓，仓位比例本身不是卖出信号',
     currentPositionPct: assets !== null && assets > 0 && plan.entry !== null ? heldShares * plan.entry / assets * 100 : null,
-    riskSettings: risk,
+    riskSettings: risk, ideas: tradeIdeas(plan, heldShares, m.sma20, m.high20),
     levels: { asOf: m.asOf, sma20: m.sma20, sma50: m.sma50, high20: m.high20, low20: m.low20, atr14: m.atr14Simple }, scenarios,
     assumptions: ['目标档位仅用于比较，并非建议仓位；实际比例受现金、保留现金、其他持仓、整股和交易摩擦约束。', '场景损失为现价到2ATR参考价的全账户估算，不是最大亏损保证；不计减仓费用、跳空与流动性恶化。', 'canAddNow 为否时只能列出后续观察条件，更新行情并重新测算后才评估新增仓位。'] };
 }

@@ -20,6 +20,12 @@ export function AiAnalysis({ state, owner }: { state: AppState; owner: string })
   const [busy, setBusy] = useState(false); const [loading, setLoading] = useState(true);
   const [reports, setReports] = useState<AnalysisReport[]>([]); const [report, setReport] = useState<AnalysisReport | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [expiredReport, setExpiredReport] = useState('');
+  useEffect(() => {
+    if (!report) return;
+    const timer = window.setTimeout(() => setExpiredReport(report.id), Math.max(0, Date.parse(report.expiresAt) - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [report]);
   const alive = useRef(true); const inFlight = useRef(false);
   const refresh = async () => {
     try { const s = await api<Status>('ai'); if (alive.current) { setStatus(s); setError(''); } }
@@ -57,7 +63,7 @@ export function AiAnalysis({ state, owner }: { state: AppState; owner: string })
   };
   const masked = state.preferences.mask;
   const legacy = report ? isLegacyReport(report) : false;
-  const stale = report && (report.portfolioFingerprint !== portfolioFingerprint(state) || Date.parse(report.expiresAt) < Date.now());
+  const stale = report && (expiredReport === report.id || report.portfolioFingerprint !== portfolioFingerprint(state) || Date.parse(report.expiresAt) <= Date.now());
   const validRisk = maxPosition !== '' && maxLoss !== '' && reserve !== '' && Number(maxPosition) >= 1 && Number(maxPosition) <= 100 && Number(maxLoss) >= 0.1 && Number(maxLoss) <= 30 && Number(reserve) >= 0 && Number(reserve) <= 1e9;
   const reserved = news ? status?.reserveNews ?? 9000000 : status?.reserveBasic ?? 200000;
   return <section className="ai-page" aria-labelledby="ai-title">
@@ -91,7 +97,15 @@ export function AiAnalysis({ state, owner }: { state: AppState; owner: string })
           <div className="ai-summary-values"><span>新增整股测算上限 <strong>{report.plan.maxShares} 股</strong></span><span>剩余风险额度 <strong>{usd(report.plan.remainingRisk)}</strong></span><span>超出自设仓位上限 <strong>{usd(report.plan.excessPosition)}</strong></span></div>
           <details><summary>测算依据</summary><dl><dt>参考价格 / 风险参考价</dt><dd>{usd(report.plan.entry)} / {usd(report.plan.stop)}</dd><dt>回撤参考额 / 当前场景损失</dt><dd>{usd(report.plan.riskBudget)} / {usd(report.plan.existingRisk)}</dd><dt>观察期限</dt><dd>{report.plan.horizonSessions} 个交易日；报价变化后重新测算</dd></dl><ul>{report.plan.assumptions.map(t=><li key={t}>{t}</li>)}</ul><p className="section-note">报价：{time(report.plan.quoteAt)}<br/>完整日线：{report.plan.dailyAt?time(report.plan.dailyAt):'缺失'} </p></details>
         </div>}
-        {!report.trading && <p className="section-note">历史报告沿用生成时的仓位设置；重新分析后使用新的交易思路。</p>}
+        {report.trading?.ideas && !stale && <div className="card"><h3>TQQQ 条件式买卖建议</h3>
+          {(['buy', 'sell'] as const).map(side => {
+            const idea = report.trading!.ideas[side];
+            return <div key={side}><div className="info-row"><strong>{side === 'buy' ? '买入' : '卖出'}</strong>
+              <span>{idea.price === null ? '暂缓 · 0 股' : `${usd(idea.price)} / 股 · ${idea.shares} 股`}</span></div>
+              <p className="section-note">{idea.condition}</p></div>;
+          })}
+        </div>}
+        {!report.trading?.ideas && <p className="section-note">重新生成分析可查看条件式买卖参考价和股数。</p>}
         {report.trading && <div className="card"><h3>仓位与回撤场景</h3><p>当前 TQQQ 仓位 {report.trading.currentPositionPct === null ? '待补全' : report.trading.currentPositionPct.toFixed(1) + '%'} · 自设上限 {report.trading.riskSettings.maxPositionPct}% · 回撤参考 {report.trading.riskSettings.maxLossPct}%</p>{/* 保持其他持仓不变，比较不同目标仓位下的全账户压力损失。 */}{report.trading.scenarios.map(s => <div className="info-row" key={s.targetPct}><span>目标 {s.targetPct}%<br/><small>现金约束后 {s.actualPct === null ? '待补全' : s.actualPct.toFixed(1) + '%'}</small></span><span>{usd(s.loss)}<br/><small>{s.lossPct === null ? '数据不足' : s.lossPct.toFixed(1) + '% · ' + (s.withinRisk ? '参考范围内' : '超过参考线')}</small><br/><small>{s.canAddNow ? '可进一步核对加仓条件' : '仅场景比较'}</small></span></div>)}{/* 回撤参考只限制新增仓位，不触发自动卖出。 */}<details><summary>场景假设</summary><ul>{report.trading.assumptions.map(t => <li key={t}>{t}</li>)}</ul></details></div>}
         {legacy && <p className="notice">旧版报告仅展示短线部分，请重新生成完整短线分析。下载可保留原报告。</p>}
         {!legacy && <>

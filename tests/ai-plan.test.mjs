@@ -43,6 +43,34 @@ test('position scenarios respect cash reserves, other holdings, custom caps and 
  x.quotes.TQQQ.bars=[];const unavailable=riskPlan(x,now);
  assert(tradingContext({...x,heldShares:0,quote:x.quotes.TQQQ,plan:unavailable},now).scenarios.every(s=>s.loss===null&&!s.canAddNow));
 });
+test('trade ideas size separate pullback and resistance tranches from available whole shares',()=>{
+ const x=input();
+ function ideas(heldShares) {
+   x.positions=heldShares?[{symbol:'TQQQ',shares:heldShares}]:[];
+   const plan=riskPlan(x,now);
+   return tradingContext({...x,heldShares,quote:x.quotes.TQQQ,plan},now).ideas;
+ }
+ const flat=ideas(0);
+ assert.equal(flat.buy.shares,24);
+ assert(Math.abs(flat.buy.price-44.95)<0.011);
+ assert.equal(flat.sell.price,null);
+ const held=ideas(11.5);
+ assert.equal(held.sell.shares,5);
+ assert.equal(held.sell.price,46.9);
+ assert(held.buy.shares>0 && held.buy.shares<flat.buy.shares);
+ const excess=ideas(100);
+ assert.equal(excess.sell.shares,35);
+ assert.equal(excess.sell.price,46);
+ assert.equal(excess.buy.shares,0);
+ x.cash=0;
+ assert.equal(ideas(1).sell.shares,1);
+ assert.equal(ideas(0.9).sell.shares,0);
+ x.quotes.QQQ.at=new Date(now-21*60000).toISOString();
+ assert.equal(ideas(100).sell.price,null);
+ x.quotes.QQQ=quote();
+ delete x.quotes.TQQQ.session;
+ assert.equal(ideas(100).sell.shares,0);
+});
 test('split basis is consistent across OHLCV and closes',()=>{
  const q=quote();const expected=indicators(q,now);q.splits=[{at:new Date(now-10*86400000).toISOString(),ratio:2}];
  for(const b of q.bars)if(Date.parse(b.at)<Date.parse(q.splits[0].at)){for(const key of ['open','high','low','close'])b[key]*=2;b.volume/=2;}

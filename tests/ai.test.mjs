@@ -75,6 +75,9 @@ test('analysis uses server ledger, settles real usage, and never persists report
   assert.equal(f.calls[0].store, false); assert.equal(f.calls[0].max_output_tokens, 6000); assert.equal(f.calls[0].service_tier, 'default');
   assert(result.trading);assert.equal(result.trading.riskSettings.maxPositionPct,r.risk.maxPositionPct);
   const supplied=JSON.parse(f.calls[0].input);assert(supplied.metrics.SPY);assert(supplied.trading.levels);
+  assert.deepEqual(supplied.trading.ideas,result.trading.ideas);
+  assert.equal(result.trading.ideas.buy.price,null);
+  assert.equal(result.trading.ideas.sell.shares,0);
   assert(f.calls[0].instructions.includes('已有持仓的卖出必须结合趋势'));
   await assert.rejects(runAnalysis(r, f.deps), /已处理/);
   assert.equal(f.calls.length, 1);

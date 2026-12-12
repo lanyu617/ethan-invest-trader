@@ -145,7 +145,15 @@ export async function runAnalysis(request: AnalysisRequest, deps = { store: aiSt
     if (!ok) throw Error('Missing reservation');
     completed = true;
     const budget = await deps.store('ai_status') as Budget;
-    return { plan,trading,events,evidenceSources,id: request.requestId, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + (plan.marketStatus==='regular'?15*60000:12*3600000)).toISOString(), model: AI_MODEL, mode: request.mode,
+    let expiry = Date.now() + (plan.marketStatus === 'regular' ? 15 * 60000 : 12 * 3600000);
+    if (plan.tradeDataReady && root.session) {
+      const requiredSymbols = ['TQQQ', 'QQQ', ...snapshot.positions.map(p => p.symbol)];
+      expiry = Math.min(expiry, Date.parse(root.session.end), ...requiredSymbols.map(s => Date.parse(quotes[s].at) + 20 * 60000));
+    }
+    if (trading.ideas.buy.shares > 0 && content.strategies[0].verdict !== 'consider') {
+      trading.ideas.buy = { price: null, shares: 0, condition: '本次短线判断建议观望，待买入条件获确认后重新分析。' };
+    }
+    return { plan,trading,events,evidenceSources,id: request.requestId, createdAt: new Date().toISOString(), expiresAt: new Date(expiry).toISOString(), model: AI_MODEL, mode: request.mode,
       portfolioFingerprint: portfolioFingerprint(state), quoteAt: root.at, content, sources: sources.slice(0, 12), limitations, cost: charged, inputTokens, outputTokens, budget, snapshot } satisfies AnalysisReport;
   } catch (error) {
     if (!completed) await deps.store('ai_settle', { request_id: request.requestId, amount: charged, outcome: uncertain ? 'uncertain' : 'failed', counts: { inputTokens, outputTokens, searches } }).catch(() => {});
