@@ -22,11 +22,14 @@ export function validateEntries(input:unknown):Entry[]{
  }
  return input.map(t=>({id:t.id,kind:t.kind,at:t.at,price:t.price,shares:t.shares,fee:t.fee,note:t.note,...(t.symbol?{symbol:t.symbol}:{}),...(t.amount===undefined?{}:{amount:t.amount}),...(t.tradeDate?{tradeDate:t.tradeDate,datePrecision:t.datePrecision}:{})})).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)||a.id.localeCompare(b.id));
 }
-function singleBook(entries:Entry[],market?:Market|null,until=Infinity){
- let shares=0,cost=0,realized=0,bought=0,fees=0,dividends=0,sold=0,deposits=0,withdrawals=0,cashRecorded=false;
+export function bookEvents(entries:Entry[],market?:Market|null):Entry[]{
  const first=entries.length?Math.min(...entries.map(t=>Date.parse(t.at))):Infinity;
  const events=[...entries,...(market?.splits??[]).filter(s=>Date.parse(s.at)>first&&!entries.some(t=>t.kind==='split'&&beijingDay(t.at)===beijingDay(s.at))).map(s=>({id:'split-'+s.at,kind:'split' as const,at:s.at,price:s.ratio,shares:1,fee:0,note:''}))].sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)||a.id.localeCompare(b.id));
- for(const t of events){if(Date.parse(t.at)>until)break;
+ return events;
+}
+function singleBook(entries:Entry[],market?:Market|null,until=Infinity){
+ let shares=0,cost=0,realized=0,bought=0,fees=0,dividends=0,sold=0,deposits=0,withdrawals=0,cashRecorded=false;
+ for(const t of bookEvents(entries,market)){if(Date.parse(t.at)>until)break;
   if(t.kind==='buy'){const payment=t.amount??(t.shares*t.price+t.fee);cost+=payment;bought+=payment;shares+=t.shares;fees+=t.fee;}
   else if(t.kind==='sell'){if(t.shares>shares+1e-7)throw Error('卖出数量超过当时持仓，请补录较早的买入或核对拆股。');const removed=shares?cost*t.shares/shares:0;realized+=(t.amount??(t.shares*t.price-t.fee))-removed;sold+=t.amount??(t.shares*t.price-t.fee);cost-=removed;shares-=t.shares;fees+=t.fee;if(Math.abs(shares)<1e-7){shares=0;cost=0;}}
   else if(t.kind==='dividend'){dividends+=t.price-t.fee;fees+=t.fee;}

@@ -21,12 +21,25 @@ try{
  let aiCalls=0;
  await context.route('**/api/ai',async route=>{
    if(route.request().method()!=='POST')return route.continue();
-   aiCalls++;const request=route.request().postDataJSON();assert.equal(request.mode,'short');
-   assert.deepEqual(request.risk,{maxPositionPct:100,maxLossPct:30,reserveCash:0});assert.equal(request.news,true);
+   const request=route.request().postDataJSON();
+   if(request.preview){
+     assert.equal(request.mode,'preview');assert.equal(request.risk.research,true);assert.equal(request.news,false);
+     const state=(await(await page.request.get(base+'/api/state')).json()).state;
+     return route.fulfill({json:{id:request.requestId,portfolioFingerprint:portfolioFingerprint(state),quoteAt:new Date().toISOString(),
+       expiresAt:new Date(Date.now()+600000).toISOString(),research:{version:4,status:'normal',asOf:'2026-12-09',quote:50,prior:51,vol:.04,
+       sma30:600,qqqClose:607,held:10,core:1,pending:20,available:300,average:60,reserved:94,buyShares:2,sellShares:0,
+       reasons:[],notes:[],lots:[],orders:[{sleeve:1,center:.07,budgetPct:.7,orders:[{price:46.8,shares:2}]}]}}});
+   }
+   aiCalls++;assert.equal(request.mode,'short');
+   assert.deepEqual(request.risk,{maxPositionPct:100,maxLossPct:30,reserveCash:0,staged:true});assert.equal(request.news,true);
    const current=(await(await page.request.get(base+'/api/state')).json()).state;
    const budget={month:'2026-12',spent:36000,reserved:0,remaining:98964000,limit:100000000,recent:[]};
    const report={plan:{version:2,action:'observe',horizonSessions:3,quoteAt:new Date().toISOString(),dailyAt:new Date().toISOString(),marketStatus:'regular',entry:50,stop:46,riskBudget:4,existingRisk:4,remainingRisk:0,maxShares:0,maxAmount:0,excessPosition:0,reasons:['新增风险额度不足'],assumptions:['风险测算测试']},id:request.requestId,createdAt:new Date().toISOString(),expiresAt:new Date(Date.now()+43200000).toISOString(),model:'test-model',mode:request.mode,portfolioFingerprint:portfolioFingerprint(current),quoteAt:new Date().toISOString(),cost:36000,inputTokens:8000,outputTokens:2000,budget,snapshot:{cash:100,assets:200,maxAdditionalBuy:10,positions:[]},sources:[{title:'Test source',url:'https://www.proshares.com/'}],limitations:['测试数据，无实际 AI 调用'],content:{summary:'先观察趋势',regime:'震荡',portfolio:'测试持仓',evidence:['测试依据'],nextStep:'等待条件',risks:['测试风险'],strategies:['short'].map(kind=>({kind,verdict:'observe',reason:'先观察',trigger:'测试触发',exit:'测试退出',invalidation:'测试失效'}))}};
    report.trading={currentPositionPct:50,riskSettings:request.risk,scenarios:[{targetPct:100,actualPct:99.5,loss:20,lossPct:10,withinRisk:true,canAddNow:false}],assumptions:['测试场景，不是交易指令']};
+   report.plan.version=3;
+   report.plan.cycle={count:1,slots:9,priorClose:51,limit:49.47,dip:3,rebound:3,reserve:40,availableCash:60};
+   report.trading.lots=[{day:'2026-12-01',price:49,shares:2,whole:2,target:50.47,eligible:true}];
+   report.trading.ideas={buy:{price:null,shares:0,condition:'暂缓'},sell:{price:50.47,shares:2,condition:'等待反弹'}};
    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(report)});
  });
  page.on('pageerror',e=>errors.push(e.message));
@@ -66,9 +79,20 @@ try{
  console.log('PASS: cash deposits, withdrawals, edits, deletes and persisted balance');
  await page.locator('.bottom-nav [data-action="nav-decision"]').click();await page.locator('[data-action="manual-price"]').click();await page.locator('[name=price]').fill('65');await page.locator('#mark-form [type=submit]').click();await page.waitForSelector('#sheet',{state:'hidden'});
  await page.locator('[data-action="analysis"]').click();await page.getByRole('heading',{name:'AI 分析',exact:true}).waitFor();
+ assert.equal(await page.getByLabel('买入方式').inputValue(),'research');
+ await page.getByRole('button',{name:'策略试算 · 0 token'}).click();
+ await page.getByRole('heading',{name:'补仓回本试算'}).waitFor();
+ await page.getByLabel('目标反弹（%）').fill('12');
+ await page.getByText('第 1 档',{exact:false}).first().click();
+ await page.getByText('$46.80',{exact:true}).waitFor();
+ assert.equal(aiCalls,0);
+ assert.equal(await page.getByRole('button',{name:'下载',exact:true}).count(),0);
+ await page.getByLabel('买入方式').selectOption('staged');
  await page.getByRole('button',{name:'生成分析',exact:true}).click();await page.getByText('报告已保存在本机。',{exact:true}).waitFor();
  assert.equal(aiCalls,1);await page.getByRole('heading',{name:'先观察趋势',exact:true}).waitFor();
  await page.getByRole('heading',{name:'仓位与回撤场景',exact:true}).waitFor();
+ await page.getByText('持仓批次与反弹目标',{exact:true}).waitFor();
+ await page.getByText('$50.47 / 股 · 2 股',{exact:true}).waitFor();
  assert.equal(await page.locator('.ai-strategy').count(),2);
  await page.getByRole('heading',{name:'短线方案',exact:true}).waitFor();
  assert.equal(await page.getByRole('button',{name:/^(网格|长期持有|综合比较)$/}).count(),0);

@@ -5,6 +5,7 @@ import { runAnalysis, validateRequest, validateContent, validatePlanContent } fr
 import { isLegacyReport } from '../src/ai/types.ts';
 import { indicators } from '../src/ai/metrics.ts';
 import { usageCost } from '../src/server/ai-pricing.ts';
+import { TRADE_LEVEL_INSTRUCTIONS } from '../src/ai/trading-instructions.ts';
 import { localAiBudget } from '../server/ai-local-budget.mjs';
 import { freshState } from '../src/core.ts';
 
@@ -50,6 +51,8 @@ test('fees include cached input, reasoning output and search costs, with long co
   assert.equal(usageCost({ input_tokens: 8000, output_tokens: 2000 }, 0), 36000);
   assert.equal(usageCost({ input_tokens: 1000, output_tokens: 200, input_tokens_details: { cached_tokens: 500 } }, 1), 13050);
   assert.equal(usageCost({ input_tokens: 300000, output_tokens: 1000 }, 0), 1215000);
+  assert.equal(usageCost({input_tokens:12000,output_tokens:0,input_tokens_details:{cached_tokens:4000,cache_write_tokens:7000,cache_write_tokens_details:{ttl_30m_tokens:3000,ttl_12h_tokens:4000}}},0),29900);
+  assert.throws(()=>usageCost({input_tokens:1000,output_tokens:0,input_tokens_details:{cached_tokens:900,cache_write_tokens:200}},0));
   assert.throws(() => usageCost({ input_tokens: 1, output_tokens: -1 }, 0));
 });
 test('budget rejects duplicate, concurrent and over-budget requests; unresolved charges persist', () => {
@@ -81,6 +84,31 @@ test('analysis uses server ledger, settles real usage, and never persists report
   assert(f.calls[0].instructions.includes('已有持仓的卖出必须结合趋势'));
   await assert.rejects(runAnalysis(r, f.deps), /已处理/);
   assert.equal(f.calls.length, 1);
+});
+test('extra price and quantity instructions apply only to actionable cap reviews', async () => {
+  const now=Date.now();
+  const bars=Array.from({length:60},(_,i)=>({at:new Date(now-(60-i)*86400000).toISOString(),open:40+i*.1,close:40+i*.1,high:41+i*.1,low:39+i*.1,volume:1000}));
+  const quote={price:46,at:new Date(now).toISOString(),bars,marks:bars.map(b=>({at:b.at,price:b.close})),splits:[],
+    session:{start:new Date(now-60000).toISOString(),end:new Date(now+3600000).toISOString()}};
+  for (const funded of [100,10000]) {
+    const f=fixture({market:async()=>quote});
+    f.saved.ledger[0].price=funded;
+    f.saved.ledger[0].at=new Date(now-2*86400000).toISOString();
+    f.saved.ledger.push({id:'held',kind:'buy',price:45,shares:1,fee:0,at:new Date(now-86400000).toISOString(),note:'',symbol:'TQQQ'});
+    const result=await runAnalysis(request(),f.deps);
+    assert.equal(result.plan.version,3);
+    assert.equal(result.trading.lots.length,1);
+    assert.equal(result.trading.lots[0].target,46.35);
+    assert(f.calls[0].instructions.includes('短线滚雪球'));
+    assert(!f.calls[0].instructions.includes('第3个交易日'));
+    if (funded===10000) {
+      assert.equal(JSON.parse(f.calls[0].input).trading.ideas.buy.price,44.52);
+      assert.equal(result.trading.ideas.buy.shares,0);
+      assert(result.trading.scenarios.every(s=>!s.canAddNow));
+    }
+    assert.equal(result.plan.action,funded===100?'review_reduce':'conditional_buy');
+    assert.equal(f.calls[0].instructions.includes(TRADE_LEVEL_INSTRUCTIONS),funded===100);
+  }
 });
 test('transport failure retains reservation; explicit provider rejection releases it', async () => {
   let f = fixture({ fetch: async () => { throw Error('socket timeout'); } });
