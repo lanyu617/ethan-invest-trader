@@ -2,6 +2,7 @@ import { session } from '../../../../server/auth.mjs';
 import { config, HttpError } from '../../../../server/config.mjs';
 import { body, endpoint, sameOrigin } from '@/server/http';
 import { marketWork, type Preferences } from '@/server/market-watch';
+import { openReview } from '@/server/scheduled-review';
 import { validateRequest } from '@/server/ai';
 import { newYorkDay } from '@/ai/market-clock.mjs';
 
@@ -10,8 +11,12 @@ export const dynamic='force-dynamic';
 
 const handle=endpoint(async request=>{
   await session({headers:{cookie:request.headers.get('cookie')||''}});
-  const work=marketWork(config().accountKey,null);
-  if(request.method==='GET') return {recent:await work('recent')};
+  const owner=config().accountKey;
+  const work=marketWork(owner,null);
+  if(request.method==='GET') {
+    const [recent,sync]=await Promise.all([work('recent'),work('review') as Promise<{sealed?:string;verdictAt?:string}|null>]);
+    return {recent,review:openReview(owner,newYorkDay(Date.now()),sync?.sealed),verdictAt:sync?.verdictAt};
+  }
   sameOrigin(request);
   const input=await body(request,8192) as Preferences & {removed?:string[]};
   const validIds=(ids:unknown)=>Array.isArray(ids) && ids.length<=180 &&

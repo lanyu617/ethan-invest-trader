@@ -20,9 +20,10 @@ async function checkDeployment() {
       from ethan_alert.runs r left join net._http_response n on n.id=r.request_id
       where r.request_id=$1 and r.slot like 'probe-%'`,[id]);
     const probe=rows[0];
-    if(probe?.status==='verified' && probe.status_code===200 && probe.delivery?.preview===true) {
+    if(probe?.status==='verified' && probe.status_code===200 && probe.delivery?.preview===true &&
+       probe.delivery.model===false && probe.delivery.push===false) {
       console.log('Verified production callback (no push, no model)',probe.delivery);
-      return;
+      return {id,...probe.delivery};
     }
     if(probe?.status_code || probe?.timed_out) {
       console.log('Callback',probe);
@@ -48,7 +49,28 @@ try {
     await client.query('select ethan_alert.dispatch(true)');
     const slot=(await client.query(`select ticket from ethan_alert.runs where slot like 'probe-%' order by dispatched desc limit 1`)).rows[0].ticket;
     const job=async op=>(await client.query("select public.ethan_market_work($1,'test',$2,'{}'::jsonb) result",[op,slot])).rows[0].result;
-    if(!(await job('claim'))?.slot || await job('claim')!==null || !Array.isArray(await job('record')) || await job('record')!==null || !await job('done')) throw Error('Deduplication');
+    if(!(await job('claim'))?.slot || await job('claim')!==null || await job('ai_begin') ||
+        !Array.isArray(await job('record')) || await job('record')!==null || !await job('done')) throw Error('Deduplication');
+    const date=(await client.query("select to_char(now() at time zone 'America/New_York','YYYY-MM-DD') as daykey")).rows[0].daykey;
+    // An isolated 10:30 fixture. The entire savepoint rolls back, including the network queue.
+    const label=date+' 10:30';
+    await client.query("update ethan_alert.runs set slot='fixture-'||ticket::text where slot=$1",[label]);
+    const token=(await client.query("insert into ethan_alert.runs(slot,ticket,dispatched,status) values($1,gen_random_uuid(),now(),'pending') returning ticket",[label])).rows[0].ticket;
+    const review=async (op,payload={},owner='review-check')=>
+      (await client.query("select public.ethan_market_work($1,$2,$3,$4) result",[op,owner,token,payload])).rows[0].result;
+    if((await review('claim')).aiEnabled || await review('ai_begin') || !await review('ai_set',{enabled:true}) ||
+      !await review('ai_get') || await review('ai_get',{},'unrelated') || !await review('ai_begin') || await review('ai_begin')) throw Error('Review consent');
+    const decision={day:date,asOf:date+'T15:30:00.000Z',holdBuys:true,ai:true,conflict:false,handledIds:[]};
+    await review('preferences',{...decision,asOf:date+'T15:31:00.000Z',holdBuys:false,ai:false,handledIds:['sell-8800']});
+    const finish=await review('ai_finish',{sealed:'ciphertext',preferences:decision});
+    if(!finish.holdBuys || finish.handledIds[0]!=='sell-8800' || finish.verdictAt!==decision.asOf ||
+      await review('ai_finish')!==null || (await review('review'))?.sealed!=='ciphertext' || await review('review',{},'unrelated')!==null ||
+      !Array.isArray(await review('record',{title:'info'})) || JSON.stringify(await review('recent')).includes('ciphertext')) throw Error('Private review delivery');
+    await review('preferences',{...decision,asOf:date+'T16:00:00.000Z',holdBuys:false});
+    await review('preferences',decision);
+    const saved=(await client.query("select settings from ethan_alert.preferences where account='review-check'")).rows[0].settings;
+    if(saved.holdBuys || (await review('review'))?.verdictAt!==date+'T16:00:00.000Z' ||
+      await review('ai_set',{enabled:false}) || await review('ai_get')) throw Error('Review override');
     const sample={day:'2026-12-14',asOf:'2026-12-14T15:00:00Z',holdBuys:true,ai:true,handledIds:['buy-4150']};
     const update=async value=>client.query("select public.ethan_market_work('preferences','test',null,$1)",[value]);
     await update(sample);
@@ -70,9 +92,17 @@ try {
     await client.query('rollback to savepoint dryrun');
     await client.query(command==='--install'?'commit':'rollback');
     console.log(command,rows[0],'atomic delivery verified');
-  } else if(command==='--enable'||command==='--probe') {
-    await checkDeployment();
+  } else if(command==='--enable'||command==='--probe'||command==='--enable-ai') {
+    const probe=await checkDeployment();
     if(command==='--enable') await client.query('select cron.schedule($1,$2,$3)',[name,schedule,'select ethan_alert.dispatch()']);
+    if(command==='--enable-ai') {
+      if(!probe.aiConfigured || typeof probe.aiEnabled!=='boolean') throw Error('Missing scheduled model configuration');
+      const enabled=await client.query(`select public.ethan_market_work('ai_set',account,null,'{"enabled":true}') as enabled
+        from ethan_alert.runs where request_id=$1 and status='verified' and account is not null
+        and exists(select 1 from cron.job where jobname=$2 and active)`,[probe.id,name]);
+      if(enabled.rows[0]?.enabled!==true) throw Error('Schedule unavailable');
+      console.log('Daily news review enabled at 10:30 America/New_York');
+    }
   } else if(command!=='--status') throw Error('Unexpected mode');
   if(command!=='--validate') {
     console.log('Schedule',(await client.query('select jobname,schedule,active from cron.job where jobname=$1',[name])).rows);

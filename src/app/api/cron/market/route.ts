@@ -3,7 +3,8 @@ import { body } from '@/server/http';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
-export const maxDuration=60;
+// The scheduled news lookup and analysis can each take up to 95 seconds.
+export const maxDuration=270;
 
 export async function POST(request:Request) {
   let status=401;

@@ -9,10 +9,14 @@ create table if not exists ethan_alert.devices (
 create table if not exists ethan_alert.preferences (
   account text primary key, settings jsonb not null
 );
+create table if not exists ethan_alert.automation (
+  account text primary key, enabled boolean not null default false
+);
 create table if not exists ethan_alert.runs (
   slot text primary key, ticket uuid unique not null, dispatched timestamptz not null,
   status text not null, request_id bigint, account text, summary jsonb, delivery jsonb
 );
+alter table ethan_alert.runs add column if not exists sealed_review text;
 revoke all on all tables in schema ethan_alert from public, anon, authenticated;
 
 create or replace function public.ethan_push(op text, owner text, target text, details jsonb)
@@ -56,6 +60,8 @@ begin
     label:=to_char(date_trunc('day',local_time)+scheduled*interval '1 min','YYYY-MM-DD HH24:MI');
   end if;
   delete from ethan_alert.runs where dispatched < now()-interval '7 days';
+  update ethan_alert.runs set sealed_review=null
+    where sealed_review is not null and left(slot,10)<to_char(local_time,'YYYY-MM-DD');
   insert into ethan_alert.runs as r(slot,ticket,dispatched,status)
     values(label,nonce,now(),'pending')
     on conflict (slot) do update set ticket=excluded.ticket,dispatched=excluded.dispatched,status='pending'
@@ -64,7 +70,7 @@ begin
   select net.http_post(
     url:='https://ethaninvesttrader.vercel.app/api/cron/market',
     headers:='{"Content-Type":"application/json"}'::jsonb,
-    body:=jsonb_build_object('ticket',nonce), timeout_milliseconds:=55000
+    body:=jsonb_build_object('ticket',nonce), timeout_milliseconds:=case when scheduled=630 then 275000 else 55000 end
   ) into net_id;
   update ethan_alert.runs set request_id=net_id where ticket=nonce;
   return net_id;
@@ -79,8 +85,21 @@ declare
   incoming jsonb;
   handled jsonb;
   newer boolean;
+  today text:=to_char(now() at time zone 'America/New_York','YYYY-MM-DD');
 begin
-  if op='preferences' then
+  if op='ai_get' then
+    return to_jsonb(exists(select 1 from ethan_alert.automation where account=owner and enabled));
+  elsif op='ai_set' then
+    if jsonb_typeof(payload->'enabled') is distinct from 'boolean' then return null; end if;
+    insert into ethan_alert.automation(account,enabled) values(owner,(payload->>'enabled')::boolean)
+      on conflict(account) do update set enabled=excluded.enabled;
+    return payload->'enabled';
+  elsif op='review' then
+    select jsonb_build_object('sealed',r.sealed_review,'verdictAt',p.settings->'verdictAt') into result
+      from ethan_alert.preferences p left join ethan_alert.runs r on r.account=p.account and r.slot=today||' 10:30'
+      where p.account=owner and p.settings->>'day'=today;
+    return result;
+  elsif op='preferences' then
     -- An empty checklist on a second device must not reactivate reminders.
     -- Remove only IDs explicitly unmarked, and never carry them to tomorrow.
     perform pg_advisory_xact_lock(726193865);
@@ -90,15 +109,21 @@ begin
     newer:=true;
     if prefs->>'day'=payload->>'day' then
       newer:=(prefs->>'asOf')<=(payload->>'asOf');
-      if not newer then incoming:=prefs;
-      elsif prefs->>'holdBuys'='true' and payload->>'ai'='false' then
-        incoming:=incoming||'{"holdBuys":true}'::jsonb;
+      if not newer then incoming:=prefs; end if;
+      -- A newer free preview can arrive while a paid review is in flight.
+      -- Resolve the latest verdict independently from the latest checklist.
+      if payload->>'ai'='true' and coalesce(prefs->>'verdictAt','')<=payload->>'asOf' then
+        incoming:=incoming||jsonb_build_object('holdBuys',payload->'holdBuys','verdictAt',payload->'asOf');
+      else
+        incoming:=incoming||jsonb_build_object('holdBuys',prefs->'holdBuys','verdictAt',prefs->'verdictAt');
       end if;
       select coalesce(jsonb_agg(distinct id),'[]'::jsonb) into handled
         from jsonb_array_elements_text(coalesce(prefs->'handledIds','[]'::jsonb) ||
              coalesce(payload->'handledIds','[]'::jsonb)) ids(id)
         where not (coalesce(payload->'removed','[]'::jsonb) ? id);
       incoming:=incoming||jsonb_build_object('handledIds',handled);
+    elsif payload->>'ai'='true' then
+      incoming:=incoming||jsonb_build_object('verdictAt',payload->'asOf');
     end if;
     insert into ethan_alert.preferences(account,settings) values(owner,incoming)
       on conflict(account) do update set settings=excluded.settings;
@@ -115,14 +140,32 @@ begin
       returning slot into job;
     if job is null then return null; end if;
     select settings into prefs from ethan_alert.preferences where account=owner;
-    return jsonb_build_object('slot',job,'preferences',prefs,'previous',(
+    return jsonb_build_object('slot',job,'preferences',prefs,
+      'aiEnabled',exists(select 1 from ethan_alert.automation where account=owner and enabled),
+      'observations',(select jsonb_agg(jsonb_build_object('at',summary->'quoteAt','price',summary->'price') order by slot)
+        from ethan_alert.runs where account=owner and slot in (today||' 09:32',today||' 10:00')
+          and job=today||' 10:30' and summary->>'price' is not null and summary->>'quoteAt' is not null),
+      'previous',(
       select summary->'price' from ethan_alert.runs
       where account=owner and left(slot,10)=left(job,10) and slot<job
         and summary->>'price' is not null order by slot desc limit 1));
+  elsif op='ai_begin' then
+    -- A reviewing ticket is never replaced by a +2/+4 minute dispatch.
+    update ethan_alert.runs set status='reviewing'
+      where ticket=token and account=owner and status='running' and slot=today||' 10:30'
+        and exists(select 1 from ethan_alert.automation where account=owner and enabled);
+    return to_jsonb(found);
+  elsif op='ai_finish' then
+    update ethan_alert.runs set sealed_review=payload->>'sealed',status='reviewed'
+      where ticket=token and account=owner and status='reviewing' and slot=today||' 10:30';
+    if not found then return null; end if;
+    perform public.ethan_market_work('preferences',owner,null,payload->'preferences');
+    select settings into prefs from ethan_alert.preferences where account=owner;
+    return prefs;
   elsif op='record' then
     -- Commit the summary once before delivery so a slow or repeated call never broadcasts twice.
     update ethan_alert.runs set status='recorded',summary=payload
-      where ticket=token and account=owner and status='running';
+      where ticket=token and account=owner and status in ('running','reviewing','reviewed');
     if not found then return null; end if;
     select coalesce(jsonb_agg(subscription),'[]') into result from ethan_alert.devices where account=owner;
     return result;

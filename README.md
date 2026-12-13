@@ -141,6 +141,8 @@ npm run backup:verify -- .local-data/backups/<备份目录>
 
 交易日美东 09:32、10:00、10:30、11:00、11:30、12:00、12:30 和收盘时各运行一次。常规收盘为 16:00，早收日为 13:00。首轮和收盘报价未到时，最多在两分钟和四分钟后各重试一次。历史消息按生成时的行情和标记展示。限价触及和实际成交须分开核对。
 
+「设置 → 定时 AI 分析」是独立的账户开关。启用后，每个交易日美东 10:30 的提醒加入一次带新闻的 AI 复核，沿用现有试算、风险参数和月预算。结果同步到「今日交易计划」和本机报告，隐私模式下通知仍只含行情。分析失败或预算不足时继续规则提醒。模型请求不重复派发。启用定时分析后，关闭设备推送仍会运行分析。
+
 调度使用 [Supabase Cron](https://supabase.com/docs/guides/cron/quickstart) 与 [pg_net](https://supabase.com/docs/guides/database/extensions/pg_net)。仅在此应用的生产项目执行部署脚本。迁移中的 HTTPS 地址固定指向本项目，其他环境应先核对。按顺序运行 `node scripts/market-alerts.mjs --validate`、`--install`，部署应用后再运行 `node scripts/market-alerts.mjs --enable`。启用会先验证单次票据回调，不会向设备发送测试消息。`--status` 查看计划与执行计数。`--probe` 单测线上回调，不请求模型。调度任务名为 `ethan-market-watch-v1`。
 
 服务端使用现有 APP_SESSION_SECRET 分域派生 VAPID 签名密钥，轮换后需重新订阅。订阅按账户隔离，推送端点到期或用户关闭时删除。云端保存最近的风险参数、当日 AI 暂缓标志和已处理价位的标识。巡检摘要和发送状态保留约七天。摘要发送给已授权设备，通知内容可能显示在锁屏。
@@ -171,7 +173,7 @@ npm run backup:verify -- .local-data/backups/<备份目录>
 
 ### AI 分析
 
-底部新增 AI 分析页：读取持仓与行情，聚焦短线机会、入场与退出条件；可选新闻检索。报告仅保存在当前设备（可下载），AI 费用账本和行情提醒摘要保存在 Supabase。每次显示用量估算、预算余额和预留金额；北京时间自然月 $100 上限，预留 $1 安全余量。需要额外执行 `supabase/ai.sql` 并在 Vercel Production 配置 `OPENAI_API_KEY`。详见 [AI 配置、存储及费用规则](docs/ai-analysis.md)。
+底部新增 AI 分析页：读取持仓与行情，聚焦短线机会、入场与退出条件；可选新闻检索。报告可在当前设备保存和下载。定时报告另有按账户加密的当日同步副本，AI 费用账本和行情提醒摘要保存在 Supabase。每次显示用量估算、预算余额和预留金额；北京时间自然月 $100 上限，预留 $1 安全余量。需要额外执行 `supabase/ai.sql` 并在 Vercel Production 配置 `OPENAI_API_KEY`。详见 [AI 配置、存储及费用规则](docs/ai-analysis.md)。
 
 ### 服务诊断
 

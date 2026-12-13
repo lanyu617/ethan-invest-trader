@@ -10,6 +10,14 @@
 }
 .schedule dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; }
 .schedule dt { color:var(--muted); }
+.reviewTime {
+  display:flex;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:4px 8px;
+  margin-bottom:8px;
+  font-variant-numeric:tabular-nums;
+}
 .toggle {
   display:flex;
   align-items:center;

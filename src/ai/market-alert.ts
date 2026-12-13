@@ -11,6 +11,9 @@ interface AlertData {
 const minute = 60000;
 const retries = 5 * minute;
 export const ALERT_MINUTES = [2,30,60,90,120,150,180] as const;
+export const AI_REVIEW_MINUTES = 60;
+export const isReviewSlot = (slot:AlertSlot) => !slot.close &&
+  slot.at === marketTime(slot.day,9,30 + AI_REVIEW_MINUTES);
 const clock = (timeZone: string) => new Intl.DateTimeFormat('zh-CN', {
   timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });

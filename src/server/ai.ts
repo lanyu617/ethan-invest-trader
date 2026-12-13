@@ -78,6 +78,9 @@ export function analysisPayload(input: string, plan: RiskPlan, evidenceSources: 
   return payload;
 }
 
+export function modelConfigured() {
+  return !!process.env.OPENAI_API_KEY?.trim() && (!process.env.OPENAI_MODEL || process.env.OPENAI_MODEL===AI_MODEL);
+}
 function getKey() {
   const key = process.env.OPENAI_API_KEY?.trim();
   if (!key) throw new HttpError(503, 'AI 尚未配置，请设置服务端 OPENAI_API_KEY。');
@@ -90,7 +93,8 @@ async function aiStore(action: string, args = {}) {
 }
 
 // Dependencies are injectable for paid-API-free tests; no configurable API host.
-export async function runAnalysis(request: AnalysisRequest, deps = { store: aiStore, market, fetch: globalThis.fetch }) {
+export async function runAnalysis(request: AnalysisRequest, deps = { store: aiStore, market, fetch: globalThis.fetch },
+  observations?: {at:string;price:number}[]) {
   const key = request.preview ? null : getKey();
   const saved = await deps.store('state_get');
   const state = saved?.state ? decodeState(JSON.stringify(saved.state)) : freshState();
@@ -127,12 +131,18 @@ export async function runAnalysis(request: AnalysisRequest, deps = { store: aiSt
     if (!research) throw new HttpError(400,'请使用双仓试算。');
     return {...identity,research,dayPlan:createDayPlan(now,identity,research,request.risk)};
   }
+  // Only the scheduled server entry point supplies observations. Never trust
+  // client-provided prices, and never treat sampled quotes as complete bars.
+  if (observations && (!research || research.status==='blocked' || expiry<=now)) throw new HttpError(409,'行情已过期。');
   const trading=tradingContext({cash:portfolio.cash,assets:portfolio.totalAssets,heldShares:target?.shares??0,quote:quotes.TQQQ,risk:request.risk,plan,lots,research},now);
   snapshot.maxAdditionalBuy=plan.maxAmount;
   const evidenceSources:NonNullable<AnalysisReport['evidenceSources']>=[{id:'ACCOUNT',title:'账户与风险测算',at:new Date().toISOString()},...Object.entries(quotes).flatMap(([symbol,q])=>[
     {id:`${symbol}_QUOTE`,title:`${symbol} 最新报价`,at:q.at,url:`https://finance.yahoo.com/quote/${encodeURIComponent(symbol)}/`},
     {id:`${symbol}_DAILY`,title:`${symbol} 完整日线与指标`,at:indicators(q).asOf??q.at,url:`https://finance.yahoo.com/quote/${encodeURIComponent(symbol)}/history/`}
   ])];
+  observations?.forEach(({at,price},i)=>evidenceSources.push({
+    id:'TQQQ_SAMPLE_'+(i+1),title:'TQQQ 盘中抽样报价 $'+price.toFixed(2),at
+  }));
   limitations.push('公开行情可能延迟；指标采用拆股调整后的日线收盘价，不含分红。', '未接入盘中 OHLCV；没有执行策略回测，不提供预测收益或胜率。');
   for (const [s, q] of Object.entries(quotes)) if (Date.now() - Date.parse(q.at) > 86400000) limitations.push(`${s} 报价超过 24 小时（休市期间可能正常），操作前核对券商报价。`);
   if (portfolio.cash === null) limitations.push('现金记录不完整，买入预算按 0 处理。');
@@ -186,6 +196,7 @@ export async function runAnalysis(request: AnalysisRequest, deps = { store: aiSt
     if (Buffer.byteLength(input, 'utf8') > 43000) throw new HttpError(400, '分析资料超过单次预算容量。');
     const explainLevels = plan.action === 'review_reduce' && trading.ideas.sell.shares > 0;
     const payload = analysisPayload(input, plan, evidenceSources, explainLevels);
+    if(observations?.length) payload.instructions+=' 对比 TQQQ_SAMPLE 抽样报价与最新报价，说明是否需要暂缓新增。抽样点不能推断区间高低、完整路径或实际成交。';
     const response = await call(payload);
     const parsed = JSON.parse(textOf(response));
     const content = validatePlanContent(validateContent(research?finishResearch(parsed,research,plan):parsed),plan,evidenceSources.map(s=>s.id));
@@ -213,8 +224,7 @@ export const aiEndpoint = endpoint(async (request,headers) => {
   await session({ headers: { cookie: request.headers.get('cookie') || '' } });
   if (request.method === 'GET') {
     const budget = await aiStore('ai_status') as Budget;
-    const modelMatches = !process.env.OPENAI_MODEL || process.env.OPENAI_MODEL === AI_MODEL;
-    return { budget, configured: !!process.env.OPENAI_API_KEY?.trim() && modelMatches, model: AI_MODEL,
+    return { budget, configured:modelConfigured(), model: AI_MODEL,
       budgetBuffer: MONTH_LIMIT - SPEND_CEILING, reserveBasic: RESERVE_BASIC, reserveNews: RESERVE_NEWS };
   }
   if (request.method !== 'POST') throw new HttpError(405, '不支持此操作。');

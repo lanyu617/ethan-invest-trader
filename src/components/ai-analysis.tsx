@@ -14,6 +14,8 @@ import { savedDayRisk, useDayPlan } from '../hooks/use-day-plan';
 import styles from './research-panel.module.css';
 
 interface Status { configured: boolean; model: string; budget: Budget; budgetBuffer?: number; reserveBasic: number; reserveNews: number }
+type SavedReport = AnalysisReport & { scheduled?: boolean };
+const historyKey = (owner:string) => 'ethan-cleared-review:'+owner;
 const money = (micros: number) => '$' + (micros / 1e6).toFixed(4);
 const compactMoney = (micros: number) => money(micros).replace(/(\.\d\d)00$/, '$1');
 const strategies = [
@@ -212,7 +214,11 @@ export function AiAnalysis({ state, owner, active }: { state: AppState; owner: s
     ...(dual?{research:true}:{staged:strategy==='staged'}) };
   const desk=useDayPlan(owner,dual && validRisk && !masked,busy,active,risk);
   const fingerprint=portfolioFingerprint(state);
-  const [reports, setReports] = useState<AnalysisReport[]>([]); const [selected, setReport] = useState<AnalysisReport | null>(null);
+  const [reports, setReports] = useState<SavedReport[]>([]);
+  const [historyReady,setHistoryReady]=useState(false);
+  const [selectedId,setSelectedId]=useState('');
+  const selected=reports.find(r=>r.id===selectedId)??reports[0]??null;
+  const imported=useRef('');
   const report=preview?null:selected;
   const current=preview??report;
   const [confirmClear, setConfirmClear] = useState(false);
@@ -230,11 +236,32 @@ export function AiAnalysis({ state, owner, active }: { state: AppState; owner: s
   };
   useEffect(() => {
     alive.current = true; void refresh();
-    void localReports(owner).then(rows => { if (alive.current) { setReports(rows); setReport(rows[0] ?? null); } }).catch(e => { if (alive.current) setNotice(errorMessage(e)); });
+    void localReports(owner).then(rows => { if (alive.current) setReports(rows); })
+      .catch(e => { if (alive.current) setNotice(errorMessage(e)); })
+      .finally(()=>{if(alive.current) setHistoryReady(true);});
     return () => { alive.current = false; };
     // The private workspace remounts after logout; reports are never read before login.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [owner]);
+  useEffect(()=>{
+    const review=desk.review;
+    if(!historyReady || masked || !review || imported.current===review.id) return;
+    imported.current=review.id;
+    if(reports.some(r=>r.id===review.id)) return;
+    try { if(localStorage.getItem(historyKey(owner))===review.id) return; } catch { /* in-memory history */ }
+    const next={...review,scheduled:true};
+    setReports(rows=>[next,...rows].sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)).slice(0,30));
+    // A scheduled report may arrive while this page is open. Read the current
+    // budget rather than overwriting newer manual usage with its snapshot.
+    void api<Status>('ai').then(s=>{if(alive.current && !inFlight.current) setStatus(s);}).catch(()=>{});
+    void saveLocalReport(owner,next).catch(e=>{if(alive.current) setNotice(errorMessage(e));});
+  },[desk.review,historyReady,masked,owner,reports]);
+  const clearHistory=async()=>{
+    await clearLocalReports(owner);
+    const scheduled=reports.find(r=>r.scheduled);
+    try { if(scheduled) localStorage.setItem(historyKey(owner),scheduled.id); } catch { /* current session only */ }
+    setReports([]);setSelectedId('');setConfirmClear(false);setNotice('');
+  };
   const run = async (free=false) => {
     if (inFlight.current) return;
     inFlight.current = true; setBusy(true); setError(''); setNotice(free?'正在核对账本和行情…':'正在分析，请保持页面打开。');
@@ -253,7 +280,7 @@ export function AiAnalysis({ state, owner, active }: { state: AppState; owner: s
       setPreview(null);
       const next = data as AnalysisReport;
       if (dual) desk.accept(next.dayPlan);
-      setReport(next); setReports(rows => [next, ...rows].slice(0, 30));
+      setSelectedId(''); setReports(rows => [next, ...rows].slice(0, 30));
       setStatus(s => s ? { ...s, budget: next.budget } : s); setNotice('已生成报告。');
       try { await saveLocalReport(owner, next); if (alive.current) setNotice('报告已保存在本机。'); }
       catch (e) { if (alive.current) setNotice(errorMessage(e)); }
@@ -267,9 +294,10 @@ export function AiAnalysis({ state, owner, active }: { state: AppState; owner: s
     } finally { inFlight.current = false; if (alive.current) setBusy(false); }
   };
   const legacy = report ? isLegacyReport(report) : false;
-  const oldSettings=report?.research && report.trading?.riskSettings;
+  const oldSettings=report?.research && (report.dayPlan?.risk??report.trading?.riskSettings);
   const changed=oldSettings && (!dual || oldSettings.maxPositionPct!==Number(maxPosition) || oldSettings.maxLossPct!==Number(maxLoss) || oldSettings.reserveCash!==Number(reserve));
-  const stale = current && (changed || expiredReport === current.id || current.portfolioFingerprint !== fingerprint || Date.parse(current.expiresAt) <= Date.now());
+  const superseded=report?.dayPlan && desk.verdictAt>Date.parse(report.dayPlan.asOf);
+  const stale = current && (superseded || changed || expiredReport === current.id || current.portfolioFingerprint !== fingerprint || Date.parse(current.expiresAt) <= Date.now());
   const reserved = status ? (news ? status.reserveNews : status.reserveBasic) : 0;
   return <section className={styles.page} aria-labelledby="ai-title">
     <div className={dual||current?styles.workspace:styles.start}>
@@ -336,26 +364,26 @@ export function AiAnalysis({ state, owner, active }: { state: AppState; owner: s
         </>}
         {report && <>
           <div className="section-heading">
-            <h2>分析报告</h2>
+            <h2>{report.scheduled?'定时分析报告':'分析报告'}</h2>
             <button className="text-button" disabled={masked} onClick={()=>downloadReport(report)}>下载</button>
           </div>
           {reports.length>1 && <div className={styles.selectWrap}>
             <select aria-label="本机历史" className={styles.selector} value={report.id}
-              onChange={e=>{setReport(reports.find(r=>r.id===e.target.value)??null);setNotice('');}}>
-              {reports.map(r=><option key={r.id} value={r.id}>{time(r.createdAt)} · {isLegacyReport(r)?'历史报告':r.research?'两仓滚雪球':'短线分析'}</option>)}
+              onChange={e=>{setSelectedId(e.target.value);setNotice('');}}>
+              {reports.map(r=><option key={r.id} value={r.id}>{time(r.createdAt)} · {r.scheduled?'定时 · 两仓滚雪球':isLegacyReport(r)?'历史报告':r.research?'两仓滚雪球':'短线分析'}</option>)}
             </select>
           </div>}
           <details className={styles.usage}>
             <summary><span>{reports.length>1?report.model:time(report.createdAt)}</span><span>{money(report.cost)}</span></summary>
             <p className={styles.note}>{report.model} · 输入 {report.inputTokens} / 输出 {report.outputTokens} token{report.searches?' · 检索 '+report.searches+' 次':''}</p>
           </details>
-          {stale && <p className="notice">报告已过期或持仓参数有变化，请重新分析。</p>}
+          {stale && <p className="notice">{superseded?'已有更新的 AI 复核，此报告仅供回看。':'报告已过期或持仓参数有变化，请重新分析。'}</p>}
           {masked?<div className="card empty"><p>报告包含持仓金额，已随隐私模式隐藏。</p></div>
             :<ReportBody report={report} stale={!!stale} legacy={legacy}/>}
         </>}
         {reports.length>0 && !preview && <div className={styles.history}>
           {confirmClear?<><p className={styles.note}>仅删除本机报告，保留费用记录。</p>
-            <Button kind="secondary" onClick={()=>{void clearLocalReports(owner).then(()=>{setReports([]);setReport(null);setConfirmClear(false);setNotice('');}).catch(e=>setError(errorMessage(e)));}}>确认清除</Button>
+            <Button kind="secondary" onClick={()=>{void clearHistory().catch(e=>setError(errorMessage(e)));}}>确认清除</Button>
             <button className="text-button" onClick={()=>setConfirmClear(false)}>取消</button></>
           :<><small>本机保留最近 30 份</small><button className="text-button" onClick={()=>setConfirmClear(true)}>清除本机报告</button></>}
         </div>}

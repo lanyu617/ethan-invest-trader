@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { tradingSession } from '../ai/market-session';
+import { newYorkDay } from '../ai/market-clock.mjs';
 import { matchOrders, updateChecklist, type Checklist, type DayPlan, type OrderMark } from '../ai/day-plan';
 import type { DayOrder } from '../ai/day-orders';
-import { DEFAULT_RISK_SETTINGS, type ResearchPreview, type RiskSettings } from '../ai/types';
+import { DEFAULT_RISK_SETTINGS, type AnalysisReport, type ResearchPreview, type RiskSettings } from '../ai/types';
 import { api } from '../lib/client-api';
 
 const storageKey=(owner:string)=>'ethan-day-v1:'+owner;
@@ -29,6 +30,10 @@ export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:b
   const [warning,setWarning]=useState('');
   const [syncError,setSyncError]=useState(false);
   const [recent,setRecent]=useState<Digest[]>([]);
+  const [review,setReview]=useState<AnalysisReport|null>(null);
+  const [verdictAt,setVerdictAt]=useState(0);
+  const [checkedDay,setCheckedDay]=useState('');
+  const received=useRef('');
   const [auto,setAuto]=useState('');
   const current=useRef<Checklist|null>(null);
   const previousMarks=useRef<{day:string;ids:string[]}>({day:'',ids:[]});
@@ -37,12 +42,13 @@ export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:b
   const start=Date.parse(session.start);
   const open=now>=start;
   const today=open && list?.plan.day===session.day?list:null;
-  const checkOpening=ready && !busy && enabled && open && (active || now<start+2*3600000);
+  const superseded=!!today && verdictAt>=start && (!today.plan.verdict || Date.parse(today.plan.asOf)<verdictAt);
+  const checkOpening=ready && checkedDay===session.day && !busy && enabled && open && (active || now<start+2*3600000);
 
   // The server needs only order IDs and strategy limits to suppress duplicate reminders.
   // Keep the individual amounts, allocations and user-entered statuses on this device.
   useEffect(()=>{
-    if(!today) return;
+    if(!today || checkedDay!==today.plan.day) return;
     let ignore=false;
     const {plan,marked}=today;
     const timer=setTimeout(()=>{
@@ -58,22 +64,49 @@ export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:b
       });
     },250);
     return ()=>{clearTimeout(timer);ignore=true;};
-  },[today]);
+  },[today,checkedDay]);
 
   useEffect(()=>{
-    if(!active || !enabled) return;
-    let ignore=false;
-    const load=()=>{
-      if(document.hidden) return;
-      void api<{recent:Digest[]}>('market-alerts').then(data=>{
-        if(!ignore && Array.isArray(data.recent)) setRecent(data.recent);
-      }).catch(()=>{});
+    if(!enabled) {setCheckedDay('');return;}
+    let ignore=false,loading=false;
+    const load=async()=>{
+      if(document.hidden || loading) return;
+      loading=true;
+      try {
+        const data=await api<{recent:Digest[];review?:AnalysisReport|null;verdictAt?:string}>('market-alerts');
+        if(ignore) return;
+        if(Array.isArray(data.recent)) setRecent(data.recent);
+        const reviewedAt=Date.parse(data.verdictAt??'');
+        if(Number.isFinite(reviewedAt)) setVerdictAt(prev=>Math.max(prev,reviewedAt));
+        const report=data.review,plan=report?.dayPlan;
+        if(!report || !plan?.verdict || plan.day!==newYorkDay(Date.now()) || received.current===report.id) return;
+        received.current=report.id;
+        setReview(report);
+        if(plan.day!==session.day || !open) return;
+        try { if(localStorage.getItem(key+':cleared')===report.id) return; } catch { /* in-memory plan */ }
+        // A newer rule-only snapshot cannot withdraw an AI hold. A newer manual AI can.
+        change(prev=>{
+          if(!prev || prev.plan.day!==plan.day) return updateChecklist(prev,plan);
+          if(prev.plan.verdict && Date.parse(prev.plan.asOf)>=Date.parse(plan.asOf)) return prev;
+          return {plan,marked:prev.marked};
+        });
+        setNow(Date.now());
+        setAuto('');
+      } catch { /* The local opening check remains available without reminders. */ }
+      finally { loading=false;if(!ignore) setCheckedDay(session.day); }
     };
-    load();
+    void load();
     window.addEventListener('focus',load);
+    window.addEventListener('pageshow',load);
+    document.addEventListener('visibilitychange',load);
     const timer=window.setInterval(load,5*60000);
-    return ()=>{ignore=true;clearInterval(timer);window.removeEventListener('focus',load);};
-  },[active,enabled]);
+    return ()=>{
+      ignore=true;clearInterval(timer);
+      window.removeEventListener('focus',load);
+      window.removeEventListener('pageshow',load);
+      document.removeEventListener('visibilitychange',load);
+    };
+  },[active,enabled,session.day,open,key]);
 
   useEffect(()=>{
     function reload() {
@@ -151,8 +184,9 @@ export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:b
     return ()=>{ignore=true;if (!done) attempt.current=last;};
   },[checkOpening,now,session.day,today,risk.maxPositionPct,risk.maxLossPct,risk.reserveCash]);
 
-  return {session,now,open,today,mark,accept,warning,auto,recent,syncError,clear:()=>{
+  return {session,now,open,today,mark,accept,warning,auto,recent,review,verdictAt,superseded,syncError,clear:()=>{
     attempt.current={day:session.day,at:Date.now(),count:10};
+    try { if(review) localStorage.setItem(key+':cleared',review.id); } catch { /* in-memory plan */ }
     change(()=>null);
   }};
 }

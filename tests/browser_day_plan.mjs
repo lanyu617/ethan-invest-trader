@@ -5,17 +5,22 @@ export async function checkDayPlan(browser, base, login) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   try {
     const page = await context.newPage();
-    const quoteAt = '2026-12-09T14:35:00Z';
-    const expiresAt = '2026-12-09T14:45:00Z';
+    let quoteAt = '2026-12-09T14:35:00Z';
+    let expiresAt = '2026-12-09T14:45:00Z';
     await page.clock.setFixedTime(new Date(quoteAt));
     const requests = [], errors = [];
     const budget={month:'2026-12',spent:0,reserved:0,remaining:10000000,limit:10000000,recent:[]};
     page.on('pageerror', error => errors.push(error.message));
     await context.route('**/api/market', route => route.fulfill({ status: 503, json: {} }));
     const sync=[];
-    await context.route('**/api/market-alerts',route=>{
+    let manual,review=null,verdictAt,failFirst=true;
+    await context.route('**/api/market-alerts',async route=>{
       if(route.request().method()==='POST')sync.push(route.request().postDataJSON());
-      return route.fulfill({json:{ok:true,recent:[]}});
+      else {
+        if(failFirst) {failFirst=false;return route.fulfill({status:503,json:{}});}
+        if(review) await new Promise(resolve=>setTimeout(resolve,100));
+      }
+      return route.fulfill({json:{ok:true,recent:[],review,verdictAt}});
     });
     const nextSync=(field='handledIds')=>page.waitForResponse(r=>r.url().endsWith('/api/market-alerts') &&
       r.request().method()==='POST' && r.request().postDataJSON()[field]?.includes('buy-4680'));
@@ -46,11 +51,12 @@ export async function checkDayPlan(browser, base, login) {
       const research={version:4,status:'normal',asOf:'2026-12-08',quote:50,prior:51,vol:.04,
         sma30:600,qqqClose:607,held:10,core:1,pending:20,available:300,average:60,reserved:0,
         buyShares:0,sellShares:0,reasons:[reason],notes:[],lots:[],orders:[]};
-      return route.fulfill({json:{...identity,dayPlan:{...dayPlan,reason,reserved:0,verdict:'avoid',
+      manual={...identity,dayPlan:{...dayPlan,reason,reserved:0,verdict:'avoid',
         orders:dayPlan.orders.filter(o=>o.side==='sell')},research,mode:'short',model:'test-model',createdAt:quoteAt,
         cost:0,inputTokens:0,outputTokens:0,budget,sources:[],limitations:[],
         content:{summary:'测试分析',portfolio:'测试持仓',regime:'震荡',nextStep:'核对',evidence:[],risks:[],
-          strategies:[{kind:'short',verdict:'avoid',reason,trigger:'暂缓',exit:'复核',invalidation:'过期'}]}}});
+          strategies:[{kind:'short',verdict:'avoid',reason,trigger:'暂缓',exit:'复核',invalidation:'过期'}]}};
+      return route.fulfill({json:manual});
     });
 
     await page.goto(base);
@@ -123,13 +129,64 @@ export async function checkDayPlan(browser, base, login) {
     await sell.waitFor();
     assert.equal(await card.getByRole('region',{name:'限价买入'}).count(),0);
     assert.equal(await marked.inputValue(),'canceled');
+
+    const scheduled={id:'daily-test',quoteAt:'2026-12-09T15:30:00Z',expiresAt:'2026-12-09T15:45:00Z'};
+    review={...manual,...scheduled,createdAt:scheduled.quoteAt,content:{...manual.content,summary:'后台复核结果'},
+      dayPlan:{...manual.dayPlan,...scheduled,asOf:scheduled.quoteAt}};
+    await advance('2026-12-09T15:31:00Z');
+    const scheduledHeading=page.getByRole('heading',{name:'定时分析报告',exact:true});
+    const summary=page.getByRole('heading',{name:'后台复核结果'});
+    await scheduledHeading.waitFor();
+    await summary.waitFor();
+    await card.getByText('定时 AI 已复核').waitFor();
+    assert.equal(await marked.inputValue(),'canceled');
+    assert.equal(await page.getByLabel('本机历史').locator('option').count(),2);
+    await page.getByRole('button',{name:'隐藏金额'}).click();
+    await summary.waitFor({state:'hidden'});
+    await page.getByRole('button',{name:'显示金额'}).click();
+    await summary.waitFor();
+    await advance(scheduled.expiresAt);
+    await card.getByText(/报价已过期/).waitFor();
+    await page.getByText(/报告已过期/).waitFor();
+    assert.equal(await sell.count(),0);
+
+    // A delayed scheduled response takes priority over a new automatic preview.
+    await advance('2026-12-09T15:32:00Z');
+    await page.evaluate(()=>localStorage.removeItem('ethan-day-v1:test-owner'));
+    await page.reload();
+    await analysis.click();
+    await card.getByText('定时 AI 已复核').waitFor();
+    await summary.waitFor();
+    assert.equal(await buy.count(),0);
+    assert.equal(requests.length,2);
+    verdictAt='2026-12-09T15:32:15.000Z';
+    await advance('2026-12-09T15:32:30Z');
+    await card.getByText(/其他设备已有更新/).waitFor();
+    await page.getByText(/此报告仅供回看/).waitFor();
+    assert.equal(await sell.count(),0);
+    quoteAt='2026-12-09T15:33:00Z'; expiresAt='2026-12-09T15:48:00Z';
+    await advance(quoteAt);
+    await page.getByRole('button',{name:'生成分析',exact:true}).click();
+    await card.getByText('AI 已复核',{exact:true}).waitFor();
+    await page.getByRole('heading',{name:'测试分析'}).waitFor();
+    await page.getByRole('button',{name:'清除本机报告'}).click();
+    await page.getByRole('button',{name:'确认清除'}).click();
+    await page.getByRole('button',{name:'清除本机报告'}).waitFor({state:'hidden'});
+    const synced=page.waitForResponse(r=>r.url().endsWith('/api/market-alerts') && r.request().method()==='POST');
+    await page.reload();
+    await analysis.click();
+    await card.getByText('AI 已复核',{exact:true}).waitFor();
+    await synced;
+    assert.equal(await scheduledHeading.count(),0);
+    assert.equal(await summary.count(),0);
+    assert.equal(await card.getByText('定时 AI 已复核').count(),0);
     await advance('2026-12-09T21:00:00Z');
     await card.getByText('休市', { exact: true }).waitFor();
     assert.equal(await card.locator('select').count(), 0);
     assert.doesNotMatch(await card.innerText(), /46\.80|49\.00/);
-    assert.equal(requests.length, 2);
+    assert.equal(requests.length, 3);
     assert.deepEqual(errors, []);
-    console.log('PASS: free opening plan, saved marks, privacy, quote expiry and session close');
+    console.log('PASS: opening fallback, scheduled report, manual priority, local deletion, marks, privacy and expiry');
   } finally {
     await context.close();
   }

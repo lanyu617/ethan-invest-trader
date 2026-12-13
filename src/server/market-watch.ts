@@ -1,20 +1,24 @@
 import { config } from '../../server/config.mjs';
 import { market } from '../../server/market.mjs';
 import { store } from '../../server/store.mjs';
-import { alertMessage, alertSlot } from '../ai/market-alert';
+import { alertMessage, alertSlot, isReviewSlot } from '../ai/market-alert';
+import { sameRisk } from '../ai/day-plan';
 import { marketTime, newYorkDay } from '../ai/market-clock.mjs';
 import { indicators } from '../ai/metrics';
-import { DEFAULT_RISK_SETTINGS, type RiskSettings, type ResearchPreview } from '../ai/types';
+import { DEFAULT_RISK_SETTINGS, portfolioFingerprint, type AnalysisReport, type RiskSettings, type ResearchPreview } from '../ai/types';
+import { decodeState, freshState } from '../core';
 import type { Market } from '../portfolio';
-import { runAnalysis } from './ai';
+import { modelConfigured, runAnalysis } from './ai';
+import { dailyRequestId, sealReview } from './scheduled-review';
 import { sendMarketPush } from './web-push';
 import type { PushSubscription } from 'web-push';
 
 type Slot=NonNullable<ReturnType<typeof alertSlot>>;
 export interface Preferences {
-  day:string; asOf:string; risk:RiskSettings; handledIds:string[]; holdBuys:boolean; ai:boolean; conflict:boolean;
+  day:string; asOf:string; risk:RiskSettings; handledIds:string[]; holdBuys:boolean; ai:boolean; conflict:boolean; verdictAt?:string;
 }
-type Claim={slot:string;preferences:Preferences|null;previous:number|null};
+type Observation={at:string;price:number};
+type Claim={slot:string;preferences:Preferences|null;previous:number|null;aiEnabled:boolean;observations?:Observation[]};
 type Work=(op:string, data?:object)=>Promise<unknown>;
 type Message=ReturnType<typeof alertMessage>;
 
@@ -25,17 +29,14 @@ export function marketWork(owner:string,token:string|null):Work {
 // Take all values from one pass through the very same preview used on screen.
 // Capturing the quote is important at the close: the newest complete daily bar
 // may already be today's close and must not serve as its own comparison price.
-export async function scanMarket(settings:Preferences|null, source={store,market}) {
+export async function scanMarket(settings:Preferences|null, source={store,market,fetch:globalThis.fetch}) {
   const quotes:Record<string,Market>={};
-  let masked=true;
-  const data=await runAnalysis({
-    requestId:crypto.randomUUID(),mode:'short',news:false,preview:true,
-    risk:{...(settings?.risk??DEFAULT_RISK_SETTINGS),research:true}
-  },{
+  const saved=await source.store('state_get');
+  const masked=!!saved?.state?.preferences?.mask;
+  const risk={...(settings?.risk??DEFAULT_RISK_SETTINGS),research:true};
+  const data=await runAnalysis({requestId:crypto.randomUUID(),mode:'short',news:false,preview:true,risk},{
     store:async action=>{
       if(action!=='state_get') throw Error('Read-only scan');
-      const saved=await source.store(action);
-      masked=!!saved?.state?.preferences?.mask;
       return saved;
     },
     market:async args=>{
@@ -45,7 +46,26 @@ export async function scanMarket(settings:Preferences|null, source={store,market
     },
     fetch:async()=>{throw Error('No model calls for alerts');}
   }) as ResearchPreview;
-  return {data,masked,quote:quotes.TQQQ};
+  // Reuse the exact free-scan snapshot. No second round of external quotes.
+  async function review(day:string,observations:Observation[]) {
+    const result=await runAnalysis({requestId:dailyRequestId(day),mode:'short',news:true,risk},{
+      store:async (action,args)=>action==='state_get'?saved:source.store(action,args),
+      market:async args=>{
+        const quote=args?.symbol && quotes[args.symbol];
+        if(!quote) throw Error('Missing scan quote');
+        return quote;
+      },
+      fetch:source.fetch
+    },observations);
+    if(!('content' in result) || !result.dayPlan?.verdict || result.dayPlan.day!==day) throw Error('Invalid review');
+    return result;
+  }
+  async function recheck() {
+    const latest=await source.store('state_get');
+    const state=latest?.state?decodeState(JSON.stringify(latest.state)):freshState();
+    return {masked:!!state.preferences.mask,changed:portfolioFingerprint(state)!==data.portfolioFingerprint};
+  }
+  return {data,masked,quote:quotes.TQQQ,review,recheck};
 }
 
 export function summarize(slot:Slot,claim:Claim,scan:Awaited<ReturnType<typeof scanMarket>>|null,now:number) {
@@ -67,11 +87,47 @@ export function summarize(slot:Slot,claim:Claim,scan:Awaited<ReturnType<typeof s
 
 interface Watch {
   now:()=>number;work:Work;scan:typeof scanMarket;
+  seal:(report:AnalysisReport)=>string;
   send:(device:PushSubscription,msg:Message)=>Promise<'sent'|'failed'|'expired'>;
   remove:(endpoint:string)=>Promise<unknown>;
 }
 
-export async function runWatch({now,work,scan,send,remove}:Watch) {
+async function scheduledReview(slot:Slot,claim:Claim,reading:Awaited<ReturnType<typeof scanMarket>>,
+  {work,now,seal}:Watch) {
+  const prefs=claim.preferences?.day===slot.day?claim.preferences:null;
+  const plan=reading.data.dayPlan;
+  if(!plan || plan.day!==slot.day || plan.blocked || prefs?.conflict || !(Date.parse(plan.expiresAt)>now())) return 'skipped';
+  if(!await work('ai_begin')) return 'skipped';
+  const start=Date.parse(marketTime(slot.day,9,30));
+  const observations=(claim.observations??[]).filter(({at,price})=>Number.isFinite(price) && price>0 &&
+    Date.parse(at)>=start && Date.parse(at)<Date.parse(reading.quote.at)).slice(0,2);
+  const report=await reading.review(slot.day,observations).catch(()=>null);
+  // Someone may have changed the ledger or enabled privacy while the model was running.
+  const latest=await reading.recheck().catch(()=>({masked:true,changed:true}));
+  reading.masked ||= latest.masked;
+  if(latest.changed) {
+    reading.data.dayPlan=undefined;
+    return 'changed';
+  }
+  const reviewed=report?.dayPlan;
+  if(!report || !reviewed?.verdict) return 'failed';
+  if(!(Date.parse(reviewed.expiresAt)>now())) return 'expired';
+  const settings:Preferences={day:slot.day,asOf:reviewed.asOf,ai:true,risk:reviewed.risk,
+    holdBuys:reviewed.verdict!=='consider',handledIds:[],conflict:false};
+  // A completed veto takes effect on later scans even if the app is closed.
+  reading.data.dayPlan=reviewed;
+  const merged=await work('ai_finish',{sealed:seal(report),preferences:settings}) as Preferences|null;
+  if(!merged) return 'failed';
+  claim.preferences=merged;
+  if(merged.verdictAt!==reviewed.asOf || !sameRisk(merged.risk,reviewed.risk) || merged.conflict) {
+    reading.data.dayPlan=undefined;
+    return 'changed';
+  }
+  return reviewed.verdict;
+}
+
+export async function runWatch(deps:Watch) {
+  const {now,work,scan,send,remove}=deps;
   const claim=await work('claim') as Claim|null;
   if (!claim) return 401;
   const probe=claim.slot.startsWith('probe-');
@@ -84,13 +140,25 @@ export async function runWatch({now,work,scan,send,remove}:Watch) {
   if(probe) {
     // The one-time installation check exercises the live quote and the free
     // preview, without saving a report, logging a price or listing devices.
-    await work('verified',{preview:!!reading,model:false,push:false});
+    await work('verified',{preview:!!reading,model:false,push:false,aiEnabled:claim.aiEnabled,
+      aiConfigured:modelConfigured()});
     return 200;
   }
   if(!slot) return 200;
-  const {message,price,retry}=summarize(slot,claim,reading,now());
-  if(retry) { await work('retry'); return 200; }
-  const devices=await work('record',{...message,price,at:slot.at}) as PushSubscription[]|null;
+  const initial=summarize(slot,claim,reading,now());
+  if(initial.retry) { await work('retry'); return 200; }
+  const scheduled=claim.aiEnabled && isReviewSlot(slot);
+  const outcome=scheduled ? reading && initial.price!==null
+    ? await scheduledReview(slot,claim,reading,deps).catch(()=>'failed' as const) : 'skipped' : null;
+  const {message,price}=scheduled?summarize(slot,claim,reading,now()):initial;
+  if(outcome && reading && !reading.masked) {
+    const label={consider:'AI 已复核',observe:'AI 建议观察',avoid:'AI 建议暂缓',skipped:'AI 未运行',
+      failed:'AI 未完成',changed:'计划有变',expired:'AI 报价已过期'}[outcome];
+    message.title+=' · '+label;
+  }
+  const quoteAt=reading?.quote?.at;
+  const observation=price!==null && quoteAt?{quoteAt}:{};
+  const devices=await work('record',{...message,price,at:slot.at,...observation}) as PushSubscription[]|null;
   if(!devices) return 200;
   const outcomes=await Promise.all(devices.map(async device=>{
     const outcome=await send(device,message).catch(()=>'failed');
@@ -98,7 +166,8 @@ export async function runWatch({now,work,scan,send,remove}:Watch) {
     return outcome;
   }));
   const count=(type:string)=>outcomes.filter(x=>x===type).length;
-  await work('done',{preview:!!reading,quote:price!==null,sent:count('sent'),failed:count('failed'),expired:count('expired')});
+  await work('done',{preview:!!reading,quote:price!==null,...(outcome?{review:outcome}:{}),
+    sent:count('sent'),failed:count('failed'),expired:count('expired')});
   return 200;
 }
 
@@ -106,6 +175,7 @@ export async function marketWatch(token:string) {
   const owner=config().accountKey;
   return runWatch({
     now:Date.now,work:marketWork(owner,token),scan:scanMarket,send:sendMarketPush,
+    seal:report=>sealReview(owner,report),
     remove:target=>store('push',{op:'remove',owner,target,details:{}})
   });
 }

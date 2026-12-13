@@ -44,8 +44,20 @@ export async function checkPush(browser, base, login) {
     const publicKey = Buffer.alloc(65, 7).toString('base64url');
     const requests = [], errors = [];
     let saved = false, failOnce = true;
+    const reviewWrites = [];
+    let reviewEnabled = false;
     await context.route('**/api/market', route => route.fulfill({ status: 503, json: {} }));
     await context.route('**/api/ai', route => route.fulfill({ status: 503, json: {} }));
+    await context.route('**/api/market-alerts/ai', route => {
+      const req = route.request();
+      if (req.method() === 'POST') {
+        const data = req.postDataJSON();
+        reviewWrites.push(data);
+        if (reviewWrites.length === 1) return route.fulfill({ status: 503, json: {} });
+        reviewEnabled = data.enabled;
+      }
+      return route.fulfill({ json: { enabled: reviewEnabled } });
+    });
     await context.route('**/api/push**', route => {
       const req = route.request();
       const data = req.postDataJSON();
@@ -94,7 +106,17 @@ export async function checkPush(browser, base, login) {
     await settings.click();
     const card = page.getByRole('region', { name: '开盘提醒' });
     const toggle = card.getByRole('switch', { name: '本设备推送' });
+    const review = page.getByRole('region', { name: '定时 AI 分析' });
+    const reviewToggle = review.getByRole('switch', { name: '定时 AI 分析' });
     await toggle.waitFor();
+    await review.getByRole('switch', { checked: false }).waitFor();
+    assert.deepEqual(reviewWrites, []);
+    assert.match(await review.innerText(), /开盘后 1 小时[\s\S]+北京时间 23:30[\s\S]+新闻[\s\S]+计入 AI 额度/);
+    await reviewToggle.click();
+    await review.getByText(/未能保存定时分析/).waitFor();
+    assert.equal(await reviewToggle.getAttribute('aria-checked'), 'false');
+    await reviewToggle.click();
+    await review.getByRole('switch', { checked: true }).waitFor();
     assert(await page.evaluate(() => window.pushMock.ready && !window.pushMock.prompts));
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     assert.match(await card.innerText(), /22:32[\s\S]+23:00[\s\S]+01:30[\s\S]+05:00/);
@@ -116,8 +138,10 @@ export async function checkPush(browser, base, login) {
     await analysis.waitFor();
     await settings.click();
     await card.getByRole('switch', { checked: true }).waitFor();
+    await review.getByRole('switch', { checked: true }).waitFor();
     await toggle.click();
     await card.getByRole('switch', { checked: false }).waitFor();
+    assert.equal(await reviewToggle.getAttribute('aria-checked'), 'true');
     assert.equal(await page.evaluate(() => window.pushMock.unsubscribes), 2);
     await page.evaluate(() => { window.pushMock.permission = 'default'; window.pushMock.result = 'denied'; });
     await toggle.click();
@@ -127,6 +151,10 @@ export async function checkPush(browser, base, login) {
     await settings.click();
     await card.getByText(/请在 Safari/).waitFor();
     assert.equal(await toggle.count(), 0);
+    await review.getByRole('switch', { checked: true }).waitFor();
+    await reviewToggle.click();
+    await review.getByRole('switch', { checked: false }).waitFor();
+    assert.deepEqual(reviewWrites, [{ enabled: true }, { enabled: true }, { enabled: false }]);
     assert.equal(saved, false);
     assert(requests.every(req => req.url === base + '/api/push'));
     const save = ['POST', { subscription: { endpoint, keys: { p256dh: 'test', auth: 'test' } } }];
@@ -136,7 +164,7 @@ export async function checkPush(browser, base, login) {
       ['DELETE', { endpoint }],
     ]);
     assert.deepEqual(errors, []);
-    console.log('PASS: opt-in push, device status, unsubscribe, permission denial and notification navigation');
+    console.log('PASS: account AI schedule, opt-in push, unsubscribe, permission denial and notification navigation');
   } finally {
     await context.close();
   }

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alertSlot } from '../src/ai/market-alert.ts';
+import { alertSlot, isReviewSlot } from '../src/ai/market-alert.ts';
+import { dailyRequestId, openReview, sealReview } from '../src/server/scheduled-review.ts';
 import { freshState } from '../src/core.ts';
 import { isTradingDay } from '../src/ai/market-session.ts';
 import { runWatch, scanMarket, summarize } from '../src/server/market-watch.ts';
@@ -69,12 +70,141 @@ test('ticket consumed before scan, unique record committed before sending, deliv
   assert.match(messages[0].body,/较上次 \+2.02%/);
   assert.match(messages[0].body,/限价买/);
   assert.match(messages[0].body,/止盈卖/);
-  assert.deepEqual(Object.keys(events[1].payload).sort(),['at','body','price','tag','title']);
+  assert.deepEqual(Object.keys(events[1].payload).sort(),['at','body','price','quoteAt','tag','title']);
   for(const step of ['claim','record']) {
     const x=setup(),work=x.deps.work;
     x.deps.work=op=>op===step?null:work(op);
     assert.equal(await runWatch(x.deps),step==='claim'?401:200);
     assert.equal(x.messages.length,0);
+  }
+});
+
+test('only the one-hour slot can buy a review in summer, winter and on a short day',()=>{
+  for(const start of ['2026-07-06T13:30:00Z','2026-11-27T14:30:00Z','2026-12-14T14:30:00Z']) {
+    for(const offset of [2,30,60,62,64,90,120,150,180,210,390]) {
+      const s=alertSlot(Date.parse(start)+offset*60000);
+      assert.equal(!!s && isReviewSlot(s),offset>=60 && offset<=64);
+    }
+  }
+  assert.match(dailyRequestId(day),/^[a-f0-9-]{14}4[a-f0-9-]{4}8[a-f0-9-]{16}$/);
+  assert.notEqual(dailyRequestId(day),dailyRequestId('2026-12-15'));
+});
+
+function paidFixture(t,{verdict='observe',masked=false,allow=true,changed=false}={}) {
+  t.mock.method(Date,'now',()=>at);
+  const env={OPENAI_API_KEY:'test-only',OPENAI_MODEL:'gpt-6.2-sol',APP_SESSION_SECRET:'test-secret'.repeat(8)};
+  for(const [k,v] of Object.entries(env)) {
+    const prior=process.env[k];
+    process.env[k]=v;
+    t.after(()=>{if(prior===undefined)delete process.env[k];else process.env[k]=prior;});
+  }
+  const x=setup(),actions=[],requests=[],symbols=[],state=freshState();
+  const work=x.deps.work;
+  state.preferences.mask=masked;
+  state.ledger=[{id:'fund',kind:'cash',at:'2026-01-05T16:00:00Z',price:10000,shares:0,fee:0,note:'private note'}];
+  const task={...claim,aiEnabled:true,observations:[
+    {at:day+'T14:32:00Z',price:99.31},{at:day+'T15:00:00Z',price:99.83},
+    {at:day+'T15:45:00Z',price:12345}
+  ]};
+  const source={
+    market:async ({symbol})=>{symbols.push(symbol);return data().quote;},
+    store:async(op,args)=>{
+      actions.push({op,args});
+      if(op==='state_get') return {state};
+      if(op==='ai_reserve')return {ok:allow};
+      if(op==='ai_settle')return true;
+      if(op==='ai_status')return {remaining:98000000};
+      throw Error('Unexpected operation');
+    },
+    fetch:async (_,options)=>{
+      const body=JSON.parse(options.body);
+      requests.push(body);
+      if(changed)state.ledger[0].price++;
+      const result=body.tools?{events:[]}:{summary:'private report',regime:'震荡',evidence:['账户状态'],
+        evidenceRefs:['ACCOUNT'],portfolio:'核对',risks:['波动'],nextStep:'核对',verdict,reason:'测试依据'};
+      return Response.json({status:'completed',usage:{input_tokens:50,output_tokens:80},
+        output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(result)}]}]});
+    }
+  };
+  x.deps.seal=r=>sealReview('test',r);
+  x.deps.scan=p=>scanMarket(p,source);
+  x.deps.work=async(op,payload)=>{
+    const response=await work(op,payload);
+    if(op==='claim')return task;
+    if(op==='ai_finish')return {...payload.preferences,verdictAt:payload.preferences.asOf};
+    return response;
+  };
+  return {...x,actions,requests,symbols,task};
+}
+
+test('scheduled review uses one snapshot, public news first, one reservation, encrypted report, one push per device',async t=>{
+  const {deps,events,messages,actions,requests,symbols}=paidFixture(t);
+  assert.equal(await runWatch(deps),200);
+  assert.deepEqual(symbols,['TQQQ','QQQ','SPY']);
+  assert.deepEqual(actions.map(a=>a.op),['state_get','ai_reserve','ai_settle','ai_status','state_get']);
+  assert.equal(actions[1].args.request_id,dailyRequestId(day));
+  assert.equal(actions[1].args.amount,9000000);
+  assert.equal(requests.length,2);
+  assert(requests[0].tools);
+  assert.doesNotMatch(requests[0].input,/99\.31|private note|10000/);
+  assert.match(requests[1].input,/TQQQ_SAMPLE_1.*99\.31.*99\.83/);
+  assert.doesNotMatch(requests[1].input,/12345|private note/);
+  assert.deepEqual(events.map(e=>e.op),['claim','ai_begin','ai_finish','record','remove','done']);
+  const {preferences,sealed}=events[2].payload;
+  assert(preferences.holdBuys);
+  const report=openReview('test',day,sealed);
+  assert.equal(report.dayPlan.verdict,'observe');
+  assert(!report.dayPlan.orders.some(o=>o.side==='buy'));
+  assert.equal(openReview('other',day,sealed),null);
+  assert.equal(openReview('test','2026-12-15',sealed),null);
+  assert.equal(openReview('test',day,'xxxx'+sealed.slice(4)),null);
+  assert.doesNotMatch(JSON.stringify([events[3],messages]),/private report|sealed|snapshot|股数|限价买|测试依据/);
+  assert.equal(messages.length,3);
+  assert.match(messages[0].title,/AI 建议观察/);
+  assert.match(messages[0].body,/暂缓新增/);
+});
+
+test('masked user still gets a private report but the notification contains only public data',async t=>{
+  const x=paidFixture(t,{masked:true,verdict:'consider'});
+  await runWatch(x.deps);
+  assert.equal(x.events.at(-1).payload.review,'consider');
+  assert.doesNotMatch(JSON.stringify(x.messages),/AI|买|卖|待挂|暂缓|股|账户/);
+});
+
+test('budget denial keeps the free plan without fabricating a model decision',async t=>{
+  const x=paidFixture(t,{allow:false});
+  await runWatch(x.deps);
+  assert.equal(x.requests.length,0);
+  assert(!x.events.some(e=>e.op==='ai_finish'));
+  assert.match(x.messages[0].title,/AI 未完成/);
+  assert.match(x.messages[0].body,/限价买/);
+});
+
+test('a ledger edit during review invalidates the order summary',async t=>{
+  const x=paidFixture(t,{changed:true,verdict:'consider'});
+  await runWatch(x.deps);
+  assert.equal(x.events.at(-1).payload.review,'changed');
+  assert.doesNotMatch(x.messages[0].body,/限价买|待挂/);
+  assert(!x.events.some(e=>e.op==='ai_finish'));
+});
+
+test('probe, disabled account, other slots, blocked plans and lost tickets never spend',async t=>{
+  const x=paidFixture(t);
+  const work=x.deps.work,scan=x.deps.scan;
+  for(const mode of ['probe','off','later','blocked','duplicate','stale']) {
+    x.deps.now=()=>mode==='later'?at+1800000:at;
+    x.deps.scan=async p=>{
+      const reading=await scan(p);
+      if(mode==='blocked') reading.data.dayPlan.blocked=true;
+      if(mode==='stale') reading.quote.at=day+'T14:52:00Z';
+      return reading;
+    };
+    x.deps.work=async(op,arg)=>op==='claim'?{...x.task,aiEnabled:mode!=='off',
+      slot:mode==='probe'?'probe-sample':mode==='later'?day+' 11:00':claim.slot}
+      :op==='ai_begin'&&mode==='duplicate'?false:work(op,arg);
+    await runWatch(x.deps);
+    assert.equal(x.actions.some(a=>a.op==='ai_reserve'),false,mode);
+    assert.equal(x.requests.length,0,mode);
   }
 });
 
