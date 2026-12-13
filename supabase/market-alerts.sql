@@ -76,15 +76,33 @@ declare
   job text;
   result jsonb;
   prefs jsonb;
+  incoming jsonb;
+  handled jsonb;
+  newer boolean;
 begin
   if op='preferences' then
-    insert into ethan_alert.preferences as p (account,settings) values(owner,payload)
-    on conflict(account) do update set settings=excluded.settings ||
-      case when p.settings->>'day'=excluded.settings->>'day'
-        and p.settings->>'holdBuys'='true' and excluded.settings->>'ai'='false'
-        then '{"holdBuys":true}'::jsonb else '{}'::jsonb end
-      where (p.settings->>'asOf') <= (excluded.settings->>'asOf');
-    return to_jsonb(found);
+    -- An empty checklist on a second device must not reactivate reminders.
+    -- Remove only IDs explicitly unmarked, and never carry them to tomorrow.
+    perform pg_advisory_xact_lock(726193865);
+    select settings into prefs from ethan_alert.preferences where account=owner;
+    if prefs->>'day'>payload->>'day' then return 'false'::jsonb; end if;
+    incoming:=payload-'removed';
+    newer:=true;
+    if prefs->>'day'=payload->>'day' then
+      newer:=(prefs->>'asOf')<=(payload->>'asOf');
+      if not newer then incoming:=prefs;
+      elsif prefs->>'holdBuys'='true' and payload->>'ai'='false' then
+        incoming:=incoming||'{"holdBuys":true}'::jsonb;
+      end if;
+      select coalesce(jsonb_agg(distinct id),'[]'::jsonb) into handled
+        from jsonb_array_elements_text(coalesce(prefs->'handledIds','[]'::jsonb) ||
+             coalesce(payload->'handledIds','[]'::jsonb)) ids(id)
+        where not (coalesce(payload->'removed','[]'::jsonb) ? id);
+      incoming:=incoming||jsonb_build_object('handledIds',handled);
+    end if;
+    insert into ethan_alert.preferences(account,settings) values(owner,incoming)
+      on conflict(account) do update set settings=excluded.settings;
+    return to_jsonb(newer);
   elsif op='recent' then
     select coalesce(jsonb_agg(item order by item->>'at' desc),'[]') into result from (
       select summary as item from ethan_alert.runs where account=owner and summary is not null

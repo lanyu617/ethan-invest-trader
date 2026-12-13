@@ -31,6 +31,7 @@ export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:b
   const [recent,setRecent]=useState<Digest[]>([]);
   const [auto,setAuto]=useState('');
   const current=useRef<Checklist|null>(null);
+  const previousMarks=useRef<{day:string;ids:string[]}>({day:'',ids:[]});
   const attempt=useRef({day:'',at:0,count:0});
   const session=tradingSession(now);
   const start=Date.parse(session.start);
@@ -45,10 +46,16 @@ export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:b
     let ignore=false;
     const {plan,marked}=today;
     const timer=setTimeout(()=>{
+      const ids=Object.keys(marked);
+      const previous=previousMarks.current;
+      const removed=previous.day===plan.day?previous.ids.filter(id=>!marked[id]):[];
+      previousMarks.current={day:plan.day,ids};
       void api<{ok:boolean}>('market-alerts','POST',{
-        day:plan.day,asOf:plan.asOf,risk:plan.risk,handledIds:Object.keys(marked),
+        day:plan.day,asOf:plan.asOf,risk:plan.risk,handledIds:ids,removed,
         holdBuys:plan.verdict==='avoid'||plan.verdict==='observe',ai:!!plan.verdict,conflict:matchOrders(today).changed
-      }).then(({ok})=>{if(!ignore) setSyncError(!ok);}).catch(()=>{if(!ignore) setSyncError(true);});
+      }).then(({ok})=>{if(!ignore) setSyncError(!ok);}).catch(()=>{
+        if(!ignore) {previousMarks.current=previous;setSyncError(true);}
+      });
     },250);
     return ()=>{clearTimeout(timer);ignore=true;};
   },[today]);

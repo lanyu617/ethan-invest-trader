@@ -12,6 +12,13 @@ export async function checkDayPlan(browser, base, login) {
     const budget={month:'2026-12',spent:0,reserved:0,remaining:10000000,limit:10000000,recent:[]};
     page.on('pageerror', error => errors.push(error.message));
     await context.route('**/api/market', route => route.fulfill({ status: 503, json: {} }));
+    const sync=[];
+    await context.route('**/api/market-alerts',route=>{
+      if(route.request().method()==='POST')sync.push(route.request().postDataJSON());
+      return route.fulfill({json:{ok:true,recent:[]}});
+    });
+    const nextSync=(field='handledIds')=>page.waitForResponse(r=>r.url().endsWith('/api/market-alerts') &&
+      r.request().method()==='POST' && r.request().postDataJSON()[field]?.includes('buy-4680'));
     // Keep privacy switches local to this context so the other smoke tests see an untouched ledger.
     await context.route('**/api/state', route => {
       if (route.request().method() === 'GET') return route.continue();
@@ -72,9 +79,20 @@ export async function checkDayPlan(browser, base, login) {
         `Day plan fits ${width}px`);
       await page.screenshot({ path: `.local-data/test-evidence/ui/day${width}.png` });
     }
+    const firstMark=nextSync();
     await buy.selectOption('placed');
+    await firstMark;
+    assert.deepEqual(sync.at(-1).handledIds,['buy-4680']);
+    assert(!('orders' in sync.at(-1)));
     const marked = card.getByRole('region', { name: '本机标记' }).getByRole('combobox');
     assert.equal(await marked.inputValue(), 'placed');
+    const removed=nextSync('removed');
+    await marked.selectOption('');
+    await removed;
+    assert.deepEqual(sync.at(-1).removed,['buy-4680']);
+    const restored=nextSync();
+    await buy.selectOption('placed');
+    await restored;
     await page.reload();
     await analysis.click();
     assert.equal(await marked.inputValue(), 'placed');

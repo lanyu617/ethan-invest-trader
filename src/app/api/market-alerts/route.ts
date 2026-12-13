@@ -13,17 +13,18 @@ const handle=endpoint(async request=>{
   const work=marketWork(config().accountKey,null);
   if(request.method==='GET') return {recent:await work('recent')};
   sameOrigin(request);
-  const input=await body(request,8192) as Preferences;
+  const input=await body(request,8192) as Preferences & {removed?:string[]};
+  const validIds=(ids:unknown)=>Array.isArray(ids) && ids.length<=180 &&
+    ids.every(id=>typeof id==='string' && /^(buy|sell)-[0-9]{1,12}$/.test(id));
   if (input?.day!==newYorkDay(Date.now()) || typeof input.asOf!=='string' ||
     !Number.isFinite(Date.parse(input.asOf)) || newYorkDay(Date.parse(input.asOf))!==input.day ||
     Date.parse(input.asOf)>Date.now()+60000 || typeof input.conflict!=='boolean' || typeof input.holdBuys!=='boolean' || typeof input.ai!=='boolean' ||
-    !Array.isArray(input.handledIds) || input.handledIds.length>180 ||
-    !input.handledIds.every(id=>typeof id==='string' && /^(buy|sell)-[0-9]{1,12}$/.test(id))) {
+    !validIds(input.handledIds) || !validIds(input.removed??[])) {
     throw new HttpError(400,'请更新当日计划后同步。');
   }
   const {risk}=validateRequest({mode:'short',preview:true,news:false,risk:input.risk,requestId:crypto.randomUUID()});
   const ok=await work('preferences',{day:input.day,asOf:new Date(input.asOf).toISOString(),risk,
-    holdBuys:input.holdBuys,ai:input.ai,conflict:input.conflict,handledIds:input.handledIds});
+    holdBuys:input.holdBuys,ai:input.ai,conflict:input.conflict,handledIds:input.handledIds,removed:input.removed??[]});
   return {ok};
 });
 export {handle as GET,handle as POST};
