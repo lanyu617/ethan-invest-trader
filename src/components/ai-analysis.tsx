@@ -11,8 +11,14 @@ import type { ResearchPreview } from '../ai/types';
 import { ResearchPanel } from './research-panel';
 import styles from './research-panel.module.css';
 
-interface Status { configured: boolean; model: string; budget: Budget; reserveBasic: number; reserveNews: number }
+interface Status { configured: boolean; model: string; budget: Budget; budgetBuffer?: number; reserveBasic: number; reserveNews: number }
 const money = (micros: number) => '$' + (micros / 1e6).toFixed(4);
+const compactMoney = (micros: number) => money(micros).replace(/(\.\d\d)00$/, '$1');
+const strategies = [
+  {id:'research',name:'两仓滚雪球',detail:'五档低接 · 移动止盈'},
+  {id:'fixed',name:'固定跌幅',detail:'昨收下方 3%'},
+  {id:'staged',name:'逐级低接',detail:'跌幅 3% 至 6%'},
+] as const;
 const usd = (n: number | null) => n == null ? '—' : n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 const time = (at: string) => new Date(at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
 const verdicts = { observe: '先观察', consider: '有条件考虑', avoid: '暂不适合' };
@@ -51,22 +57,33 @@ function Usage({ status, dual, news, busy, refresh }: {
 }) {
   const budget=status?.budget;
   const labels: Record<string,string> = { complete: '已完成', failed: '未完成', pending: '进行中', uncertain: '费用待确认' };
-  return <details className={styles.fold}>
-    <summary><span>本月用量</span><span className={styles.meta}>{budget?money(budget.spent)+' / '+money(budget.limit).replace(/\.0000$/,''):'—'}</span></summary>
-    <div className={styles.grid}>
-      <div className={styles.value}><small>剩余预算</small><strong>{budget?money(budget.remaining):'—'}</strong></div>
-      <div className={styles.value}><small>已预留</small><strong>{budget?money(budget.reserved):'—'}</strong></div>
-    </div>
-    {dual && <p className={styles.note}>按 3 只证券估算，解读输入约 {news?'4,300 token，新闻检索另计':'3,500 token'}。输出按实际用量计费。</p>}
-    <div className={styles.line}>
-      <small>{budget?.month} · 费用估算</small>
-      <button className="text-button" type="button" disabled={busy} onClick={()=>void refresh()}>刷新费用</button>
-    </div>
-    {!!budget?.recent.length && budget.recent.map(r=><div key={r.id} className="info-row">
-      <span>{time(r.at)}<br/><small>{labels[r.status]??r.status}</small></span>
-      <span>{money(r.amount)}{['pending','uncertain'].includes(r.status)?' 预留':''}</span>
-    </div>)}
-  </details>;
+  return <section className={'card '+styles.billing} aria-label="费用与余额">
+    <details className={styles.fold}>
+      <summary><span>应用本月费用</span><span className={styles.meta}>{budget?'预估 '+compactMoney(budget.spent):'—'}</span></summary>
+      {budget && <div className={styles.budgetGrid}>
+        <div className={styles.value}><small>应用月预算</small><strong>{compactMoney(budget.limit)}</strong></div>
+        <div className={styles.value}><small>应用可用预算</small><strong>{compactMoney(budget.remaining)}</strong></div>
+        <div className={styles.value}><small>请求预留</small><strong>{compactMoney(budget.reserved)}</strong></div>
+        {status?.budgetBuffer!==undefined && <div className={styles.value}><small>计费缓冲</small><strong>{compactMoney(status.budgetBuffer)}</strong></div>}
+      </div>}
+      <p className={styles.note}>按北京时间自然月统计，仅含本应用的调用。</p>
+      {dual && <p className={styles.note}>以 3 只证券为例，分析输入约 {news?'4,300 token，另计新闻检索':'3,500 token'}。</p>}
+      <div className={styles.line}>
+        <small>{budget?.month}</small>
+        <button className="text-button" type="button" disabled={busy} onClick={()=>void refresh()}>刷新费用</button>
+      </div>
+      {!!budget?.recent.length && <details className={styles.fold}>
+        <summary>最近调用</summary>
+        {budget.recent.map(r=><div key={r.id} className="info-row">
+          <span>{time(r.at)}<br/><small>{labels[r.status]??r.status}</small></span>
+          <span>{money(r.amount)}{['pending','uncertain'].includes(r.status)?' 预留':''}</span>
+        </div>)}
+      </details>}
+    </details>
+    <a className={styles.billingLink} href="https://platform.openai.com/settings/organization/billing/overview" target="_blank" rel="noopener noreferrer">
+      <span>OpenAI 账户余额</span><span>官网查看<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg></span>
+    </a>
+  </section>;
 }
 
 function ReportDetails({ report, stale, legacy }: { report:AnalysisReport; stale:boolean; legacy:boolean }) {
@@ -243,28 +260,33 @@ export function AiAnalysis({ state, owner }: { state: AppState; owner: string })
   const changed=oldSettings && (!dual || oldSettings.maxPositionPct!==Number(maxPosition) || oldSettings.maxLossPct!==Number(maxLoss) || oldSettings.reserveCash!==Number(reserve));
   const stale = current && (changed || expiredReport === current.id || current.portfolioFingerprint !== portfolioFingerprint(state) || Date.parse(current.expiresAt) <= Date.now());
   const validRisk = maxPosition !== '' && maxLoss !== '' && reserve !== '' && Number(maxPosition) >= 1 && Number(maxPosition) <= 100 && Number(maxLoss) >= 0.1 && Number(maxLoss) <= 30 && Number(reserve) >= 0 && Number(reserve) <= 1e9;
-  const reserved = news ? status?.reserveNews ?? 9000000 : status?.reserveBasic ?? 200000;
+  const reserved = status ? (news ? status.reserveNews : status.reserveBasic) : 0;
   return <section className={styles.page} aria-labelledby="ai-title">
     <div className={current?styles.workspace:styles.start}>
       <div className={styles.controls}>
-        <header className="page-intro"><h1 id="ai-title">AI 分析</h1></header>
+        <header className={'page-intro '+styles.line}>
+          <h1 id="ai-title">AI 分析</h1>
+          {status?.configured && <span className={styles.model} title="请求模型">{status.model}</span>}
+        </header>
         <section className={'card '+styles.setup}>
           <div className={styles.line}>
             <strong>TQQQ</strong>
             <label className={styles.news}>联网新闻<input type="checkbox" checked={news} disabled={busy} onChange={e=>setNews(e.target.checked)}/></label>
           </div>
-          <select className={styles.selector} aria-label="买入方式" disabled={busy} value={strategy}
-            onChange={e=>{setStrategy(e.target.value);setPreview(null);setNotice('');}}>
-            <option value="research">两仓滚雪球 · 五档低接</option>
-            <option value="fixed">固定跌幅 · 昨收下方 3%</option>
-            <option value="staged">逐级低接 · 3% 至 6%</option>
-          </select>
+          <fieldset className={styles.strategies} disabled={busy}>
+            <legend className="visually-hidden">买入方式</legend>
+            {strategies.map(option=><label key={option.id}>
+              <input type="radio" name="ai-strategy" value={option.id} checked={strategy===option.id}
+                onChange={()=>{setStrategy(option.id);setPreview(null);setNotice('');}}/>
+              <span>{option.name}</span>
+            </label>)}
+          </fieldset>
           <details className={styles.fold}>
-            <summary><span>策略参数</span><span className={styles.meta}>{dual?'10% 底仓 · 移动止盈':'单批上限 '+STANDARD_RULE.fraction+'%'}</span></summary>
-            {dual?<p className={styles.note}>
-              90% 资金分五档滚动，买入跌幅随波动调整。上涨 16% 后启动移动止盈，从高点回落 3% 时复核卖出。
-              在成交备注中写 [底仓] 或 [1档] 至 [5档]。未标注时，优先将最早买入的约一成持股计作底仓。
-            </p>:<p className={styles.note}>
+            <summary><span>策略参数</span><span className={styles.meta}>{strategies.find(s=>s.id===strategy)?.detail}</span></summary>
+            {dual?<>
+              <p className={styles.note}>10% 底仓长持，90% 分五档低接。上涨 16% 后启动移动止盈，从高点回落 3% 时复核卖出。</p>
+              <p className={styles.note}>成交备注可写 [底仓] 或 [1档] 至 [5档]。未标注时按最早买入的约一成持股估算底仓。</p>
+            </>:<p className={styles.note}>
               {strategy==='staged'?'每持有 3 批，下一批跌幅增加 1 个百分点。':''}
               每日最多一批，保留至少 {STANDARD_RULE.reserve}% 现金。次日起反弹 {STANDARD_RULE.rebound}% 时复核卖出。
             </p>}
@@ -276,19 +298,19 @@ export function AiAnalysis({ state, owner }: { state: AppState; owner: string })
             <p className={styles.note}>回撤参考仅用于限制新增仓位。</p>
           </details>
           {error && <p className="notice" role="alert">{error}</p>}
-          {status && !status.configured && <p className="notice">尚未配置 AI 密钥。</p>}
-          {status?.configured && status.budget.remaining<reserved && <p className="notice">本月剩余预算不足。</p>}
+          {status && !status.configured && <p className="notice">AI 服务暂未配置完成。</p>}
+          {status?.configured && status.budget.remaining<reserved && <p className="notice">本月应用预算不足。</p>}
           {dual && masked && <p className={styles.note}>关闭隐私模式后可试算。</p>}
           <div className={styles.buttons}>
-            {dual && <Button kind="secondary" disabled={busy||!validRisk||masked} onClick={()=>void run(true)}>策略试算 · 0 token</Button>}
+            {dual && <Button kind="secondary" disabled={busy||!validRisk||masked} onClick={()=>void run(true)}>免费试算</Button>}
             <Button kind="primary" onClick={()=>void run()} disabled={busy||loading||!validRisk||!status?.configured||status.budget.remaining<reserved}>
               <Icon name="spark" size={17}/>{busy?'计算中…':'生成分析'}
             </Button>
           </div>
-          <p className={styles.priceNote}>AI 分析预留 {money(reserved).replace(/00$/,'')}，按用量结算</p>
-          <Usage status={status} dual={dual} news={news} busy={busy} refresh={refresh}/>
+          {status?.configured && <p className={styles.priceNote}>生成分析临时预留 {compactMoney(reserved)}，按用量结算</p>}
         </section>
         {notice && <p className={styles.status} role="status" aria-live="polite">{notice}</p>}
+        <Usage status={status} dual={dual} news={news} busy={busy} refresh={refresh}/>
       </div>
       {current && <div className={styles.output}>
         {preview && <>
@@ -306,10 +328,12 @@ export function AiAnalysis({ state, owner }: { state: AppState; owner: string })
             <h2>分析报告</h2>
             <button className="text-button" disabled={masked} onClick={()=>downloadReport(report)}>下载</button>
           </div>
-          {reports.length>1 && <select aria-label="本机历史" className={styles.selector} value={report.id}
-            onChange={e=>{setReport(reports.find(r=>r.id===e.target.value)??null);setNotice('');}}>
-            {reports.map(r=><option key={r.id} value={r.id}>{time(r.createdAt)} · {isLegacyReport(r)?'历史报告':r.research?'两仓滚雪球':'短线分析'}</option>)}
-          </select>}
+          {reports.length>1 && <div className={styles.selectWrap}>
+            <select aria-label="本机历史" className={styles.selector} value={report.id}
+              onChange={e=>{setReport(reports.find(r=>r.id===e.target.value)??null);setNotice('');}}>
+              {reports.map(r=><option key={r.id} value={r.id}>{time(r.createdAt)} · {isLegacyReport(r)?'历史报告':r.research?'两仓滚雪球':'短线分析'}</option>)}
+            </select>
+          </div>}
           <details className={styles.usage}>
             <summary><span>{reports.length>1?report.model:time(report.createdAt)}</span><span>{money(report.cost)}</span></summary>
             <p className={styles.note}>{report.model} · 输入 {report.inputTokens} / 输出 {report.outputTokens} token{report.searches?' · 检索 '+report.searches+' 次':''}</p>

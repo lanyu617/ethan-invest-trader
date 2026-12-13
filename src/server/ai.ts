@@ -15,7 +15,7 @@ import { TRADING_INSTRUCTIONS, TRADE_LEVEL_INSTRUCTIONS, SNOWBALL_INSTRUCTIONS }
 import { riskPlan, type RiskPlan } from '../ai/plan';
 import { sourcedEvents, type MarketEvent } from '../ai/events';
 import { portfolioFingerprint, type AnalysisContent, type AnalysisRequest, type AnalysisReport, type Budget, type Source } from '../ai/types';
-import { AI_MODEL, RESERVE_BASIC, RESERVE_NEWS, usageCost } from './ai-pricing';
+import { AI_MODEL, MONTH_LIMIT, SPEND_CEILING, RESERVE_BASIC, RESERVE_NEWS, usageCost } from './ai-pricing';
 import { body, endpoint, sameOrigin } from './http';
 
 const MODEL_URL = 'https://api.openai.com/v1/responses';
@@ -210,7 +210,9 @@ export const aiEndpoint = endpoint(async (request,headers) => {
   await session({ headers: { cookie: request.headers.get('cookie') || '' } });
   if (request.method === 'GET') {
     const budget = await aiStore('ai_status') as Budget;
-    return { budget, configured: !!process.env.OPENAI_API_KEY, model: AI_MODEL, reserveBasic: RESERVE_BASIC, reserveNews: RESERVE_NEWS };
+    const modelMatches = !process.env.OPENAI_MODEL || process.env.OPENAI_MODEL === AI_MODEL;
+    return { budget, configured: !!process.env.OPENAI_API_KEY?.trim() && modelMatches, model: AI_MODEL,
+      budgetBuffer: MONTH_LIMIT - SPEND_CEILING, reserveBasic: RESERVE_BASIC, reserveNews: RESERVE_NEWS };
   }
   if (request.method !== 'POST') throw new HttpError(405, '不支持此操作。');
   sameOrigin(request);

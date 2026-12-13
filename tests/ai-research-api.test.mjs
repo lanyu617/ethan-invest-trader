@@ -104,6 +104,8 @@ test('invalid override cannot enable buys outside market hours',async t=>{
 test('news search uses no private context and preserves cited sources beyond first twelve',async t=>{
   const {deps,request,calls}=setup(t);
   const report=await runAnalysis({...request,news:true},deps);
+  assert.deepEqual(calls.map(c=>c.model),['gpt-6.2-sol','gpt-6.2-sol']);
+  assert.equal(report.model,calls[1].model);
   const analysis=JSON.parse(calls[1].input);
   assert.equal(analysis.news[0].sourceId,'NEWS_1');
   assert.equal(report.sources[0].url,'https://example.org/13');
