@@ -77,7 +77,19 @@ function PrivateWorkspace({ model, pwa }: { model: WorkspaceModel; pwa: ReturnTy
   return <div className="app-shell">
     <header className="app-header"><div className="header-inner">
       <div className="brand"><BrandMark/><strong>ETHAN<span>Trader</span></strong></div>
-      <nav className="bottom-nav" aria-label="主导航">{tabs.map(([key, icon, label]) => <button key={key} className={`nav-item ${key === page ? 'active' : ''}`} data-action={`nav-${key}`} aria-current={key === page ? 'page' : undefined} disabled={model.saving} onClick={() => { setPage(key); window.scrollTo({ top: 0 }); }}><span className="nav-icon"><Icon name={icon} size={21}/></span><span>{label}</span></button>)}</nav>
+      <nav className="bottom-nav" aria-label="主导航" style={{
+        '--nav-index': tabs.findIndex(([key]) => key === page),
+        '--nav-count': tabs.length,
+      } as React.CSSProperties}>
+        {tabs.map(([key, icon, label]) => (
+          <button key={key} className={`nav-item ${key === page ? 'active' : ''}`} data-action={`nav-${key}`}
+            aria-current={key === page ? 'page' : undefined} disabled={model.saving}
+            onClick={() => { setPage(key); window.scrollTo({ top: 0 }); }}>
+            <span className="nav-icon"><Icon name={icon} size={21}/></span>
+            <span>{label}</span>
+          </button>
+        ))}
+      </nav>
       <div className="header-actions">
         <button className="icon-button" data-action="mask" aria-label={model.state.preferences.mask ? '显示金额' : '隐藏金额'} disabled={model.saving} onClick={() => onAction('mask')}><Icon name={model.state.preferences.mask ? 'eyeoff' : 'eye'}/></button>
         <Button action="record-trade" disabled={model.saving} onClick={()=>onAction('record-trade')}><Icon name="plus" size={17}/>记一笔</Button>

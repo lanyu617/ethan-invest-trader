@@ -52,7 +52,31 @@ try{
  await page.locator('[name=username]').fill('test-owner');await page.locator('[name=password]').fill('wrong');await page.locator('#login-form [type=submit]').click();await page.waitForFunction(()=>document.querySelector('#login-error')?.textContent.includes('不正确'));
  await login(page);
  console.log('PASS: login and authentication boundary');
- for(const width of [1366,810,320,390,393,430]){await page.setViewportSize({width,height:width===393?852:844});for(const tab of ['decision','holdings','review','analysis','settings']){await page.locator(`.bottom-nav [data-action="nav-${tab}"]`).click();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));}}
+ const nav=page.locator('.bottom-nav');
+ const tabs=['decision','holdings','review','analysis','settings'];
+ for(const width of [1366,810,320,390,393,430]){
+  await page.setViewportSize({width,height:width===393?852:844});
+  for(const [index,tab] of tabs.entries()){
+   await nav.locator(`[data-action="nav-${tab}"]`).click();
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+   assert.equal(await nav.locator('[aria-current="page"]').getAttribute('data-action'),`nav-${tab}`);
+   if(width<=800)assert.equal(await nav.evaluate(el=>getComputedStyle(el).getPropertyValue('--nav-index').trim()),String(index));
+  }
+  if(width>800){
+   assert(await nav.evaluate(el=>el.getBoundingClientRect().bottom<=el.closest('header').getBoundingClientRect().bottom),`Desktop navigation at ${width}px`);
+   continue;
+  }
+  await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
+  assert(await nav.evaluate(el=>{
+   const bar=el.getBoundingClientRect();
+   return getComputedStyle(el).position==='fixed' && bar.left>0 && bar.right<innerWidth && bar.bottom<innerHeight && bar.top>innerHeight/2;
+  }),`Floating navigation at ${width}px`);
+  const items=nav.locator('.nav-item');
+  assert.equal(await items.count(),tabs.length);
+  assert(await items.evaluateAll(buttons=>buttons.every(b=>b.offsetWidth>=44 && b.offsetHeight>=44)),`Touch targets at ${width}px`);
+  const last=await page.locator('.setting-row[data-action="reset"]').boundingBox();
+  assert(last.y+last.height<=(await nav.boundingBox()).y,`Last setting clear of navigation at ${width}px`);
+ }
  await page.locator('.bottom-nav [data-action="nav-holdings"]').click();await page.locator('[data-action="record-trade"]').click();
  for(const [name,value] of Object.entries({shares:'60',price:'55',fee:'0'}))await page.locator(`[name=${name}]`).fill(value);
  await page.locator('[name=at]').fill('2026-01-05T22:30:00');await page.locator('#ledger-form [type=submit]').click();await page.waitForSelector('#sheet',{state:'hidden'});
