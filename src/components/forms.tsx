@@ -32,13 +32,13 @@ export function TradeForm({ model, id, onDone, onCancel }: FormProps & { id?: st
     if(t?.amount!==undefined&&t.kind===kind&&t.price===entry.price&&t.shares===entry.shares&&t.fee===entry.fee)entry.amount=t.amount;
     await model.save(draft => { draft.ledger = validateEntries([...(draft.ledger ?? []).filter(e => e.id !== recordId), entry]); }); onDone();
   }}>
-    <label className="field"><span>记录类型</span><select name="kind" value={kind} onChange={e => setKind(e.target.value as Entry['kind'])}><option value="buy">买入</option><option value="sell">卖出</option><option value="cash">Cash · 现金存入</option><option value="cash-out">Cash · 现金取出</option><option value="dividend">分红到账</option><option value="split">手动拆股</option></select></label>
+    <label className="field"><span>记录类型</span><select name="kind" value={kind} onChange={e => setKind(e.target.value as Entry['kind'])}><option value="buy">买入</option><option value="sell">卖出</option><option value="cash">现金存入</option><option value="cash-out">现金取出</option><option value="dividend">分红到账</option><option value="split">手动拆股</option></select></label>
     {!cash&&<Field name="symbol" type="text" label="证券代码" defaultValue={t?symbolOf(t):'TQQQ'} autoCapitalize="characters" maxLength={10} required/>}
     <div className="form-grid"><Field name="price" label={cash ? '金额 / USD' : kind === 'dividend' ? '税前分红 / USD' : kind === 'split' ? '拆后份数' : '成交价 / USD'} defaultValue={t?.price ?? ''} required/>{!cash && <><Field name="shares" label={kind === 'split' ? '拆前份数' : '数量 / 股'} defaultValue={t?.shares ?? ''} required={kind !== 'dividend'}/><Field name="fee" label="费用 / USD" defaultValue={t?.fee ?? 0}/></>}</div>
-    {cash && <p className="section-note">填写实际存入或取出金额。首次补录请填写第一笔交易前的现金，买卖会自动增减余额。</p>}
+    {cash && <p className="section-note">首次入金请填第一笔交易前的现金余额。</p>}
     <Field name="at" label={t?.datePrecision==='day'?'交易日期（美东，原记录无时分）':'发生时间（北京时间）'} type={t?.datePrecision==='day'?'date':'datetime-local'} defaultValue={t?.tradeDate??(t ? localBeijing(new Date(t.at)) : localBeijing())} required/>
-    <Field name="note" label="备注" type="text" maxLength={1000} defaultValue={t?.note ?? ''} placeholder="可留空"/>
-    <details><summary>分红与拆股怎么填</summary><p className="small">分红填税前总额与税费，数量可留空。拆股填拆后与拆前份数，例如 2 和 1。历史涉及拆股且行情不可用时请手动补录。</p></details>
+    <Field name="note" label="备注" type="text" maxLength={1000} defaultValue={t?.note ?? ''} placeholder={kind==='buy'||kind==='sell'?'可选，例如 [底仓] 或 [1档]':'可选'}/>
+    {kind==='split' && <p className="section-note">例如 1 股拆为 2 股，拆前填 1，拆后填 2。</p>}
   </SaveForm>;
 }
 export function MarkForm({ model, onDone, onCancel }: FormProps) {

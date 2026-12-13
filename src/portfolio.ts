@@ -27,11 +27,19 @@ export function bookEvents(entries:Entry[],market?:Market|null):Entry[]{
  const events=[...entries,...(market?.splits??[]).filter(s=>Date.parse(s.at)>first&&!entries.some(t=>t.kind==='split'&&beijingDay(t.at)===beijingDay(s.at))).map(s=>({id:'split-'+s.at,kind:'split' as const,at:s.at,price:s.ratio,shares:1,fee:0,note:''}))].sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)||a.id.localeCompare(b.id));
  return events;
 }
-function singleBook(entries:Entry[],market?:Market|null,until=Infinity){
+type Sale = {entry:Entry; profit:number; cost:number};
+function singleBook(entries:Entry[],market?:Market|null,until=Infinity,sales?:Sale[]){
  let shares=0,cost=0,realized=0,bought=0,fees=0,dividends=0,sold=0,deposits=0,withdrawals=0,cashRecorded=false;
  for(const t of bookEvents(entries,market)){if(Date.parse(t.at)>until)break;
   if(t.kind==='buy'){const payment=t.amount??(t.shares*t.price+t.fee);cost+=payment;bought+=payment;shares+=t.shares;fees+=t.fee;}
-  else if(t.kind==='sell'){if(t.shares>shares+1e-7)throw Error('卖出数量超过当时持仓，请补录较早的买入或核对拆股。');const removed=shares?cost*t.shares/shares:0;realized+=(t.amount??(t.shares*t.price-t.fee))-removed;sold+=t.amount??(t.shares*t.price-t.fee);cost-=removed;shares-=t.shares;fees+=t.fee;if(Math.abs(shares)<1e-7){shares=0;cost=0;}}
+  else if(t.kind==='sell'){
+   if(t.shares>shares+1e-7)throw Error('卖出数量超过当时持仓，请补录较早的买入或核对拆股。');
+   const removed=shares?cost*t.shares/shares:0;
+   const proceeds=t.amount??(t.shares*t.price-t.fee);
+   sales?.push({entry:t,profit:proceeds-removed,cost:removed});
+   realized+=proceeds-removed;sold+=proceeds;cost-=removed;shares-=t.shares;fees+=t.fee;
+   if(Math.abs(shares)<1e-7){shares=0;cost=0;}
+  }
   else if(t.kind==='dividend'){dividends+=t.price-t.fee;fees+=t.fee;}
   else if(t.kind==='cash'){deposits+=t.price;cashRecorded=true;}
   else if(t.kind==='cash-out'){withdrawals+=t.price;cashRecorded=true;}
@@ -97,6 +105,32 @@ export function history(entries:Entry[],market:Market|null){
  const days=new Map<string,ReturnType<typeof value>&{day:string;at:string}>();
  for(const at of timestamps)days.set(beijingDay(at),{...value(entries,market,latestMark(market,Date.parse(at)),Date.parse(at)),day:beijingDay(at),at});
  return [...days.values()];
+}
+type Peak = {amount:number|null; rate:number|null};
+function recordPeak(peak:Peak,profit:number|null,cost:number){
+ if(profit===null||!Number.isFinite(profit)||!(cost>0))return;
+ const rate=profit/cost*100;
+ if(peak.amount===null||profit>peak.amount)peak.amount=profit;
+ if(peak.rate===null||rate>peak.rate)peak.rate=rate;
+}
+export function profitPeaks(entries:Entry[],market:Market|null,points=history(entries,market)){
+ const floating:Peak={amount:null,rate:null}, realized:Peak={amount:null,rate:null};
+ for(const point of points){
+  if(point.shares>0)recordPeak(floating,point.unrealized,point.cost);
+ }
+
+ // Use each symbol's weighted costs, then replay its sale results in account
+ // order. Daily valuations alone would miss sales on the same or unpriced days.
+ const sales:Sale[]=[];
+ for(const [symbol,rows] of groups(entries))singleBook(rows,marketFor(market,symbol),Infinity,sales);
+ sales.sort(({entry:a},{entry:b})=>Date.parse(a.at)-Date.parse(b.at)||a.id.localeCompare(b.id));
+ let profit=0, soldCost=0;
+ for(const sale of sales){
+  profit+=sale.profit;
+  soldCost+=sale.cost;
+  recordPeak(realized,profit,soldCost);
+ }
+ return {floating,realized};
 }
 export function periodKey(day:string,period:string){
  if(period==='year')return day.slice(0,4);if(period==='month')return day.slice(0,7);

@@ -2,7 +2,7 @@
   "id": "./", "name": "ETHAN INVEST TRADER", "short_name": "ETHAN TRADER",
   "description": "TQQQ 持仓、计划与交易记录",
   "lang": "zh-CN", "start_url": "./", "scope": "./", "display": "standalone",
-  "orientation": "portrait-primary", "background_color": "#242943", "theme_color": "#242943",
+  "orientation": "portrait-primary", "background_color": "#ffffff", "theme_color": "#ffffff",
   "categories": ["finance", "productivity"],
   "icons": [
     {"src":"./icons/icon-192.png?v=3","sizes":"192x192","type":"image/png","purpose":"any"},

@@ -1,0 +1,51 @@
+.frame, .compact {
+  position: relative;
+  min-width: 0;
+  height: clamp(204px, 26vw, 272px);
+  cursor: crosshair;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+.compact { height: clamp(176px, 21vw, 232px); }
+@media (max-width: 520px) {
+  .compact { height: 164px; }
+}
+.frame:focus-visible, .compact:focus-visible {
+  outline: 2px solid var(--accent, #2962ff);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.plot {
+  display: block;
+  width: 100%;
+  height: 100%;
+  color: #2962ff;
+  pointer-events: none;
+}
+.plot text {
+  fill: #697586;
+  font-size: 11px;
+  letter-spacing: 0;
+}
+.plot text.marker { fill: white; font-weight: 600; }
+.tooltip {
+  position: absolute;
+  top: 6px;
+  max-width: 65%;
+  padding: 7px 10px;
+  border-radius: 5px;
+  background: #192233;
+  color: white;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  pointer-events: none;
+}
+.tooltip span { display: block; font-size: 11px; color: #cbd5e1; }
+.empty {
+  padding: 32px 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted, #667085);
+}

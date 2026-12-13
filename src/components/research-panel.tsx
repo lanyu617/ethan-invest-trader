@@ -27,56 +27,62 @@ function Bids({ plan }: { plan: ResearchPlan }) {
   const watch = !plan.buyShares || plan.status === 'blocked' || plan.status === 'paused';
   const reached = plan.orders.flatMap(group=>group.orders).reduce((sum,o)=>
     sum+(plan.quote!==null && plan.quote<=o.price?o.shares:0),0);
-  return <section className={styles.card}>
+  return <section className="card">
     <div className={styles.line}>
-      <h3>五档委托明细</h3>
-      <strong>{watch ? '暂无买单' : '合计 ' + qty(plan.buyShares)}</strong>
+      <h3>五档低接</h3>
+      <strong>{watch?'暂停买入':qty(plan.buyShares)}</strong>
     </div>
-    <p className={styles.note}>
-      {watch ? '仅显示观察价，不生成买入委托。' : '展开各档查看限价和整股数。预算比例按各档净值计算。'}
-      {plan.status === 'resumed' && ' 恢复首日按前收试算，暂停常规跌幅分档。'}
-    </p>
-    {!watch && <p className={styles.note}>参考价已到或低于限价的合计 {qty(reached)}。请逐档核对券商挂单与成交记录，避免重复下单。</p>}
-    {!plan.orders.length && <p className={styles.note}>暂无分档数据。</p>}
-    {plan.orders.map(group => {
-      const total = group.orders.reduce((sum, item) => sum + item.shares, 0);
-      return <details className={styles.fold} key={group.sleeve}>
+    {!watch && <p className={styles.note}>预留 {usd(plan.reserved)} · 剩余 {usd(Math.max(0,plan.available-plan.reserved))}</p>}
+    {!watch && reached>0 && <p className={styles.message}>已触价 {qty(reached)}，请核对券商挂单和成交。</p>}
+    {!plan.orders.length ? <p className={styles.note}>暂无分档报价</p> :
+      <div className={styles.quoteHead}><span>档位</span><span>{watch?'观察价':'限价区间'}</span><span>数量</span></div>}
+    {plan.orders.map(group=>{
+      const total=group.orders.reduce((sum,item)=>sum+item.shares,0);
+      const lowest=group.orders.at(-1)?.price;
+      const highest=group.orders[0]?.price;
+      const range=highest===undefined||lowest===undefined?'—'
+        :highest===lowest?'≤ '+usd(highest):usd(lowest)+'–'+highest.toFixed(2);
+      return <details className={styles.fold+' '+styles.ladder} key={group.sleeve}>
         <summary>
-          第 {group.sleeve} 档
-          <span className={styles.meta}>{watch ? '观察' : qty(total)}</span>
-          <small>目标跌幅 {ratio(group.center)} · 预算 {ratio(group.budgetPct)}</small>
+          <span>第 {group.sleeve} 档</span>
+          <span>{range}</span>
+          <strong>{watch?'—':qty(total)}</strong>
         </summary>
-        {!group.orders.length ? <p className={styles.note}>本档暂无委托。</p> :
-          <table className={styles.table} aria-label={'第 ' + group.sleeve + ' 档限价明细'}>
-            <thead><tr><th>{watch ? '观察价' : '限价'}</th><th>整股数</th><th>金额（未含费）</th></tr></thead>
-            <tbody>{group.orders.map(({price, shares}, i) =>
-              <tr key={i}><td>{usd(price)}</td><td>{watch ? 0 : units.format(shares)}</td>
-                <td>{watch || !shares ? '—' : usd(price * shares)}</td></tr>)}</tbody>
-          </table>}
+        <p className={styles.note}>目标跌幅 {ratio(group.center)} · 本档预算 {ratio(group.budgetPct)}</p>
+        {!!group.orders.length && <table className={styles.table} aria-label={'第 '+group.sleeve+' 档限价明细'}>
+          <thead><tr><th>{watch?'观察价':'限价'}</th><th>股数</th><th>金额（未含费）</th></tr></thead>
+          <tbody>{group.orders.map(({price,shares},i)=><tr key={i}>
+            <td>{usd(price)}</td><td>{watch?'—':units.format(shares)}</td>
+            <td>{watch||!shares?'—':usd(price*shares)}</td>
+          </tr>)}</tbody>
+        </table>}
       </details>;
     })}
   </section>;
 }
 
 function TrailingLots({ plan }: { plan: ResearchPlan }) {
-  const blocked = plan.status === 'blocked';
-  const sorted = [...plan.lots].sort((a,b) => Number(b.triggered) - Number(a.triggered));
-  const trailing = sorted.filter(l => l.stop !== null && l.eligible).length;
-  return <section className={styles.card}>
-    <div className={styles.line}><h3>移动止盈</h3><strong>{blocked ? '仅供观察' : '触发 ' + qty(plan.sellShares)}</strong></div>
-    <p className={styles.note}>底仓不参与。按买入日之后、今天之前的日线最高价核对，涨 16% 激活，回落 3% 跟踪。按最新报价复核，无法还原盘中触及后反弹，跳空时成交价可能更低。</p>
-    {sorted.length === 0 ? <p className={styles.note}>暂无可核对的滚动批次。</p> :
-      <details className={styles.fold}>
-        <summary>查看 {sorted.length} 个批次<span className={styles.meta}>{trailing} 批跟踪中</span></summary>
-        {sorted.map((lot, i) => {
-          const state = !lot.eligible ? '暂未纳入' : lot.triggered ? '触及止盈线' : lot.stop !== null ? '跟踪中' : '等待激活';
-          const pnl = plan.quote === null ? null : lot.shares * plan.quote - lot.cost;
+  const blocked=plan.status==='blocked';
+  const sorted=[...plan.lots].sort((a,b)=>Number(b.triggered)-Number(a.triggered));
+  const trailing=sorted.filter(l=>l.stop!==null && l.eligible).length;
+  return <section className="card">
+    <div className={styles.line}>
+      <h3>移动止盈</h3>
+      <strong>{blocked?'仅观察':plan.sellShares?'触发 '+qty(plan.sellShares):'未触发'}</strong>
+    </div>
+    {!sorted.length?<p className={styles.note}>暂无滚动仓</p>:<>
+      <p className={styles.note}>滚动仓涨 16% 后，按前期高点回落 3% 跟踪。</p>
+      <details className={styles.fold} open={plan.sellShares>0}>
+        <summary><span>滚动仓 {sorted.length} 批</span><span className={styles.meta}>{trailing} 批跟踪中</span></summary>
+        {sorted.map((lot,i)=>{
+          const state=!lot.eligible?'待评估':lot.triggered?'触及止盈线':lot.stop!==null?'跟踪中':'等待激活';
+          const pnl=plan.quote===null?null:lot.shares*plan.quote-lot.cost;
           return <div className={styles.lot} key={i}>
             <div className={styles.line}>
               <strong>第 {lot.sleeve} 档 · {qty(lot.shares)}</strong>
-              <span className={lot.triggered ? styles.warn : styles.gain}>{state}</span>
+              <span className={lot.triggered?styles.warn:styles.meta}>{state}</span>
             </div>
-            <small>{lot.day}　成交均价 {usd(lot.price)}</small>
+            <small>{lot.day} · 成交均价 {usd(lot.price)}</small>
             <div className={styles.grid}>
               <Value label="激活价">{usd(lot.activation)}</Value>
               <Value label="跟踪高点">{usd(lot.peak)}</Value>
@@ -85,7 +91,9 @@ function TrailingLots({ plan }: { plan: ResearchPlan }) {
             </div>
           </div>;
         })}
-      </details>}
+        <p className={styles.note}>高点取买入次日至昨日的日线最高价，按最新报价复核触发。跳空可能降低成交价。</p>
+      </details>
+    </>}
   </section>;
 }
 
@@ -105,94 +113,98 @@ function RecoveryCalculator({ plan }: { plan: ResearchPlan }) {
     held: read(form.held), average: read(form.average), price: read(form.price), cash: read(form.cash),
     reboundPct: read(form.reboundPct),
   });
-  return <section className={styles.card}>
-    <div className={styles.line}><h3>补仓回本试算</h3><small>仅在本机计算</small></div>
-    <p className={styles.note}>
-      默认按全部 TQQQ 持仓和本次预留前的现金试算，独立于上方委托。结果只反映现金约束，不能与委托叠加使用。
-    </p>
+  return <section className="card">
+    <div className={styles.line}>
+      <h3>补仓回本试算</h3>
+      <button type="button" className="text-button" onClick={()=>setForm(initial)}>重置</button>
+    </div>
+    <p className={styles.note}>按全部持仓和预留前的现金估算，与五档计划共用资金。</p>
     <div className={styles.inputs}>
-      {fields.map(([key, label]) =>
+      {fields.map(([key,label])=>
         <label key={key}>{label}
           <input inputMode="decimal" autoComplete="off" maxLength={22} placeholder="待填写"
-            value={form[key]} onChange={e => setForm({...form, [key]:e.target.value})}/>
+            value={form[key]} onChange={e=>setForm({...form,[key]:e.target.value})}/>
         </label>)}
-      <button type="button" className={styles.reset} onClick={() => setForm(initial)}>恢复默认值</button>
+      <Value label="反弹目标价">{result?usd(result.targetPrice):'—'}</Value>
     </div>
     <div className={styles.results} aria-live="polite" aria-atomic="true">
-      {!result ? <p className={styles.note}>请填写已有股数、正数均价和至少 $0.01 的买价。现金可为零，反弹幅度为 0% 至 1,000%。</p> :
-        <>
-          <div className={styles.grid}>
-            <Value label="达标所需补仓">{result.needed === null ? '无法达标' : qty(result.needed)}</Value>
-            <Value label="现金可覆盖">{qty(result.capacity)}</Value>
-          </div>
-          <p className={styles.message}>
-            {result.needed === null ? '目标反弹不足以覆盖新增股份的双边费用，按不补仓计算。'
-              : !result.needed ? '按目标价卖出原持仓即可覆盖成本，无需补仓。'
-              : result.needed > result.capacity ? '现金不足以达标，下方仅试算可覆盖的 ' + qty(result.trial) + '。'
-              : '按新增 ' + qty(result.trial) + ' 试算。'}
-          </p>
-          <div className={styles.grid}>
-            <Value label="试算占用现金">{usd(result.reserved)}</Value>
-            <Value label="试算后含费均价">{usd(result.newAverage)}</Value>
-            <Value label="原需反弹">{result.beforePct.toFixed(2)}%</Value>
-            <Value label="试算后需反弹">{result.afterPct.toFixed(2)}%</Value>
-            <Value label="含费回本卖价">{usd(result.breakEven)}</Value>
-            <Value label="目标价">{usd(result.targetPrice)}</Value>
-            <Value label="目标价净盈亏"><Profit amount={result.targetPnl}/></Value>
-            <Value label="再跌 10% 净盈亏"><Profit amount={result.downPnl}/></Value>
-          </div>
-          <p className={styles.note}>若从试算买价再跌 10%，不补仓时净盈亏为 <Profit amount={result.downBefore}/>。</p>
-        </>}
+      {!result?<p className={styles.note}>请输入持仓股数、均价、买价、可用现金和目标反弹幅度。</p>:<>
+        <div className={styles.grid}>
+          <Value label="回本所需补仓">{result.needed===null?'无法达标':qty(result.needed)}</Value>
+          <Value label="现金最多可买">{qty(result.capacity)}</Value>
+        </div>
+        <p className={styles.message}>
+          {result.needed===null?'目标反弹不足以覆盖交易费。'
+            :!result.needed?'按目标价卖出即可回本。'
+            :(result.needed>result.capacity?'现金不足，按可买的 ':'按补仓 ')+qty(result.trial)+' 试算，预留 '+usd(result.reserved)+'。'}
+        </p>
+        <div className={styles.grid}>
+          <Value label="补仓后均价">{usd(result.newAverage)}</Value>
+          <Value label="含费回本价">{usd(result.breakEven)}</Value>
+          <Value label="原需反弹">{result.beforePct.toFixed(2)}%</Value>
+          <Value label="补仓后需反弹">{result.afterPct.toFixed(2)}%</Value>
+          <Value label="目标价净盈亏"><Profit amount={result.targetPnl}/></Value>
+          <Value label="再跌 10% 净盈亏"><Profit amount={result.downPnl}/></Value>
+        </div>
+        <p className={styles.note}>不补仓时，再跌 10% 的净盈亏为 <Profit amount={result.downBefore}/>。</p>
+      </>}
     </div>
-    <p className={styles.note}>单边费用 0.1%，买入预留 0.2% 缓冲，已含买入费用。按一次性全部卖出估算，未计税和滑点。回本价向上取整至美分。</p>
+    <details className={styles.fold}>
+      <summary>试算假设</summary>
+      <p className={styles.note}>按一次性卖出全部持仓估算。单边费用 0.1%，买入预留 0.2%（含费用），未计税和滑点。回本价向上取整至美分。</p>
+      <p className={styles.note}>补仓会放大继续下跌时的损失。TQQQ 每日重置杠杆，指数回到前高也不保证回本。</p>
+    </details>
   </section>;
 }
 
 export function ResearchPanel({ plan }: { plan: ResearchPlan }) {
-  const rolling = Math.max(0, plan.held - plan.core);
-  const share = plan.held > 0 ? Math.min(1, Math.max(0, plan.core / plan.held)) : 0;
-  const pnl = plan.quote !== null && plan.average !== null && plan.held > 0 ? (plan.quote - plan.average) * plan.held : null;
+  const rolling=Math.max(0,plan.held-plan.core);
+  const share=plan.held>0?Math.min(1,Math.max(0,plan.core/plan.held)):0;
+  const pnl=plan.quote!==null && plan.average!==null && plan.held>0?(plan.quote-plan.average)*plan.held:null;
+  const change=plan.quote!==null && plan.prior!==null && plan.prior>0?(plan.quote/plan.prior-1)*100:null;
+  const watch=plan.status==='blocked'||plan.status==='paused';
+  const [reason,...moreReasons]=plan.reasons;
   return <section className={styles.panel} aria-label="TQQQ 两仓滚雪球">
-    <div className={styles.card}>
+    <section className="card">
       <div className={styles.line}>
-        <span className="eyebrow">TQQQ</span>
-        <span className={plan.status === 'blocked' || plan.status === 'paused' ? styles.warn : styles.gain}>
-          {statusLabels[plan.status]}
-        </span>
+        <h3>TQQQ</h3>
+        <span className={watch?styles.warn:styles.tag}>{statusLabels[plan.status]}</span>
       </div>
-      <h2>两仓滚雪球</h2>
-      <p className={styles.note}>仅供参考，不会自动交易。{plan.asOf && ' 完整日线截至 ' + plan.asOf.slice(0,10) + '。'}</p>
-      {plan.reasons.map((reason,i) => <p key={i} className={styles.message}>{reason}</p>)}
-      <div className={styles.grid}>
-        <Value label="TQQQ 参考价">{usd(plan.quote)}</Value>
-        <Value label="TQQQ 前收">{usd(plan.prior)}</Value>
-        <Value label="QQQ 前收">{usd(plan.qqqClose)}</Value>
-        <Value label="QQQ 30 日均线">{usd(plan.sma30)}</Value>
+      <div className={styles.quote}>
+        <strong>{usd(plan.quote)}</strong>
+        {change!==null && <span className={change>0?styles.gain:change<0?styles.loss:styles.meta}>
+          {change>0?'+':''}{change.toFixed(2)}%
+        </span>}
       </div>
-      <p className={styles.note}>QQQ 收盘低于 30 日均线的 96% 时暂停新增，收盘重回均线上方后恢复。TQQQ 的 14 日平均真实波幅占前收 {ratio(plan.vol)}。</p>
-    </div>
-    <section className={styles.card}>
-      <div className={styles.line}><h3>持仓与交收</h3><strong>{qty(plan.held)}</strong></div>
-      {plan.held > 0 && <div className={styles.track} aria-hidden="true"><div style={{width: share * 100 + '%'}}/></div>}
+      {reason && <p className={styles.message}>{reason}</p>}
       <div className={styles.grid}>
-        <Value label="长持底仓"><span className={styles.gain}>{qty(plan.core)}</span></Value>
-        <Value label="滚动仓"><span className={styles.warn}>{qty(rolling)}</span></Value>
+        <Value label="长持底仓">{qty(plan.core)}</Value>
+        <Value label="滚动仓">{qty(rolling)}</Value>
+      </div>
+      {plan.held>0 && <div className={styles.track} aria-hidden="true"><div style={{width:share*100+'%'}}/></div>}
+      <div className={styles.grid}>
         <Value label="持仓均价">{usd(plan.average)}</Value>
         <Value label="浮动盈亏"><Profit amount={pnl}/></Value>
+        <Value label="可用现金">{usd(plan.available)}</Value>
         <Value label="待交收卖款">{usd(plan.pending)}</Value>
-        <Value label="策略可用现金">{usd(plan.available)}</Value>
-        <Value label="本次委托预留">{usd(plan.reserved)}</Value>
-        <Value label="预留后剩余">{usd(Math.max(0,plan.available-plan.reserved))}</Value>
       </div>
-      <p className={styles.note}>待交收卖款暂不用于买入。浮动盈亏未扣卖出费用。</p>
+      <details className={styles.fold}>
+        <summary><span>行情与分仓</span><span className={styles.meta}>{qty(plan.held)}</span></summary>
+        {moreReasons.map((r,i)=><p key={i} className={styles.note}>{r}</p>)}
+        <div className={styles.grid}>
+          <Value label="TQQQ 前收">{usd(plan.prior)}</Value>
+          <Value label="ATR14 / 前收">{ratio(plan.vol)}</Value>
+          <Value label="QQQ 前收">{usd(plan.qqqClose)}</Value>
+          <Value label="QQQ 30 日均线">{usd(plan.sma30)}</Value>
+        </div>
+        {plan.asOf && <p className={styles.note}>日线截至 {plan.asOf.slice(0,10)}</p>}
+        <p className={styles.note}>QQQ 收盘低于 30 日均线的 96% 时暂停买入，重回均线上方后恢复。</p>
+        <p className={styles.note}>可用现金已扣除待交收卖款。浮动盈亏未扣卖出费用。</p>
+        {plan.notes.map((note,i)=><p key={i} className={styles.note}>{note}</p>)}
+      </details>
     </section>
     <Bids plan={plan}/>
     <TrailingLots plan={plan}/>
     <RecoveryCalculator key={[plan.asOf,plan.held,plan.average,plan.quote,plan.available].join('/')} plan={plan}/>
-    <aside className={styles.risk}>
-      <strong>留意连续下跌风险</strong>
-      <p>加仓能降低均价，也会增加继续下跌时的损失。TQQQ 每日重置杠杆，指数恢复前高也不保证持仓回本。</p>
-      {plan.notes.map((note,i) => <p key={i}>{note}</p>)}
-    </aside>
   </section>;
 }

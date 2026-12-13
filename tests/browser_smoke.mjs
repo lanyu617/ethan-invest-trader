@@ -52,7 +52,7 @@ try{
  await page.locator('[name=username]').fill('test-owner');await page.locator('[name=password]').fill('wrong');await page.locator('#login-form [type=submit]').click();await page.waitForFunction(()=>document.querySelector('#login-error')?.textContent.includes('不正确'));
  await login(page);
  console.log('PASS: login and authentication boundary');
- for(const width of [320,390,393,430]){await page.setViewportSize({width,height:width===393?852:844});for(const tab of ['decision','holdings','review','analysis','settings']){await page.locator(`.bottom-nav [data-action="nav-${tab}"]`).click();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));}}
+ for(const width of [1366,810,320,390,393,430]){await page.setViewportSize({width,height:width===393?852:844});for(const tab of ['decision','holdings','review','analysis','settings']){await page.locator(`.bottom-nav [data-action="nav-${tab}"]`).click();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));}}
  await page.locator('.bottom-nav [data-action="nav-holdings"]').click();await page.locator('[data-action="record-trade"]').click();
  for(const [name,value] of Object.entries({shares:'60',price:'55',fee:'0'}))await page.locator(`[name=${name}]`).fill(value);
  await page.locator('[name=at]').fill('2026-01-05T22:30:00');await page.locator('#ledger-form [type=submit]').click();await page.waitForSelector('#sheet',{state:'hidden'});
@@ -78,6 +78,30 @@ try{
  await page.reload();await page.waitForSelector('.bottom-nav');assert.equal(book((await(await page.request.get(base+'/api/state')).json()).state.ledger).cash,6299);
  console.log('PASS: cash deposits, withdrawals, edits, deletes and persisted balance');
  await page.locator('.bottom-nav [data-action="nav-decision"]').click();await page.locator('[data-action="manual-price"]').click();await page.locator('[name=price]').fill('65');await page.locator('#mark-form [type=submit]').click();await page.waitForSelector('#sheet',{state:'hidden'});
+ const peakRow=name=>page.getByRole('rowheader',{name,exact:true}).locator('..').locator('td');
+ assert.deepEqual(await peakRow('累计最高浮盈').allTextContents(),['+$500.00','+18.18%']);
+ assert.deepEqual(await peakRow('累计最高成交收益').allTextContents(),['+$49.00','+8.91%']);
+ await page.locator('[data-action="manual-price"]').click();
+ await page.locator('[name=price]').fill('70');
+ await page.locator('[name=at]').fill('2026-01-05T23:30:00');
+ await page.locator('#mark-form [type=submit]').click();await page.waitForSelector('#sheet',{state:'hidden'});
+ assert.deepEqual(await peakRow('累计最高浮盈').allTextContents(),['+$900.00','+27.27%']);
+ assert.deepEqual(await peakRow('累计最高成交收益').allTextContents(),['+$49.00','+8.91%']);
+ const curve=page.getByRole('slider',{name:'累计收益走势'});
+ await curve.press('Home');assert.match(await curve.getAttribute('aria-valuetext'),/2026-01-05.*900/);
+ await curve.press('End');assert.match(await curve.getAttribute('aria-valuetext'),/549/);
+ await page.getByRole('button',{name:'1月',exact:true}).click();
+ assert.equal(await curve.getAttribute('aria-valuemax'),'1');
+ await page.locator('[data-action="mask"]').click();
+ await page.waitForSelector('.account-summary .profit-chart',{state:'hidden'});
+ assert.deepEqual(await peakRow('累计最高浮盈').allTextContents(),['••••','••']);
+ assert.deepEqual(await peakRow('累计最高成交收益').allTextContents(),['••••','••']);
+ await page.locator('[data-action="mask"]').click();await curve.waitFor();
+ await page.getByRole('button',{name:'成交记录',exact:true}).click();
+ await page.getByRole('button',{name:'出入金',exact:true}).click();
+ assert.equal(await page.locator('.trade-row').count(),1);
+ await page.locator('[data-action="nav-decision"]').click();
+ console.log('PASS: independent profit peaks, history inspection, chart masking and ledger filters');
  await page.locator('[data-action="analysis"]').click();await page.getByRole('heading',{name:'AI 分析',exact:true}).waitFor();
  assert.equal(await page.getByLabel('买入方式').inputValue(),'research');
  await page.getByRole('button',{name:'策略试算 · 0 token'}).click();

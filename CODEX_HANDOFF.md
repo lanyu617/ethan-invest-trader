@@ -1,6 +1,6 @@
 # ETHAN INVEST TRADER — 接手说明
 
-当前为 0.5.0，Next.js App Router + React + TypeScript。仅面向移动端，深蓝 Forty 风格，不使用彩色色块。当前配置与部署以 README.md 为准。
+Next.js App Router + React + TypeScript。浅色响应式界面，手机底部导航，桌面顶部导航。当前配置、收益口径与部署以 README.md 为准。
 
 ## 结构
 
