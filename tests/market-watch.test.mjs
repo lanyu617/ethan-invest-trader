@@ -139,7 +139,16 @@ function paidFixture(t,{verdict='observe',masked=false,allow=true,changed=false}
 
 test('scheduled review uses one snapshot, public news first, one reservation, encrypted report, one push per device',async t=>{
   const {deps,events,messages,actions,requests,symbols}=paidFixture(t);
+  const ticks=[];
+  deps.track=async input=>{ticks.push(input);return 'saved';};
   assert.equal(await runWatch(deps),200);
+  assert.equal(ticks.length,1);
+  assert.deepEqual(Object.keys(ticks[0]).sort(),['day','decision','now','observed','qqq','slot','tqqq']);
+  assert.equal(ticks[0].decision.verdict,'observe');
+  assert.equal(ticks[0].decision.reason,'测试依据');
+  assert.equal(ticks[0].decision.applied,true);
+  assert.equal(events.at(-1).payload.paper,'saved');
+  assert.doesNotMatch(JSON.stringify(ticks),/private note|private report/);
   assert.deepEqual(symbols,['TQQQ','QQQ','SPY']);
   assert.deepEqual(actions.map(a=>a.op),['state_get','ai_reserve','ai_settle','ai_status','state_get']);
   assert.equal(actions[1].args.request_id,dailyRequestId(day));
@@ -162,6 +171,33 @@ test('scheduled review uses one snapshot, public news first, one reservation, en
   assert.equal(messages.length,3);
   assert.match(messages[0].title,/AI 建议观察/);
   assert.match(messages[0].body,/暂缓新增/);
+});
+
+test('tracking failure is isolated, and probes and stale tickets cannot start paper trading',async()=>{
+  const x=setup(),ticks=[];
+  x.deps.track=async tick=>{ticks.push(tick);throw Error('Independent outage');};
+  assert.equal(await runWatch(x.deps),200);
+  assert.equal(x.events.at(-1).payload.paper,'failed');
+  assert.equal(x.messages.length,3);
+  assert.equal(ticks[0].decision.verdict,'disabled');
+  const base=x.deps.work;
+  for(const slot of ['probe-1',day+' 09:32']) {
+    x.deps.work=(op,arg)=>op==='claim'?{...claim,slot}:base(op,arg);
+    await runWatch(x.deps);
+  }
+  assert.equal(ticks.length,1);
+});
+
+test('zero device subscriptions still track, forced observations never become discretionary vetoes',async t=>{
+  const {deps,task}=paidFixture(t);
+  const ticks=[],base=deps.work;
+  task.preferences={risk:{maxPositionPct:100,maxLossPct:30,reserveCash:10000}};
+  deps.work=(op,arg)=>op==='record'?[]:base(op,arg);
+  deps.track=async tick=>{ticks.push(tick);return 'saved';};
+  await runWatch(deps);
+  assert.equal(ticks.length,1);
+  assert.equal(ticks[0].decision.verdict,'observe');
+  assert.equal(ticks[0].decision.applied,false);
 });
 
 test('masked user still gets a private report but the notification contains only public data',async t=>{

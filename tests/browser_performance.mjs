@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+
+function stats(){
+  const initial=10000,version='test-policy';
+  const points=[['2026-12-09',9940,9990,9990],['2026-12-10',10120,10100,10100],
+    ['2026-12-11',10300,10150,10250]].map(([day,hold,rules,ai],i)=>({
+      day,price:50,equity:{hold,rules,ai},closed:true,incomplete:i===0,impact:i===2?100:null,
+      reviewed:i===2,deferred:i===2,utilization:{hold:99,rules:54,ai:49},trades:{hold:1,rules:2,ai:1}
+    }));
+  const metrics=Object.fromEntries(Object.entries(points.at(-1).equity).map(([k,equity])=>[k,
+    {equity,returnPct:(equity/initial-1)*100,drawdownPct:-.6,utilizationPct:points[2].utilization[k],trades:points[2].trades[k]}]));
+  const day=points.at(-1).day;
+  const order={side:'buy',kind:'limit',price:46.5,shares:7,placedAt:day+'T14:32:20Z'};
+  const details=[{...points.at(-1),asOf:day+'T21:00:00Z',version,note:'',
+    cash:{hold:0,rules:5150,ai:5600},shares:{hold:206,rules:100,ai:93},
+    decision:{at:day+'T15:31:13Z',verdict:'observe',model:'test-model',reason:'测试复核依据',applied:true,canceled:1},
+    orders:[{...order,account:'ai',status:'canceled',ifKept:{at:day+'T16:00:00Z',price:46.48,fee:.33,impact:-24.31}},
+      {...order,account:'rules',status:'filled',fill:{at:day+'T16:00:00Z',price:46.48,fee:.33}}]}];
+  const attribution={reviews:1,deferrals:1,avoided:1,missed:0,avoidedUsd:100,missedUsd:0,difference:100};
+  return {initial,version,points,details,metrics,attribution,gaps:1};
+}
+
+export async function checkPerformance(browser,base,login){
+  const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block'});
+  try {
+    const page=await context.newPage();
+    await page.clock.setFixedTime(new Date('2026-12-13T13:00:00Z'));
+    const requests=[],errors=[],model=[],days=[];
+    let mode='empty';
+    page.on('pageerror',e=>errors.push(e.message));
+    await context.route('**/api/market',route=>route.fulfill({status:503,json:{}}));
+    await context.route('**/api/market-alerts**',route=>route.fulfill({json:{recent:[]}}));
+    await context.route('**/api/ai',route=>{
+      if(route.request().method()==='POST')model.push(route.request().postDataJSON());
+      return route.fulfill({status:503,json:{}});
+    });
+    await context.route('**/api/state',route=>{
+      if(route.request().method()==='GET') return route.continue();
+      const {state,version}=route.request().postDataJSON();
+      return route.fulfill({json:{state,version:version+1}});
+    });
+    await context.route('**/api/performance*',route=>{
+      requests.push(route.request().method());
+      if(mode==='error')return route.fulfill({status:503,json:{}});
+      const data=stats();
+      const day=new URL(route.request().url()).searchParams.get('day');
+      if(day){
+        days.push(day);
+        const detail={...data.details[0],day,signals:[{status:'normal'}],snapshots:[],parameters:{feeRate:.001}};
+        if(day!==data.details[0].day){
+          detail.note='历史模拟记录';
+          detail.orders=[];
+          detail.decision=null;
+        }
+        return route.fulfill({json:{detail,bars:[{at:day+'T14:31:00Z',open:47,high:48,low:46,close:47}]}});
+      }
+      return route.fulfill({json:mode==='empty'?{...data,points:[],details:[]}:data});
+    });
+    await page.goto(base);
+    await login(page);
+    await page.locator('[data-action="nav-analysis"]').click();
+    const view=page.getByRole('button',{name:'策略表现',exact:true});
+    const group=page.getByRole('group',{name:'买入方式'});
+    await group.getByRole('radio',{name:'固定跌幅'}).check();
+    assert.deepEqual(requests,[]);
+    await view.click();
+    const panel=page.getByRole('region',{name:'策略表现',exact:true});
+    await panel.getByText('等待首个交易日').waitFor();
+    assert.equal(await panel.getByRole('slider').count(),0);
+    mode='error';
+    await panel.getByRole('button',{name:'刷新',exact:true}).click();
+    await panel.getByRole('alert').waitFor();
+    mode='loaded';
+    await panel.getByRole('button',{name:'重试',exact:true}).click();
+    await panel.getByText(/1 个交易日行情不完整/).waitFor();
+    await panel.getByText('+$100.00',{exact:true}).waitFor();
+    const chart=panel.getByRole('slider',{name:'三组累计收益率'});
+    await chart.press('Home');
+    assert.match(await chart.getAttribute('aria-valuetext'),/2026-12-09.*数据不全.*-0\.60%/);
+    await chart.press('End');
+    assert.match(await chart.getAttribute('aria-valuetext'),/2026-12-11.*\+2\.50%/);
+    const log=panel.getByRole('region',{name:'每日记录'});
+    await log.getByText('2026-12-11',{exact:true}).click();
+    await log.getByText('测试复核依据').waitFor();
+    await log.getByText('已撤销',{exact:true}).waitFor();
+    await log.getByText(/若保留，11:00.*撤单影响 -\$24.31/).waitFor();
+    await log.getByRole('button',{name:'纯量化'}).click();
+    await log.getByText(/11:00 成交 \$46.48/).waitFor();
+    await log.getByRole('button',{name:'长持',exact:true}).click();
+    await log.getByText('当日无委托').waitFor();
+    const verifyDownload=async day=>{
+      const saved=page.waitForEvent('download');
+      await log.getByRole('button',{name:'审计 JSON'}).click();
+      const file=await saved;
+      assert.equal(file.suggestedFilename(),'ETHAN_TQQQ_'+day+'.json');
+      const audit=JSON.parse(await readFile(await file.path(),'utf8'));
+      assert.equal(audit.detail.day,day);
+      assert.equal(audit.detail.parameters.feeRate,.001);
+      assert.equal(audit.bars[0].at,day+'T14:31:00Z');
+    };
+    assert.deepEqual(days,[]);
+    await verifyDownload('2026-12-11');
+    const archive=log.getByLabel('查看历史交易日');
+    await archive.selectOption('2026-12-09');
+    await log.getByText('历史模拟记录').waitFor();
+    const loads=days.length;
+    await verifyDownload('2026-12-09');
+    assert.equal(loads,days.length,'Archive export should reuse the selected day');
+    await archive.selectOption('');
+    await log.getByText('测试复核依据').waitFor();
+    for(const width of [320,390,1100]){
+      await page.setViewportSize({width,height:880});
+      await page.evaluate(()=>window.scrollTo(0,0));
+      assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth && document.documentElement.scrollWidth<=innerWidth));
+      await page.screenshot({path:'.local-data/test-evidence/ui/strategy'+width+'.png',fullPage:true});
+    }
+    await page.getByRole('button',{name:'隐藏金额'}).click();
+    await page.getByText('策略表现已随隐私模式隐藏。').waitFor();
+    assert.equal(await chart.count(),0);
+    assert.equal(await page.getByText('测试复核依据').count(),0);
+    await page.getByRole('button',{name:'显示金额'}).click();
+    await chart.waitFor();
+    await page.getByRole('button',{name:'返回分析',exact:true}).click();
+    assert(await group.getByRole('radio',{name:'固定跌幅'}).isChecked());
+    assert.deepEqual(errors,[]);
+    assert.deepEqual(model,[]);
+    assert(requests.length>=4 && requests.every(m=>m==='GET'));
+    console.log('PASS: simulated strategy comparison, on-demand fetch, errors, chart, attribution, daily orders and masking');
+  } finally { await context.close(); }
+}

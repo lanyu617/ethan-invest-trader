@@ -10,6 +10,7 @@ import { Button, Field, Icon } from './ui';
 import type { ResearchPreview } from '../ai/types';
 import { ResearchPanel } from './research-panel';
 import { DayPlanCard } from './day-plan';
+import { StrategyPerformance } from './strategy-performance';
 import { savedDayRisk, useDayPlan } from '../hooks/use-day-plan';
 import styles from './research-panel.module.css';
 
@@ -197,6 +198,17 @@ function ReportBody({ report, stale, legacy }: { report:AnalysisReport; stale:bo
 }
 
 export function AiAnalysis({ state, owner, active }: { state: AppState; owner: string; active:boolean }) {
+  const [performance,setPerformance]=useState(false);
+  useEffect(()=>{
+    if(!active) { setPerformance(false); return; }
+    if(!performance) return;
+    const worker=navigator.serviceWorker;
+    const open=(event:MessageEvent)=>{
+      if(worker.controller && event.source===worker.controller && event.data?.type==='OPEN_ANALYSIS') setPerformance(false);
+    };
+    worker?.addEventListener('message',open);
+    return ()=>worker?.removeEventListener('message',open);
+  },[active,performance]);
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState(''); const [notice, setNotice] = useState('');
   const [news, setNews] = useState(true);
@@ -300,12 +312,18 @@ export function AiAnalysis({ state, owner, active }: { state: AppState; owner: s
   const stale = current && (superseded || changed || expiredReport === current.id || current.portfolioFingerprint !== fingerprint || Date.parse(current.expiresAt) <= Date.now());
   const reserved = status ? (news ? status.reserveNews : status.reserveBasic) : 0;
   return <section className={styles.page} aria-labelledby="ai-title">
-    <div className={dual||current?styles.workspace:styles.start}>
+    <header className={'page-intro '+styles.line}>
+      <div className={styles.line}>
+        <h1 id="ai-title">AI 分析</h1>
+        {status?.configured && !performance && <span className={styles.model} title="请求模型">{status.model}</span>}
+      </div>
+      <button type="button" className="text-button" onClick={()=>setPerformance(!performance)}>
+        <Icon name={performance?'spark':'chart'} size={17}/>{performance?'返回分析':'策略表现'}
+      </button>
+    </header>
+    {performance && active && (masked?<section className="card empty"><p>策略表现已随隐私模式隐藏。</p></section>:<StrategyPerformance/>)}
+    <div hidden={performance} className={dual||current?styles.workspace:styles.start}>
       <div className={styles.controls}>
-        <header className={'page-intro '+styles.line}>
-          <h1 id="ai-title">AI 分析</h1>
-          {status?.configured && <span className={styles.model} title="请求模型">{status.model}</span>}
-        </header>
         <section className={'card '+styles.setup}>
           <div className={styles.line}>
             <strong>TQQQ</strong>

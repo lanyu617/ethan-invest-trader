@@ -10,6 +10,8 @@ import { decodeState, freshState } from '../core';
 import type { Market } from '../portfolio';
 import { modelConfigured, runAnalysis } from './ai';
 import { dailyRequestId, sealReview } from './scheduled-review';
+import { paperStore, recordPerformance } from './performance';
+import type { Decision, PaperTick } from '../ai/paper-engine';
 import { sendMarketPush } from './web-push';
 import type { PushSubscription } from 'web-push';
 
@@ -65,7 +67,8 @@ export async function scanMarket(settings:Preferences|null, source={store,market
     const state=latest?.state?decodeState(JSON.stringify(latest.state)):freshState();
     return {masked:!!state.preferences.mask,changed:portfolioFingerprint(state)!==data.portfolioFingerprint};
   }
-  return {data,masked,quote:quotes.TQQQ,review,recheck};
+  const decision:{model?:string;reason?:string}={};
+  return {data,masked,quote:quotes.TQQQ,qqq:quotes.QQQ,review,recheck,decision};
 }
 
 export function summarize(slot:Slot,claim:Claim,scan:Awaited<ReturnType<typeof scanMarket>>|null,now:number) {
@@ -87,6 +90,8 @@ export function summarize(slot:Slot,claim:Claim,scan:Awaited<ReturnType<typeof s
 
 interface Watch {
   now:()=>number;work:Work;scan:typeof scanMarket;
+  track?:(tick:PaperTick)=>Promise<string>;
+  paperReady?:()=>Promise<boolean>;
   seal:(report:AnalysisReport)=>string;
   send:(device:PushSubscription,msg:Message)=>Promise<'sent'|'failed'|'expired'>;
   remove:(endpoint:string)=>Promise<unknown>;
@@ -123,6 +128,8 @@ async function scheduledReview(slot:Slot,claim:Claim,reading:Awaited<ReturnType<
     reading.data.dayPlan=undefined;
     return 'changed';
   }
+  reading.decision.model=report.model;
+  reading.decision.reason=report.content.strategies[0].reason;
   return reviewed.verdict;
 }
 
@@ -137,19 +144,30 @@ export async function runWatch(deps:Watch) {
     return 200;
   }
   const reading=await scan(claim.preferences).catch(()=>null);
+  const observed=now();
   if(probe) {
     // The one-time installation check exercises the live quote and the free
     // preview, without saving a report, logging a price or listing devices.
     await work('verified',{preview:!!reading,model:false,push:false,aiEnabled:claim.aiEnabled,
-      aiConfigured:modelConfigured()});
+      aiConfigured:modelConfigured(),paperReady:await deps.paperReady?.().catch(()=>false)});
     return 200;
   }
   if(!slot) return 200;
   const initial=summarize(slot,claim,reading,now());
   if(initial.retry) { await work('retry'); return 200; }
   const scheduled=claim.aiEnabled && isReviewSlot(slot);
+  // A forced observation (no eligible buy in the free plan) must never
+  // count as a discretionary AI veto on an independent paper account.
+  const eligible=(reading?.data.research?.buyShares??0)>0;
   const outcome=scheduled ? reading && initial.price!==null
     ? await scheduledReview(slot,claim,reading,deps).catch(()=>'failed' as const) : 'skipped' : null;
+  const verdict:Decision['verdict']=!outcome?'disabled':
+    outcome==='changed'||outcome==='expired'?'unavailable':outcome;
+  const decision:Decision|null=isReviewSlot(slot)?{
+    at:new Date(now()).toISOString(),verdict,reason:reading?.decision?.reason??'',
+    model:reading?.decision?.model??'',canceled:0,
+    applied:eligible && (verdict==='avoid'||verdict==='observe'||verdict==='consider')
+  }:null;
   const {message,price}=scheduled?summarize(slot,claim,reading,now()):initial;
   if(outcome && reading && !reading.masked) {
     const label={consider:'AI 已复核',observe:'AI 建议观察',avoid:'AI 建议暂缓',skipped:'AI 未运行',
@@ -160,13 +178,18 @@ export async function runWatch(deps:Watch) {
   const observation=price!==null && quoteAt?{quoteAt}:{};
   const devices=await work('record',{...message,price,at:slot.at,...observation}) as PushSubscription[]|null;
   if(!devices) return 200;
+  // Run on the same deduplicated ticket, even without a subscribed device.
+  // Neither the price provider nor a simulation failure can block push delivery.
+  const tracking=deps.track?.({day:slot.day,slot:slot.key,observed,now:now(),
+    tqqq:reading?.quote,qqq:reading?.qqq,decision}).catch(()=>'failed');
   const outcomes=await Promise.all(devices.map(async device=>{
     const outcome=await send(device,message).catch(()=>'failed');
     if(outcome==='expired') await remove(device.endpoint).catch(()=>{});
     return outcome;
   }));
   const count=(type:string)=>outcomes.filter(x=>x===type).length;
-  await work('done',{preview:!!reading,quote:price!==null,...(outcome?{review:outcome}:{}),
+  const paper=await tracking;
+  await work('done',{preview:!!reading,quote:price!==null,...(outcome?{review:outcome}:{}),...(paper?{paper}:{}),
     sent:count('sent'),failed:count('failed'),expired:count('expired')});
   return 200;
 }
@@ -176,6 +199,8 @@ export async function marketWatch(token:string) {
   return runWatch({
     now:Date.now,work:marketWork(owner,token),scan:scanMarket,send:sendMarketPush,
     seal:report=>sealReview(owner,report),
+    track:tick=>recordPerformance(owner,tick),
+    paperReady:async()=>await paperStore(owner)('ready')===true,
     remove:target=>store('push',{op:'remove',owner,target,details:{}})
   });
 }

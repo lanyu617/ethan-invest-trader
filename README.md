@@ -147,6 +147,12 @@ npm run backup:verify -- .local-data/backups/<备份目录>
 
 服务端使用现有 APP_SESSION_SECRET 分域派生 VAPID 签名密钥，轮换后需重新订阅。订阅按账户隔离，推送端点到期或用户关闭时删除。云端保存最近的风险参数、当日 AI 暂缓标志和已处理价位的标识。巡检摘要和发送状态保留约七天。摘要发送给已授权设备，通知内容可能显示在锁屏。
 
+### 三组模拟账户
+
+进入「AI 分析 → 策略表现」查看长持、纯量化和量化 + AI 的模拟收益、回撤、资金利用率及每日成交。每组从 10,000 美元起步。交易日历、定时复核和推送共用已有行情任务。模拟结果与真实账本分开保存，不会操作券商账户。详见[计算方式和数据范围](docs/ai-analysis.md#策略表现)。
+
+在现有 Supabase 项目先执行 `node scripts/performance.mjs --validate`，验证通过后执行 `node scripts/performance.mjs --install`。重复安装会保留模拟历史。部署后执行 `node scripts/market-alerts.mjs --probe` 检查 `paperReady`、`aiEnabled` 和调度状态。探针不会建立模拟仓位。用 `node scripts/performance.mjs --status` 检查记录数量。在没有有效交易日行情前，页面显示等待首个交易日。
+
 ### 部署后的定时检查
 
 `vercel.json` 配置了三条独立的每日任务，均调用受保护的 `/api/cron/check/[slot]`：

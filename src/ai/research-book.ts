@@ -111,7 +111,9 @@ function highWater(quote: Market, splits: Map<string, number>, oldest: string, t
   return peak;
 }
 
-export function researchBook(entries: Entry[], quote: Market, now: number) {
+// Only simulated exits have an exact originating lot. User-entered sales
+// retain their existing matching rules even when no tax lot was specified.
+export function researchBook(entries: Entry[], quote: Market, now: number, exitDays?:ReadonlyMap<string,string>) {
   const today = ny.format(now), issues = new Set<string>(), notes = new Set<string>();
   const flows = five(), trades: Entry[] = [], splits = new Map<string, number>();
   let lots: Batch[] = [], cashFlow = 0, funded = false, pending = 0, estimated = false, boughtToday = false;
@@ -176,7 +178,8 @@ export function researchBook(entries: Entry[], quote: Market, now: number) {
     if (sleeve >= 0 && lots.some(l=>l.sleeve<0)) lots = assignLegacy(lots);
     if (sleeve > 0) flows[sleeve-1] += e.amount ?? e.price*e.shares-e.fee;
     const reserve = protectedLots(lots, units(lots)-e.shares);
-    const candidates = lots.filter(l=>sleeve<0||l.sleeve===sleeve)
+    const exitDay=exitDays?.get(e.id);
+    const candidates = lots.filter(l=>(sleeve<0||l.sleeve===sleeve) && (!exitDay || l.day===exitDay))
       .sort((a,b)=>Number(a.sleeve===0)-Number(b.sleeve===0) ||
         Number(a.day===d)-Number(b.day===d) || a.cost-b.cost || a.day.localeCompare(b.day));
     let remaining = e.shares;

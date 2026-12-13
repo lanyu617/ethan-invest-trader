@@ -25,6 +25,11 @@ try {
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   const first = await fetch(base); const second = await fetch(base);
+  for(const path of ['/api/performance','/api/performance?day=2026-12-11']) {
+    const response=await fetch(base+path);
+    assert.equal(response.status,401);
+    assert.match(response.headers.get('cache-control'),/no-store/);
+  }
   assert.match(first.headers.get('cache-control'), /no-store/);
   const csp = first.headers.get('content-security-policy');
   assert.match(csp, /'nonce-[^']+'/); assert(!csp.includes('unsafe-eval'));
