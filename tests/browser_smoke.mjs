@@ -9,6 +9,7 @@ import {hashPassword} from '../server/auth.mjs';
 import {book} from '../src/portfolio.ts';
 import {portfolioFingerprint} from '../src/ai/types.ts';
 import {checkDayPlan} from './browser_day_plan.mjs';
+import {checkPush} from './browser_push.mjs';
 const password=randomBytes(24).toString('hex');
 const dataFile=`.local-data/browser-test-${randomBytes(8).toString('hex')}.json`;
 const base='http://localhost:4174';
@@ -54,6 +55,7 @@ try{
  await login(page);
  console.log('PASS: login and authentication boundary');
  await checkDayPlan(browser,base,login);
+ await checkPush(browser,base,login);
  const nav=page.locator('.bottom-nav');
  const tabs=['decision','holdings','review','analysis','settings'];
  for(const width of [1366,810,320,390,393,430]){

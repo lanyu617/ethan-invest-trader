@@ -1,6 +1,7 @@
 import type { WorkspaceModel } from '../hooks/use-workspace';
 import { beijingTime } from '../lib/format';
 import { Icon, InfoRow, Intro } from './ui';
+import { PushSettings } from './push-settings';
 
 export function Settings({model,onAction}:{model:WorkspaceModel;onAction:(action:string)=>void}) {
   const row=(title:string,action:string,subtitle?:string)=>
@@ -23,15 +24,18 @@ export function Settings({model,onAction}:{model:WorkspaceModel;onAction:(action
           {row('添加到主屏幕','install')}
         </section>
       </div>
-      <section className="card">
-        <h2>数据管理</h2>
-        {model.legacyAvailable && row('导入旧版记录','import-legacy')}
-        {row('从云端重新载入','reload-cloud')}
-        {row('导出备份','export')}
-        {row('恢复备份','import')}
-        {row('数据与隐私','privacy')}
-        {row('清空我的记录','reset')}
-      </section>
+      <div>
+        <PushSettings/>
+        <section className="card">
+          <h2>数据管理</h2>
+          {model.legacyAvailable && row('导入旧版记录','import-legacy')}
+          {row('从云端重新载入','reload-cloud')}
+          {row('导出备份','export')}
+          {row('恢复备份','import')}
+          {row('数据与隐私','privacy')}
+          {row('清空我的记录','reset')}
+        </section>
+      </div>
     </div>
   </>;
 }

@@ -34,7 +34,7 @@ npm run dev
 - 首页用可交互的累计收益曲线、浮动盈亏和成交收益表展示账户表现，金额和收益率分别记录峰值。
 - 日、周、月、年收益明细与年度金额/率曲线；周从周一开始，跨年周显示完整区间。
 - 策略参数、复盘笔记、金额隐藏、JSON 备份及旧本机数据手动导入。
-- AI 分析支持持仓与市场的条件式策略比较、可选新闻检索和费用预算；推送未启用，不连接券商、不自动下单。
+- AI 分析支持持仓与市场的条件式策略比较、可选新闻检索和费用预算。设置中可按设备订阅开盘提醒。委托和实际成交仍在券商处理。
 
 所有金额为 USD，展示与分组时间为北京时间。
 
@@ -135,6 +135,16 @@ npm run backup:verify -- .local-data/backups/<备份目录>
 
 需要稳定避免闲置暂停，可使用付费计划；[Pro 当前从 $25/月起](https://supabase.com/pricing)，实际总费用受项目数和用量影响。使用 Free 时应关注暂停邮件，并另外保留本地备份。规则核对日期：2026-12-06。
 
+### 美股交易提醒
+
+登录后在「设置 → 开盘提醒」开启本设备推送。iOS 16.4 及以上需[从主屏幕打开应用并授权](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)。在「今日交易计划 → 行情提醒」可回看最近 8 次摘要。隐私模式下新通知仅含公开行情。
+
+交易日美东 09:32、10:00、10:30、11:00、11:30、12:00、12:30 和收盘时各运行一次。常规收盘为 16:00，早收日为 13:00。首轮和收盘报价未到时，最多在两分钟和四分钟后各重试一次。历史消息按生成时的行情和标记展示。限价触及和实际成交须分开核对。
+
+调度使用 [Supabase Cron](https://supabase.com/docs/guides/cron/quickstart) 与 [pg_net](https://supabase.com/docs/guides/database/extensions/pg_net)。仅在此应用的生产项目执行部署脚本。迁移中的 HTTPS 地址固定指向本项目，其他环境应先核对。按顺序运行 `node scripts/market-alerts.mjs --validate`、`--install`，部署应用后再运行 `node scripts/market-alerts.mjs --enable`。启用会先验证单次票据回调，不会向设备发送测试消息。`--status` 查看计划与执行计数。`--probe` 单测线上回调，不请求模型。调度任务名为 `ethan-market-watch-v1`。
+
+服务端使用现有 APP_SESSION_SECRET 分域派生 VAPID 签名密钥，轮换后需重新订阅。订阅按账户隔离，推送端点到期或用户关闭时删除。云端保存最近的风险参数、当日 AI 暂缓标志和已处理价位的标识。巡检摘要和发送状态保留约七天。摘要发送给已授权设备，通知内容可能显示在锁屏。
+
 ### 部署后的定时检查
 
 `vercel.json` 配置了三条独立的每日任务，均调用受保护的 `/api/cron/check/[slot]`：
@@ -161,7 +171,7 @@ npm run backup:verify -- .local-data/backups/<备份目录>
 
 ### AI 分析
 
-底部新增 AI 分析页：读取持仓与行情，聚焦短线机会、入场与退出条件；可选新闻检索。报告仅保存在当前设备（可下载），Supabase 只保存费用账本。每次显示用量估算、预算余额和预留金额；北京时间自然月 $100 上限，预留 $1 安全余量。需要额外执行 `supabase/ai.sql` 并在 Vercel Production 配置 `OPENAI_API_KEY`。详见 [AI 配置、存储及费用规则](docs/ai-analysis.md)。
+底部新增 AI 分析页：读取持仓与行情，聚焦短线机会、入场与退出条件；可选新闻检索。报告仅保存在当前设备（可下载），AI 费用账本和行情提醒摘要保存在 Supabase。每次显示用量估算、预算余额和预留金额；北京时间自然月 $100 上限，预留 $1 安全余量。需要额外执行 `supabase/ai.sql` 并在 Vercel Production 配置 `OPENAI_API_KEY`。详见 [AI 配置、存储及费用规则](docs/ai-analysis.md)。
 
 ### 服务诊断
 

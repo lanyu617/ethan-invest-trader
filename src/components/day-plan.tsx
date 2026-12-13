@@ -70,7 +70,8 @@ export function DayPlanCard({desk,masked,fingerprint,risk,previewId}:{
     </div>
     {masked?<p className={styles.note}>计划已随隐私模式隐藏。</p>:<>
       {desk.warning && <p className={styles.message}>{desk.warning}</p>}
-      {!open?<p className={styles.note}>开盘后打开应用，收到常规盘报价即自动试算。</p>
+      {desk.syncError && today && <p className={styles.message}>提醒未同步，推送可能含已处理的委托。</p>}
+      {!open?<p className={styles.note}>开盘后自动试算。可在设置中开启本机提醒。</p>
       :!plan?<p className={styles.note}>{desk.auto||'等待开盘行情，也可手动生成分析。'}</p>:<>
         <div className={css.head}>
           <strong>TQQQ {plan.quote!==null&&usd(plan.quote)}</strong>
@@ -91,6 +92,13 @@ export function DayPlanCard({desk,masked,fingerprint,risk,previewId}:{
         {tracked.some(t=>t.mark==='filled'||t.mark==='partial') && <p className={styles.note}>成交后请用「记一笔」录入实际价格、股数和档位。</p>}
       </>}
     </>}
+    {!masked && desk.recent.length>0 && <details className={styles.fold}>
+      <summary>行情提醒<span className={styles.meta}>最近 {desk.recent.length} 次</span></summary>
+      {desk.recent.map(item=><div key={item.tag} className={css.digest}>
+        <small>{new Date(item.at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})} · 北京时间</small>
+        <strong>{item.title}</strong><small>{item.body}</small>
+      </div>)}
+    </details>}
     <details className={styles.fold}>
       <summary>Schwab 委托规则<span className={styles.meta}>Day · {session.early?'提前收盘':'常规盘'}</span></summary>
       <p className={styles.note}>美东 {session.day} 09:30–{session.early?'13:00':'16:00'}。选择 Day，仅当日剩余常规时段有效。</p>

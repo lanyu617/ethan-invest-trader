@@ -1,0 +1,41 @@
+.card { font-size:13px; }
+.card h2 { line-height:44px; }
+.schedule {
+  display:grid;
+  grid-template-columns:1fr auto;
+  gap:9px 8px;
+  margin:13px 0;
+  padding-block:13px;
+  border-block:1px solid var(--line);
+}
+.schedule dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; }
+.schedule dt { color:var(--muted); }
+.toggle {
+  display:flex;
+  align-items:center;
+  min-height:44px;
+  gap:8px;
+  color:var(--muted);
+}
+.toggle span {
+  width:44px;
+  height:26px;
+  border-radius:20px;
+  background:#8993a5;
+  padding:3px;
+}
+.toggle span::before {
+  content:"";
+  display:block;
+  width:20px;
+  height:20px;
+  border-radius:50%;
+  background:white;
+  box-shadow:0 1px 3px #0002;
+}
+.toggle[aria-checked=true] span { background:var(--accent); }
+.toggle[aria-checked=true] span::before { transform:translateX(18px); }
+.message { margin-top:8px; color:var(--amber); }
+@media (prefers-reduced-motion:no-preference) {
+  .toggle span, .toggle span::before { transition:background-color .18s,transform .18s; }
+}

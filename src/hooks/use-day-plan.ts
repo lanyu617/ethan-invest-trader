@@ -2,12 +2,13 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { tradingSession } from '../ai/market-session';
-import { updateChecklist, type Checklist, type DayPlan, type OrderMark } from '../ai/day-plan';
+import { matchOrders, updateChecklist, type Checklist, type DayPlan, type OrderMark } from '../ai/day-plan';
 import type { DayOrder } from '../ai/day-orders';
 import { DEFAULT_RISK_SETTINGS, type ResearchPreview, type RiskSettings } from '../ai/types';
 import { api } from '../lib/client-api';
 
 const storageKey=(owner:string)=>'ethan-day-v1:'+owner;
+type Digest={at:string;title:string;body:string;tag:string};
 function read(key:string):Checklist|null {
   const saved=localStorage.getItem(key);
   if (!saved) return null;
@@ -26,6 +27,8 @@ export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:b
   const [list,setList]=useState<Checklist|null>(null);
   const [ready,setReady]=useState(false);
   const [warning,setWarning]=useState('');
+  const [syncError,setSyncError]=useState(false);
+  const [recent,setRecent]=useState<Digest[]>([]);
   const [auto,setAuto]=useState('');
   const current=useRef<Checklist|null>(null);
   const attempt=useRef({day:'',at:0,count:0});
@@ -34,6 +37,36 @@ export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:b
   const open=now>=start;
   const today=open && list?.plan.day===session.day?list:null;
   const checkOpening=ready && !busy && enabled && open && (active || now<start+2*3600000);
+
+  // The server needs only order IDs and strategy limits to suppress duplicate reminders.
+  // Keep the individual amounts, allocations and user-entered statuses on this device.
+  useEffect(()=>{
+    if(!today) return;
+    let ignore=false;
+    const {plan,marked}=today;
+    const timer=setTimeout(()=>{
+      void api<{ok:boolean}>('market-alerts','POST',{
+        day:plan.day,asOf:plan.asOf,risk:plan.risk,handledIds:Object.keys(marked),
+        holdBuys:plan.verdict==='avoid'||plan.verdict==='observe',ai:!!plan.verdict,conflict:matchOrders(today).changed
+      }).then(({ok})=>{if(!ignore) setSyncError(!ok);}).catch(()=>{if(!ignore) setSyncError(true);});
+    },250);
+    return ()=>{clearTimeout(timer);ignore=true;};
+  },[today]);
+
+  useEffect(()=>{
+    if(!active || !enabled) return;
+    let ignore=false;
+    const load=()=>{
+      if(document.hidden) return;
+      void api<{recent:Digest[]}>('market-alerts').then(data=>{
+        if(!ignore && Array.isArray(data.recent)) setRecent(data.recent);
+      }).catch(()=>{});
+    };
+    load();
+    window.addEventListener('focus',load);
+    const timer=window.setInterval(load,5*60000);
+    return ()=>{ignore=true;clearInterval(timer);window.removeEventListener('focus',load);};
+  },[active,enabled]);
 
   useEffect(()=>{
     function reload() {
@@ -111,7 +144,7 @@ export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:b
     return ()=>{ignore=true;if (!done) attempt.current=last;};
   },[checkOpening,now,session.day,today,risk.maxPositionPct,risk.maxLossPct,risk.reserveCash]);
 
-  return {session,now,open,today,mark,accept,warning,auto,clear:()=>{
+  return {session,now,open,today,mark,accept,warning,auto,recent,syncError,clear:()=>{
     attempt.current={day:session.day,at:Date.now(),count:10};
     change(()=>null);
   }};

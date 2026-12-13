@@ -22,11 +22,30 @@ const tabs: [Page, string, string][] = [['decision', 'dashboard', '总览'], ['h
 
 export function Workspace() {
   const model = useWorkspace(); const pwa = usePwa();
+  // Keep the request until login completes, including clicks on an existing locked tab.
+  const [openAnalysis, setOpenAnalysis] = useState(false);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('view') === 'analysis') setOpenAnalysis(true);
+    const worker = navigator.serviceWorker;
+    const receive = (event: MessageEvent) => {
+      if (worker.controller && event.source === worker.controller && event.data?.type === 'OPEN_ANALYSIS') setOpenAnalysis(true);
+    };
+    worker?.addEventListener('message', receive);
+    return () => worker?.removeEventListener('message', receive);
+  }, []);
   if (model.loading) return <main id="main" className="loading-shell"><BrandMark/><h1>ETHAN</h1><p>正在载入…</p></main>;
-  return <>{pwa.waiting && <div className="update-banner">发现新版本 <button className="text-button" onClick={pwa.update}>立即更新</button></div>}{model.user ? <PrivateWorkspace model={model} pwa={pwa}/> : <Login message={model.message} onLogin={model.login}/>}</>;
+  return <>{pwa.waiting && <div className="update-banner">发现新版本 <button className="text-button" onClick={pwa.update}>立即更新</button></div>}{model.user ? <PrivateWorkspace model={model} pwa={pwa} openAnalysis={openAnalysis} setOpenAnalysis={setOpenAnalysis}/> : <Login message={model.message} onLogin={model.login}/>}</>;
 }
-function PrivateWorkspace({ model, pwa }: { model: WorkspaceModel; pwa: ReturnType<typeof usePwa> }) {
+function PrivateWorkspace({ model, pwa, openAnalysis, setOpenAnalysis }: {
+  model: WorkspaceModel; pwa: ReturnType<typeof usePwa>; openAnalysis: boolean; setOpenAnalysis: (open: boolean) => void;
+}) {
   const [page, setPage] = useState<Page>('decision'); const [dialog, setDialog] = useState<Dialog | null>(null);
+  useEffect(() => {
+    if (!openAnalysis) return;
+    setPage('analysis');
+    window.scrollTo({ top: 0 });
+    setOpenAnalysis(false);
+  }, [openAnalysis, setOpenAnalysis]);
   const [toast, setToast] = useState(''); const timer = useRef<ReturnType<typeof setTimeout> | null>(null); const fileInput = useRef<HTMLInputElement>(null);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const notify = (text: string) => { if (timer.current) clearTimeout(timer.current); setToast(text); timer.current = setTimeout(() => setToast(''), 4500); };

@@ -1,0 +1,29 @@
+import { session } from '../../../../server/auth.mjs';
+import { config, HttpError } from '../../../../server/config.mjs';
+import { body, endpoint, sameOrigin } from '@/server/http';
+import { marketWork, type Preferences } from '@/server/market-watch';
+import { validateRequest } from '@/server/ai';
+import { newYorkDay } from '@/ai/market-clock.mjs';
+
+export const runtime='nodejs';
+export const dynamic='force-dynamic';
+
+const handle=endpoint(async request=>{
+  await session({headers:{cookie:request.headers.get('cookie')||''}});
+  const work=marketWork(config().accountKey,null);
+  if(request.method==='GET') return {recent:await work('recent')};
+  sameOrigin(request);
+  const input=await body(request,8192) as Preferences;
+  if (input?.day!==newYorkDay(Date.now()) || typeof input.asOf!=='string' ||
+    !Number.isFinite(Date.parse(input.asOf)) || newYorkDay(Date.parse(input.asOf))!==input.day ||
+    Date.parse(input.asOf)>Date.now()+60000 || typeof input.conflict!=='boolean' || typeof input.holdBuys!=='boolean' || typeof input.ai!=='boolean' ||
+    !Array.isArray(input.handledIds) || input.handledIds.length>180 ||
+    !input.handledIds.every(id=>typeof id==='string' && /^(buy|sell)-[0-9]{1,12}$/.test(id))) {
+    throw new HttpError(400,'请更新当日计划后同步。');
+  }
+  const {risk}=validateRequest({mode:'short',preview:true,news:false,risk:input.risk,requestId:crypto.randomUUID()});
+  const ok=await work('preferences',{day:input.day,asOf:new Date(input.asOf).toISOString(),risk,
+    holdBuys:input.holdBuys,ai:input.ai,conflict:input.conflict,handledIds:input.handledIds});
+  return {ok};
+});
+export {handle as GET,handle as POST};
