@@ -1,22 +1,20 @@
 import {HttpError} from './config.mjs';
+import { earlyClose, marketTime, newYorkDay } from '../src/ai/market-clock.mjs';
 const caches=new Map();
-function nyDate(seconds){return new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(seconds*1000));}
-function nyTime(day,hour){const probe=new Date(day+'T12:00:00Z');const zone=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',timeZoneName:'shortOffset'}).formatToParts(probe).find(p=>p.type==='timeZoneName').value;return new Date(day+'T'+String(hour).padStart(2,'0')+':00:00'+(zone==='GMT-4'?'-04:00':'-05:00')).toISOString();}
+function nyDate(seconds){return newYorkDay(seconds*1000);}
 export function parseChart(data,symbol='TQQQ'){
  const r=data?.chart?.result?.[0];if(!r||r.meta?.symbol!==symbol||r.meta.currency!=='USD')throw Error('Invalid quote');
  if(r.meta.dataGranularity&&r.meta.dataGranularity!=='1d')throw Error('Expected daily price history');
  const price=r.meta.regularMarketPrice,stamp=r.meta.regularMarketTime;
  if(!Number.isFinite(price)||price<=0||!Number.isFinite(stamp))throw Error('Invalid quote');
- const splits=Object.values(r.events?.splits??{}).map(s=>({day:nyDate(s.date),at:nyTime(nyDate(s.date),0),ratio:Number(s.numerator)/Number(s.denominator)}));
+ const splits=Object.values(r.events?.splits??{}).map(s=>({day:nyDate(s.date),at:marketTime(nyDate(s.date),0),ratio:Number(s.numerator)/Number(s.denominator)}));
  if(splits.some(s=>!Number.isFinite(s.ratio)||s.ratio<=0))throw Error('Invalid split');
  const period=r.meta.currentTradingPeriod?.regular;
  const session=Number.isFinite(period?.start)&&Number.isFinite(period?.end)&&period.end>period.start?{start:new Date(period.start*1000).toISOString(),end:new Date(period.end*1000).toISOString()}:undefined;
  const bars=[];
  const marks=(r.timestamp??[]).flatMap((t,i)=>{
    const q=r.indicators?.quote?.[0];const p=q?.close?.[i];const day=nyDate(t);
-   // Use provider session end where available. Published 2026 early closes:
-   // https://www.nasdaq.com/market-activity/stock-market-holiday-schedule
-   const at=session&&nyDate(period.start)===day?session.end:nyTime(day,['2026-11-27','2026-12-24'].includes(day)?13:16);
+   const at=session&&nyDate(period.start)===day?session.end:marketTime(day,earlyClose(day)?13:16);
    if(!Number.isFinite(p)||p<=0||Date.parse(at)>stamp*1000)return [];
    const factor=splits.filter(s=>s.day>day).reduce((n,s)=>n*s.ratio,1);
    const [open,high,low,volume]=[q.open?.[i],q.high?.[i],q.low?.[i],q.volume?.[i]];

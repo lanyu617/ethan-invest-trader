@@ -6,6 +6,7 @@ export const DEFAULT_RISK_SETTINGS: RiskSettings = { maxPositionPct: 100, maxLos
 export interface AnalysisRequest { requestId: string; mode: AnalysisMode; news: boolean; risk: RiskSettings; preview?: boolean }
 export interface ResearchPreview {
   id: string; expiresAt: string; portfolioFingerprint: string; quoteAt: string;
+  dayPlan?: import('./day-plan').DayPlan;
   research: import('./research-plan').ResearchPlan;
 }
 export interface Budget {
@@ -23,6 +24,7 @@ export interface AnalysisContent {
 }
 export interface Source { title: string; url: string }
 export interface AnalysisReport {
+  dayPlan?: import('./day-plan').DayPlan;
   research?: import('./research-plan').ResearchPlan;
   searches?: number;
   trading?: ReturnType<typeof import('./trading-context').tradingContext>;

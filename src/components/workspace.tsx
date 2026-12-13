@@ -96,7 +96,7 @@ function PrivateWorkspace({ model, pwa }: { model: WorkspaceModel; pwa: ReturnTy
       </div>
     </div></header>
     <main id="main" className={`page page-${page}`}><div id="network-status" className={`offline-bar ${pwa.online ? 'hidden' : ''}`}>当前离线 · 恢复网络后才能保存</div>
-      <div hidden={page !== 'analysis'}><AiAnalysis state={model.state} owner={model.user!.username}/></div>
+      <div hidden={page !== 'analysis'}><AiAnalysis state={model.state} owner={model.user!.username} active={page === 'analysis'}/></div>
       {page === 'decision' && <Overview {...props} quote={quote}/>}{page === 'holdings' && <Transactions {...props}/>}{page === 'review' && <Performance {...props} quote={quote} saving={model.saving} onSaveNote={note => run(async () => { await model.save(draft => { draft.reviewNote = note; }); notify('笔记已保存。'); })}/>}{page === 'settings' && <Settings model={model} onAction={onAction}/>}
     </main>
     {modal}<div id="toast" className={`toast ${toast ? 'visible' : ''}`} role="status" aria-live="polite">{toast}</div>

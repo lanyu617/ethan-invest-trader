@@ -1,0 +1,107 @@
+'use client';
+import { useState } from 'react';
+import { matchOrders, sameRisk, type OrderMark } from '../ai/day-plan';
+import type { DayOrder } from '../ai/day-orders';
+import type { RiskSettings } from '../ai/types';
+import type { useDayPlan } from '../hooks/use-day-plan';
+import styles from './research-panel.module.css';
+import css from './day-plan.module.css';
+
+type Desk=ReturnType<typeof useDayPlan>;
+const usd=(value:number)=>value.toLocaleString('en-US',{style:'currency',currency:'USD'});
+const clock=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hourCycle:'h23',hour:'2-digit',minute:'2-digit'});
+const time=(at:string)=>clock.format(Date.parse(at));
+const marks={placed:'已挂单',partial:'部分成交',filled:'已成交',canceled:'已撤单'};
+
+function OrderGroup({title,rows,desk,locked}:{title:string;rows:DayOrder[];desk:Desk;locked:boolean}) {
+  const [more,setMore]=useState(false);
+  if (!rows.length) return null;
+  return <section className={css.group} aria-label={title}>
+    <div className={styles.line}><h3>{title}</h3><small>{rows.length} 笔</small></div>
+    {(more?rows:rows.slice(0,5)).map(order=>{
+      const {id,side,price,shares,allocations}=order;
+      const buy=side==='buy', mark=desk.today?.marked[id]?.mark;
+      const label=buy?'买入限价':'卖出触发';
+      return <div className={css.row} key={id}>
+        <div className={css.type}><span className={buy?styles.tinted:css.sell}>{buy?'买入':'卖出'}</span>
+          <small>{buy?'Limit':'Stop'}</small>
+        </div>
+        <div className={css.value}>
+          <div><strong>{usd(price)}</strong><span>{shares} 股</span></div>
+          <small>{buy?'委托额 ':'触发时约 '}{usd(price*shares)}</small>
+        </div>
+        {locked&&!mark?<small className={css.readonly}>仅核对</small>:<label className={css.mark}>
+          <select aria-label={label+' '+price.toFixed(2)+' 状态'} value={mark??''}
+            onChange={e=>desk.mark(order,e.target.value as OrderMark|'')}>
+            <option value="">{order.review?'待核对':'未挂单'}</option>
+            {Object.entries(marks).map(([key,text])=><option key={key} value={key}>{text}</option>)}
+          </select>
+        </label>}
+        <small className={css.allocations}>{allocations.map(a=>
+          (a.day?a.day+' · ':'')+a.sleeve+' 档'+(allocations.length>1?' '+a.shares+' 股':'')).join(' / ')}</small>
+      </div>;
+    })}
+    {rows.length>5 && <button className={'text-button '+css.more} onClick={()=>setMore(!more)}>
+      {more?'收起':'另有 '+(rows.length-5)+' 笔，展开全部'}
+    </button>}
+  </section>;
+}
+
+export function DayPlanCard({desk,masked,fingerprint,risk,previewId}:{
+  desk:Desk;masked:boolean;fingerprint:string;risk:RiskSettings;previewId?:string;
+}) {
+  const {open,session,today,now}=desk;
+  const [confirmClear,setConfirmClear]=useState(false);
+  const plan=today?.plan;
+  const {tracked,changed,pending}=today?matchOrders(today):{tracked:[],changed:false,pending:[]};
+  const expired=plan && now>=Date.parse(plan.expiresAt);
+  const mismatch=plan && (plan.portfolioFingerprint!==fingerprint || !sameRisk(plan.risk,risk));
+  const stale=!!(expired || mismatch || changed || plan?.blocked);
+  const review=pending.filter(o=>o.review);
+  const status=!open?'休市':plan?.blocked?'仅观察':stale?'待更新':plan?.verdict?'AI 已复核':plan?'规则试算':'常规盘';
+  return <section className={'card '+css.card} aria-label="今日交易计划">
+    <div className={styles.line}>
+      <h2>今日交易计划</h2>
+      <span className={stale?styles.warn:open?styles.tag:css.closed}>{status}</span>
+    </div>
+    <div className={css.session}>
+      <span>{open?'常规盘':'下次开盘'} · {session.day.slice(5).replace('-','/')}</span>
+      <span>北京 {time(session.start)}–次日 {time(session.end)}</span>
+    </div>
+    {masked?<p className={styles.note}>计划已随隐私模式隐藏。</p>:<>
+      {desk.warning && <p className={styles.message}>{desk.warning}</p>}
+      {!open?<p className={styles.note}>开盘后打开应用，收到常规盘报价即自动试算。</p>
+      :!plan?<p className={styles.note}>{desk.auto||'等待开盘行情，也可手动生成分析。'}</p>:<>
+        <div className={css.head}>
+          <strong>TQQQ {plan.quote!==null&&usd(plan.quote)}</strong>
+          <small>北京 {time(plan.quoteAt)} 报价{!stale?' · '+time(plan.expiresAt)+' 前复核':''}</small>
+        </div>
+        {mismatch?<p className={styles.message}>持仓或参数已变化，更新计划后再核对新单。</p>
+        :expired?<p className={styles.message}>报价已过期。更新后再挂新单，已挂 Day 单以 Schwab 为准。</p>:null}
+        {plan.verdict && previewId && plan.id!==previewId && <p className={styles.note}>试算仅供比较，今日计划保留 AI 复核结果。</p>}
+        {plan.reason && <p className={styles.note}>{plan.reason}</p>}
+        {changed && <p className={styles.message}>原挂单与新计划不同，请先在 Schwab 核对余单。</p>}
+        {!!plan.reserved && !stale && <div className={css.funds}><span>买单合计预留</span><strong>{usd(plan.reserved)}</strong></div>}
+        {review.length>0 && !stale && <p className={styles.message}>报价已到或越过以下价位，先核对现价与成交。</p>}
+        <OrderGroup title="已触价 · 待核对" rows={review} desk={desk} locked={true}/>
+        <OrderGroup title="止盈卖出" rows={pending.filter(o=>!o.review&&o.side==='sell')} desk={desk} locked={stale}/>
+        <OrderGroup title="限价买入" rows={pending.filter(o=>!o.review&&o.side==='buy')} desk={desk} locked={stale}/>
+        <OrderGroup title="本机标记" rows={tracked.map(t=>t.order)} desk={desk} locked={false}/>
+        {!pending.length && !tracked.length && !plan.reason && <p className={styles.note}>当前没有待挂委托。</p>}
+        {tracked.some(t=>t.mark==='filled'||t.mark==='partial') && <p className={styles.note}>成交后请用「记一笔」录入实际价格、股数和档位。</p>}
+      </>}
+    </>}
+    <details className={styles.fold}>
+      <summary>Schwab 委托规则<span className={styles.meta}>Day · {session.early?'提前收盘':'常规盘'}</span></summary>
+      <p className={styles.note}>美东 {session.day} 09:30–{session.early?'13:00':'16:00'}。选择 Day，仅当日剩余常规时段有效。</p>
+      <p className={styles.note}>买入用 Buy Limit。按已交收资金计算，卖款 T+1 交收后再用。核对 Settled Funds 和已有挂单。</p>
+      <p className={styles.note}>卖出用 Sell Stop，按截至昨日已激活的滚动批次计算今日固定触发价。触发后转市价，成交价可能更低。</p>
+      <p className={styles.note}>请在 Schwab 下单。状态由你标记，仅保存在本机，不会修改账本。</p>
+      {!masked && today && <div className={styles.line}>
+        {confirmClear?<><button className={'text-button '+css.more} onClick={()=>{desk.clear();setConfirmClear(false);}}>确认清除本机计划和标记</button>
+          <button className="text-button" onClick={()=>setConfirmClear(false)}>取消</button></>
+          :<button className="text-button" onClick={()=>setConfirmClear(true)}>清除本机计划</button>}
+      </div>}
+    </details>
+  </section>;
+}

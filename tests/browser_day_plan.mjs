@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict';
+import { portfolioFingerprint } from '../src/ai/types.ts';
+
+export async function checkDayPlan(browser, base, login) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  try {
+    const page = await context.newPage();
+    const quoteAt = '2026-12-09T14:35:00Z';
+    const expiresAt = '2026-12-09T14:45:00Z';
+    await page.clock.setFixedTime(new Date(quoteAt));
+    const requests = [], errors = [];
+    const budget={month:'2026-12',spent:0,reserved:0,remaining:10000000,limit:10000000,recent:[]};
+    page.on('pageerror', error => errors.push(error.message));
+    await context.route('**/api/market', route => route.fulfill({ status: 503, json: {} }));
+    // Keep privacy switches local to this context so the other smoke tests see an untouched ledger.
+    await context.route('**/api/state', route => {
+      if (route.request().method() === 'GET') return route.continue();
+      const { state, version } = route.request().postDataJSON();
+      return route.fulfill({ json: { state, version: version + 1 } });
+    });
+    await context.route('**/api/ai', async route => {
+      if (route.request().method() === 'GET') {
+        return route.fulfill({ json: { configured: true, model: 'test-model', reserveBasic: 0, reserveNews: 0,
+          budget } });
+      }
+      const request = route.request().postDataJSON();
+      requests.push(request);
+      const { state } = await (await context.request.get(base + '/api/state')).json();
+      const identity = { id: request.requestId, portfolioFingerprint: portfolioFingerprint(state ?? {}), quoteAt, expiresAt };
+      const dayPlan = { ...identity, day: '2026-12-09', asOf: quoteAt, risk: request.risk, quote: 50,
+        reserved: 94, blocked: false, orders: [
+          { id: 'sell-4900', side: 'sell', price: 49, shares: 3, review: false,
+            allocations: [{ sleeve: 3, shares: 3, day: '2026-12-07' }] },
+          { id: 'buy-4680', side: 'buy', price: 46.8, shares: 2, review: false,
+            allocations: [{ sleeve: 1, shares: 1 }, { sleeve: 2, shares: 1 }] },
+        ] };
+      if (request.preview) return route.fulfill({ json: { ...identity, dayPlan } });
+      const reason='AI 暂缓新增';
+      const research={version:4,status:'normal',asOf:'2026-12-08',quote:50,prior:51,vol:.04,
+        sma30:600,qqqClose:607,held:10,core:1,pending:20,available:300,average:60,reserved:0,
+        buyShares:0,sellShares:0,reasons:[reason],notes:[],lots:[],orders:[]};
+      return route.fulfill({json:{...identity,dayPlan:{...dayPlan,reason,reserved:0,verdict:'avoid',
+        orders:dayPlan.orders.filter(o=>o.side==='sell')},research,mode:'short',model:'test-model',createdAt:quoteAt,
+        cost:0,inputTokens:0,outputTokens:0,budget,sources:[],limitations:[],
+        content:{summary:'测试分析',portfolio:'测试持仓',regime:'震荡',nextStep:'核对',evidence:[],risks:[],
+          strategies:[{kind:'short',verdict:'avoid',reason,trigger:'暂缓',exit:'复核',invalidation:'过期'}]}}});
+    });
+
+    await page.goto(base);
+    await login(page);
+    const analysis = page.locator('.bottom-nav [data-action="nav-analysis"]');
+    const card = page.locator('section[aria-label="今日交易计划"]');
+    const buy = card.getByLabel('买入限价 46.80 状态');
+    const sell = card.getByLabel('卖出触发 49.00 状态');
+    // The opening check should complete even before navigating to AI analysis.
+    await buy.waitFor({ state: 'attached' });
+    await analysis.click();
+    await sell.waitFor();
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].mode, 'preview');
+    assert.equal(requests[0].preview, true);
+    assert.equal(requests[0].risk.research, true);
+    assert.equal(requests[0].news, false);
+
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await card.evaluate(el => {
+        const header = document.querySelector('.app-header').getBoundingClientRect();
+        window.scrollBy(0, el.getBoundingClientRect().top - header.bottom - 8);
+      });
+      assert(await card.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth),
+        `Day plan fits ${width}px`);
+      await page.screenshot({ path: `.local-data/test-evidence/ui/day${width}.png` });
+    }
+    await buy.selectOption('placed');
+    const marked = card.getByRole('region', { name: '本机标记' }).getByRole('combobox');
+    assert.equal(await marked.inputValue(), 'placed');
+    await page.reload();
+    await analysis.click();
+    assert.equal(await marked.inputValue(), 'placed');
+    await page.getByRole('button', { name: '隐藏金额' }).click();
+    await card.getByText(/隐私模式/).waitFor();
+    assert.doesNotMatch(await card.innerText(), /\$|46\.80/);
+    assert.equal(await card.locator('select').count(), 0);
+    await page.getByRole('button', { name: '显示金额' }).click();
+    await sell.waitFor();
+
+    const advance = async at => {
+      await page.clock.setFixedTime(new Date(at));
+      await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+    };
+    await advance(expiresAt);
+    await card.getByText(/报价已过期/).waitFor();
+    assert.equal(await sell.count(), 0);
+    assert.equal(await marked.inputValue(), 'placed');
+    assert.equal(requests.length, 1, 'Reload and session changes must not submit another analysis');
+    await advance(quoteAt);
+    await page.getByRole('button',{name:'生成分析',exact:true}).click();
+    await card.getByText(/原挂单与新计划不同/).waitFor();
+    assert.equal(requests.length,2);
+    assert.equal(requests[1].mode,'short');
+    assert.equal(requests[1].risk.research,true);
+    assert.equal(await marked.inputValue(),'placed');
+    await marked.selectOption('canceled');
+    await sell.waitFor();
+    assert.equal(await card.getByRole('region',{name:'限价买入'}).count(),0);
+    assert.equal(await marked.inputValue(),'canceled');
+    await advance('2026-12-09T21:00:00Z');
+    await card.getByText('休市', { exact: true }).waitFor();
+    assert.equal(await card.locator('select').count(), 0);
+    assert.doesNotMatch(await card.innerText(), /46\.80|49\.00/);
+    assert.equal(requests.length, 2);
+    assert.deepEqual(errors, []);
+    console.log('PASS: free opening plan, saved marks, privacy, quote expiry and session close');
+  } finally {
+    await context.close();
+  }
+}

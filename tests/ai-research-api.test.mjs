@@ -6,8 +6,8 @@ import {freshState} from '../src/core.ts';
 import {isTradingDay} from '../src/ai/research-book.ts';
 
 const now=Date.parse('2026-12-09T17:00:00Z');
-function setup(t,verdict='consider'){
-  t.mock.method(Date,'now',()=>now);
+function setup(t,verdict='consider',instant=now){
+  t.mock.method(Date,'now',()=>instant);
   const key=process.env.OPENAI_API_KEY, model=process.env.OPENAI_MODEL;
   process.env.OPENAI_API_KEY='isolated-test-key';
   delete process.env.OPENAI_MODEL;
@@ -24,7 +24,7 @@ function setup(t,verdict='consider'){
     const d=new Date(time).toISOString().slice(0,10);
     if(isTradingDay(d)) bars.unshift({at:d+'T21:00:00Z',open:100,high:102,low:98,close:100,volume:500});
   }
-  const quote={price:100,at:new Date(now).toISOString(),source:'test',splits:[],bars,marks:bars.map(b=>({at:b.at,price:b.close})),
+  const quote={price:100,at:new Date(instant).toISOString(),source:'test',splits:[],bars,marks:bars.map(b=>({at:b.at,price:b.close})),
     session:{start:'2026-12-09T14:30:00Z',end:'2026-12-09T21:00:00Z'}};
   const request={mode:'short',news:false,requestId:randomUUID(),risk:{research:true,maxPositionPct:100,maxLossPct:30,reserveCash:0}};
   const deps={market:async()=>quote,store:async action=>{
@@ -53,6 +53,32 @@ function setup(t,verdict='consider'){
   return {deps,actions,calls,request,quote};
 }
 
+for (const [time,open] of [['14:29',false],['14:30',true],['16:30',true],['20:59',true],['21:00',false]]) {
+  test('Day orders only for an open US trading session at '+time+' UTC',async t=>{
+    const instant=Date.parse('2026-12-09T'+time+'Z');
+    const {deps,request,quote,calls}=setup(t,'consider',instant);
+    const preview=await runAnalysis({...request,preview:true},deps);
+    assert.equal(!!preview.dayPlan,open);
+    assert.equal(preview.research.buyShares>0,open);
+    if (open) assert.equal(Date.parse(preview.dayPlan.expiresAt),Math.min(instant+900000,Date.parse(quote.session.end)));
+    assert.equal(calls.length,0);
+  });
+}
+
+test('no tickets when QQQ is still premarket, stale, or disagrees on the close',async t=>{
+  const {deps,request,quote}=setup(t);
+  for (const change of [{at:'2026-12-09T14:29:59Z'},{at:'2026-12-09T16:39:00Z'},
+    {session:{...quote.session,end:'2026-12-09T18:00:00Z'}}]) {
+    deps.market=async ({symbol,force})=>{
+      assert.equal(force,true);
+      return symbol==='QQQ'?{...quote,...change}:quote;
+    };
+    const result=await runAnalysis({...request,preview:true},deps);
+    assert.equal(result.dayPlan.blocked,true);
+    assert.deepEqual(result.dayPlan.orders,[]);
+  }
+});
+
 test('rule preview runs without key, billing reservation or model and rejects mixed modes',async t=>{
   const {deps,actions,calls,request}=setup(t);
   delete process.env.OPENAI_API_KEY;
@@ -63,6 +89,9 @@ test('rule preview runs without key, billing reservation or model and rejects mi
   assert.deepEqual(actions,['state_get']); assert.equal(calls.length,0);
   assert.equal(result.research.status,'normal');
   assert.equal(result.research.buyShares,65); assert.equal(result.research.orders.length,5);
+  assert.equal(result.dayPlan.day,'2026-12-09');
+  assert.equal(result.dayPlan.verdict,undefined);
+  assert.equal(result.dayPlan.orders.reduce((sum,o)=>sum+o.shares,0),65);
   assert(!('budget' in result)); assert(!('content' in result));
   assert.equal(Date.parse(result.expiresAt),now+15*60000);
 });
@@ -73,11 +102,15 @@ test('paid interpretation preserves the same ladder and does not request mechani
   const report=await runAnalysis(request,deps);
   assert.deepEqual(actions,['state_get','state_get','ai_reserve','ai_settle','ai_status']);
   assert.deepEqual(preview.research,report.research);
+  assert.deepEqual(preview.dayPlan.orders,report.dayPlan.orders);
+  assert.equal(report.dayPlan.verdict,'consider');
   assert.equal(report.plan.version,4);assert(!report.plan.cycle);
   assert.equal(report.snapshot.maxAdditionalBuy,preview.research.reserved);
   assert.equal(report.content.action,'conditional_buy'); assert.match(report.content.strategies[0].trigger,/逐|五档/);
   const payload=JSON.parse(calls[0].input);
   assert.equal(payload.research.available,9000);assert(!payload.research.orders);assert(!payload.research.lots);
+  assert.equal(payload.research.session.end,'2026-12-09T21:00:00.000Z');
+  assert.equal(payload.research.reachedBuyShares,0);
   assert(!calls[0].text.format.schema.required.includes('strategies'));
   assert.equal(report.cost,16000);
 });
@@ -89,6 +122,9 @@ test('AI deferral suppresses all incremental sizes across exported data',async t
   assert.equal(report.snapshot.maxAdditionalBuy,0);assert.equal(report.trading.ideas.buy.shares,0);
   assert.equal(report.research.reserved,0);assert.equal(report.research.buyShares,0);
   assert(report.research.orders.every(g=>g.orders.every(o=>o.shares===0)));
+  assert.equal(report.dayPlan.verdict,'observe');
+  assert.deepEqual(report.dayPlan.orders,[]);
+  assert.equal(report.dayPlan.reserved,0);
   assert(report.trading.scenarios.every(s=>!s.canAddNow));
 });
 

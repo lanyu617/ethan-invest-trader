@@ -9,6 +9,8 @@ import { tradingContext } from '../ai/trading-context';
 import { lotBook } from '../ai/lot-book';
 import { researchBook } from '../ai/research-book';
 import { attachResearch, researchPlan } from '../ai/research-plan';
+import { createDayPlan } from '../ai/day-plan';
+import { tradingSession } from '../ai/market-session';
 import { compactInput } from './ai-compact';
 import { finishResearch, RESEARCH_INSTRUCTIONS, researchSummary } from './ai-research';
 import { TRADING_INSTRUCTIONS, TRADE_LEVEL_INSTRUCTIONS, SNOWBALL_INSTRUCTIONS } from '../ai/trading-instructions';
@@ -95,7 +97,7 @@ export async function runAnalysis(request: AnalysisRequest, deps = { store: aiSt
   const entries = state.ledger ?? [];
   const symbols = [...new Set(['TQQQ', 'QQQ', 'SPY', ...entries.filter(e => !isCash(e.kind)).map(symbolOf)])];
   if (symbols.length > 23) throw new HttpError(400, '证券数量过多。');
-  const results = await Promise.allSettled(symbols.map(symbol => deps.market({ symbol })));
+  const results = await Promise.allSettled(symbols.map(symbol => deps.market({ symbol, force:!!request.risk.research })));
   const quotes: Record<string, Market> = {}; const limitations: string[] = [];
   results.forEach((r, i) => { if (r.status === 'fulfilled') quotes[symbols[i]] = r.value; else limitations.push(`${symbols[i]} 行情缺失`); });
   if (!quotes.TQQQ || Date.parse(quotes.TQQQ.at) > Date.now() + 60000 || Date.now() - Date.parse(quotes.TQQQ.at) > 4 * 86400000) throw new HttpError(503, 'TQQQ 行情缺失或超过 4 天，暂不生成分析。');
@@ -123,7 +125,7 @@ export async function runAnalysis(request: AnalysisRequest, deps = { store: aiSt
   const identity={id:request.requestId,portfolioFingerprint:portfolioFingerprint(state),quoteAt:root.at,expiresAt:new Date(expiry).toISOString()};
   if (request.preview) {
     if (!research) throw new HttpError(400,'请使用双仓试算。');
-    return {...identity,research};
+    return {...identity,research,dayPlan:createDayPlan(now,identity,research,request.risk)};
   }
   const trading=tradingContext({cash:portfolio.cash,assets:portfolio.totalAssets,heldShares:target?.shares??0,quote:quotes.TQQQ,risk:request.risk,plan,lots,research},now);
   snapshot.maxAdditionalBuy=plan.maxAmount;
@@ -179,7 +181,7 @@ export async function runAnalysis(request: AnalysisRequest, deps = { store: aiSt
     sources.sort((a,b)=>Number(linked.has(b.url))-Number(linked.has(a.url)));
     sources.slice(0,12).forEach((s,i)=>evidenceSources.push({id:`NEWS_${i+1}`,title:s.title,url:s.url,at:new Date().toISOString()}));
     const input = compactInput({ asOf: new Date(now).toISOString(), focus: request.mode, risk: request.risk, snapshot, plan,
-      research:research?researchSummary(research):undefined,
+      research:research?{...researchSummary(research),session:tradingSession(now)}:undefined,
       trading:{...trading,lots:trading.lots?.slice(0,10)}, metrics, news, evidenceSources, limitations });
     if (Buffer.byteLength(input, 'utf8') > 43000) throw new HttpError(400, '分析资料超过单次预算容量。');
     const explainLevels = plan.action === 'review_reduce' && trading.ideas.sell.shares > 0;
@@ -196,7 +198,8 @@ export async function runAnalysis(request: AnalysisRequest, deps = { store: aiSt
       trading.ideas.buy = { price: null, shares: 0, condition: '本次短线判断建议观望，待买入条件获确认后重新分析。' };
       for (const scenario of trading.scenarios) scenario.canAddNow = false;
     }
-    return { ...identity,plan,research,trading,events,evidenceSources,createdAt: new Date().toISOString(), model: AI_MODEL, mode: request.mode,
+    const dayPlan=research?createDayPlan(now,identity,research,request.risk,content.strategies[0].verdict):undefined;
+    return { ...identity,plan,research,dayPlan,trading,events,evidenceSources,createdAt: new Date().toISOString(), model: AI_MODEL, mode: request.mode,
       content, sources: sources.slice(0, 12), limitations, cost: charged, inputTokens, outputTokens, searches, budget, snapshot } satisfies AnalysisReport;
   } catch (error) {
     if (!completed) await deps.store('ai_settle', { request_id: request.requestId, amount: charged, outcome: uncertain ? 'uncertain' : 'failed', counts: { inputTokens, outputTokens, searches } }).catch(() => {});

@@ -4,6 +4,7 @@ import { indicators } from './metrics';
 import { pullbackPrice } from './trade-ideas';
 import { BUFFER, MAX_LOTS, nextLot, cappedShares, STANDARD_RULE, STAGED_RULE } from './snowball';
 import type { LotBook } from './lot-book';
+import { confirmedSession } from './market-session';
 
 export interface RiskPlan {
   version: 2 | 3 | 4; action: 'observe' | 'review_reduce' | 'conditional_buy';
@@ -26,7 +27,10 @@ export function riskPlan(input: { cash: number | null; assets: number | null; po
   const recent=(v:Market|undefined)=>!!v&&usable(v.price)&&Number.isFinite(Date.parse(v.at))&&now-Date.parse(v.at)>=-60000&&now-Date.parse(v.at)<=20*60000;
   const daily=(v:Market|undefined)=>{if(!v)return false;const x=indicators(v,now);return x.asOf!==null&&now-Date.parse(x.asOf)<=4*86400000&&usable(x.atr14Simple);};
   const session=q?.session;
-  const marketStatus:RiskPlan['marketStatus']=!session?'unknown':now>=Date.parse(session.start)&&now<Date.parse(session.end)?'regular':'outside_regular';
+  const regular=risk.research
+    ? confirmedSession(session,now) && confirmedSession(quotes.QQQ?.session,now)
+    : session && now>=Date.parse(session.start) && now<Date.parse(session.end);
+  const marketStatus:RiskPlan['marketStatus']=!session?'unknown':regular?'regular':'outside_regular';
   const reasons:string[]=[];
   const valuationValid=usable(assets)&&typeof cash==='number'&&Number.isFinite(cash)&&positions.every(p=>recent(quotes[p.symbol]));
   const riskBudget=valuationValid?assets*risk.maxLossPct/100:null;
@@ -46,8 +50,8 @@ export function riskPlan(input: { cash: number | null; assets: number | null; po
   if (lots) {
     if (lots.pending || Math.abs(lots.positions.reduce((sum,p)=>sum+p.shares,0)-held)>1e-7) reasons.push('今日记录尚未生效或批次股数与持仓不一致');
     if (!usable(priorClose) || !session || !m?.asOf || Date.parse(m.asOf)>=Date.parse(session.start)) reasons.push('无法核对上一交易日收盘价');
-    if (session && [q,quotes.QQQ].some(x=>x && Date.parse(x.at)<Date.parse(session.start))) reasons.push('等待常规时段新报价');
   }
+  if ((lots || risk.research) && session && [q,quotes.QQQ].some(x=>x && Date.parse(x.at)<Date.parse(session.start))) reasons.push('等待常规时段新报价');
   const tradeDataReady = reasons.length === 0 && existingRisk !== null;
   // Dual-sleeve sizing starts from common market/account checks. Do not
   // carry over legacy lot size, reserve, threshold or trend requirements.

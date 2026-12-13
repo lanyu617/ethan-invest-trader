@@ -1,0 +1,71 @@
+.card {
+  min-width:0;
+  font-variant-numeric:tabular-nums;
+}
+.session,.head,.funds {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:4px 8px;
+}
+.session {
+  margin-top:10px;
+  color:var(--muted);
+  font-size:13px;
+}
+.closed {
+  color:var(--muted);
+  background:var(--surface);
+  padding:4px 9px;
+  border-radius:5px;
+  font-size:12px;
+}
+.head { margin-top:16px; padding-top:16px; border-top:1px solid var(--line); }
+.head strong { font-size:17px; }
+.funds {
+  margin-top:14px;
+  padding:10px 13px;
+  border-radius:8px;
+  color:#2052d9;
+  background:var(--soft-blue);
+}
+.group { margin-top:22px; }
+.group > div:first-child { margin-bottom:6px; }
+.row {
+  display:grid;
+  grid-template-columns:48px minmax(0,1fr) 96px;
+  align-items:center;
+  gap:3px 10px;
+  padding-block:13px;
+  border-bottom:1px solid var(--line);
+}
+.row:last-child { border:0; padding-bottom:3px; }
+.type { display:grid; font-weight:600; }
+.type small,.value small,.row .allocations { font-size:12px; }
+.sell { color:var(--negative); }
+.value > div { display:flex; flex-wrap:wrap; gap:0 12px; }
+.value strong { font-size:15px; }
+.mark { position:relative; min-width:0; }
+.mark select {
+  width:100%; appearance:none; line-height:1.5; padding:9px 22px 9px 9px;
+  color:var(--ink); background:var(--surface);
+  border:1px solid var(--line); border-radius:8px; min-height:44px;
+  font:inherit; font-size:13px; cursor:pointer;
+}
+.mark::after {
+  content:""; position:absolute; top:44%; right:11px;
+  width:6px; height:6px; transform:rotate(45deg) translateY(-50%);
+  border:solid var(--muted); border-width:0 1.5px 1.5px 0; pointer-events:none;
+}
+.allocations { grid-column:2/-1; }
+.readonly { text-align:right; }
+.more { min-height:44px; width:100%; margin-top:4px; }
+@container column (max-width:360px) {
+  .session { font-size:12px; }
+  .row { grid-template-columns:36px minmax(0,1fr) 86px; gap:2px 6px; }
+  .mark select { font-size:12px; padding-inline:7px 19px; }
+  .mark::after { right:10px; }
+  .value > div { gap:0 6px; font-size:13px; }
+  .value strong { font-size:14px; }
+}

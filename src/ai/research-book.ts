@@ -1,64 +1,12 @@
 import { isCash, symbolOf, type Entry, type Market } from '../portfolio';
 import { lotTarget } from './snowball';
+import { isTradingDay, nextDay, settlementDay, validDay } from './market-session';
+export { isTradingDay, settlementDay } from './market-session';
 
 const ny = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/New_York' });
 const eps = 1e-7;
 const five = () => [0, 0, 0, 0, 0];
 const sum = (a: number[]) => a.reduce((s, x) => s + x, 0);
-const date = (t: number) => new Date(t).toISOString().slice(0, 10);
-const next = (day: string, step = 1) => date(Date.parse(day) + step * 86400000);
-const validDay = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) && Number.isFinite(Date.parse(d)) && date(Date.parse(d)) === d;
-
-// Regular US equities calendar. New Year's Day on Saturday has no Friday
-// observance. The DTC settlement calendar also has bank-only closures.
-// https://www.nyse.com/trade/hours-calendars
-// https://www.dtcc.com/-/media/Files/pdf/2026/3/6/a9732.pdf
-const calendars = new Map<number, Set<string>>();
-function holidays(y: number) {
-  const existing = calendars.get(y);
-  if (existing) return existing;
-  const days = new Set<string>();
-  function fixed(month: number, day: number) {
-    const t = Date.UTC(y, month - 1, day), w = new Date(t).getUTCDay();
-    if (w === 6 && month === 1) return;
-    days.add(date(t + (w === 0 ? 1 : w === 6 ? -1 : 0) * 86400000));
-  }
-  function weekday(month: number, start: number, dow = 1) {
-    const t = Date.UTC(y, month - 1, start);
-    days.add(date(t + ((dow - new Date(t).getUTCDay() + 7) % 7) * 86400000));
-  }
-  fixed(1, 1); fixed(7, 4); fixed(12, 25);
-  if (y >= 2022) fixed(6, 19);
-  weekday(1, 15); weekday(2, 15); weekday(5, 25); weekday(9, 1); weekday(11, 22, 4);
-  // Gregorian Easter (Meeus/Jones/Butcher), less two days for Good Friday.
-  const a = y % 19, b = Math.floor(y / 100), c = y % 100, f = Math.floor((b + 8) / 25);
-  const h = (19*a + b - Math.floor(b/4) - Math.floor((b-f+1)/3) + 15) % 30;
-  const l = (32 + 2*(b%4) + 2*Math.floor(c/4) - h - c%4) % 7;
-  const v = h + l - 7*Math.floor((a+11*h+22*l)/451) + 114;
-  days.add(date(Date.UTC(y, Math.floor(v/31)-1, v%31-1)));
-  calendars.set(y, days);
-  return days;
-}
-
-const exceptional = new Set(['2012-10-29','2012-10-30','2018-12-05','2025-01-09']);
-export function isTradingDay(day: string) {
-  if (!validDay(day)) return false;
-  const d = new Date(day), dow = d.getUTCDay();
-  return dow !== 0 && dow !== 6 && !holidays(d.getUTCFullYear()).has(day) && !exceptional.has(day);
-}
-
-// T+1 for ordinary shares and ETFs. The 2025 national day of mourning was
-// an exchange closure with clearance and settlement still operating.
-export function settlementDay(day: string) {
-  if (!validDay(day)) throw new RangeError('无效交易日期');
-  for (let s = next(day); ; s = next(s)) {
-    if (!isTradingDay(s) && !exceptional.has(s)) continue;
-    const d = new Date(s), month = d.getUTCMonth()+1, n = d.getUTCDate(), dow = d.getUTCDay();
-    if (month === 10 && dow === 1 && n >= 8 && n <= 14) continue;
-    if (month === 11 && (n === 11 || (n === 12 && dow === 1) || (n === 10 && dow === 5))) continue;
-    return s;
-  }
-}
 
 // A negative sleeve is an unassigned legacy purchase. Sleeve zero is the
 // protected position. Aggregate same-day fills at their actual cost.
@@ -148,7 +96,7 @@ function highWater(quote: Market, splits: Map<string, number>, oldest: string, t
     highs.set(d,b.high);
   }
   let factor = splits.get(today) ?? 1, best: number | null = null, complete = true;
-  for (let d = next(today,-1); d >= oldest; d = next(d,-1)) {
+  for (let d = nextDay(today,-1); d >= oldest; d = nextDay(d,-1)) {
     peak.set(d, complete ? best : null);
     if (d === oldest) break;
     if (isTradingDay(d)) {

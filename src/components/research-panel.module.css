@@ -84,6 +84,9 @@
 }
 .start { max-width:680px; margin:auto; }
 .controls, .output { min-width:0; }
+@container analysis (max-width:899px) {
+  .workspace .output { margin-top:var(--gap); }
+}
 .panel:not(:last-child) { margin-bottom:var(--gap); }
 .page h3 { font-size:16px; font-weight:600; }
 .page small, .meta { color:var(--muted); font-size:13px; font-weight:400; }

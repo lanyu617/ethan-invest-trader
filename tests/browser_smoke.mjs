@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import {hashPassword} from '../server/auth.mjs';
 import {book} from '../src/portfolio.ts';
 import {portfolioFingerprint} from '../src/ai/types.ts';
+import {checkDayPlan} from './browser_day_plan.mjs';
 const password=randomBytes(24).toString('hex');
 const dataFile=`.local-data/browser-test-${randomBytes(8).toString('hex')}.json`;
 const base='http://localhost:4174';
@@ -24,7 +25,7 @@ try{
    const request=route.request().postDataJSON();
    if(request.preview){
      assert.equal(request.mode,'preview');assert.equal(request.risk.research,true);assert.equal(request.news,false);
-     const state=(await(await page.request.get(base+'/api/state')).json()).state;
+     const state=(await(await page.request.get(base+'/api/state')).json()).state??{};
      return route.fulfill({json:{id:request.requestId,portfolioFingerprint:portfolioFingerprint(state),quoteAt:new Date().toISOString(),
        expiresAt:new Date(Date.now()+600000).toISOString(),research:{version:4,status:'normal',asOf:'2026-12-09',quote:50,prior:51,vol:.04,
        sma30:600,qqqClose:607,held:10,core:1,pending:20,available:300,average:60,reserved:94,buyShares:2,sellShares:0,
@@ -52,6 +53,7 @@ try{
  await page.locator('[name=username]').fill('test-owner');await page.locator('[name=password]').fill('wrong');await page.locator('#login-form [type=submit]').click();await page.waitForFunction(()=>document.querySelector('#login-error')?.textContent.includes('不正确'));
  await login(page);
  console.log('PASS: login and authentication boundary');
+ await checkDayPlan(browser,base,login);
  const nav=page.locator('.bottom-nav');
  const tabs=['decision','holdings','review','analysis','settings'];
  for(const width of [1366,810,320,390,393,430]){

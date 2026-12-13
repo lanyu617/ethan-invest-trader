@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import type { AppState } from '../core';
-import { DEFAULT_RISK_SETTINGS, isLegacyReport, portfolioFingerprint, type AnalysisReport, type Budget } from '../ai/types';
+import { isLegacyReport, portfolioFingerprint, type AnalysisReport, type Budget } from '../ai/types';
 import { ACTION_LABELS } from '../ai/plan';
 import { MAX_LOTS, STANDARD_RULE } from '../ai/snowball';
 import { clearLocalReports, downloadReport, localReports, saveLocalReport } from '../ai/local-reports';
@@ -9,6 +9,8 @@ import { api, errorMessage } from '../lib/client-api';
 import { Button, Field, Icon } from './ui';
 import type { ResearchPreview } from '../ai/types';
 import { ResearchPanel } from './research-panel';
+import { DayPlanCard } from './day-plan';
+import { savedDayRisk, useDayPlan } from '../hooks/use-day-plan';
 import styles from './research-panel.module.css';
 
 interface Status { configured: boolean; model: string; budget: Budget; budgetBuffer?: number; reserveBasic: number; reserveNews: number }
@@ -192,15 +194,24 @@ function ReportBody({ report, stale, legacy }: { report:AnalysisReport; stale:bo
   </article>;
 }
 
-export function AiAnalysis({ state, owner }: { state: AppState; owner: string }) {
+export function AiAnalysis({ state, owner, active }: { state: AppState; owner: string; active:boolean }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState(''); const [notice, setNotice] = useState('');
   const [news, setNews] = useState(true);
   const [strategy, setStrategy] = useState('research');
   const dual=strategy==='research';
   const [preview,setPreview]=useState<ResearchPreview|null>(null);
-  const [maxPosition, setMaxPosition] = useState(String(DEFAULT_RISK_SETTINGS.maxPositionPct)); const [maxLoss, setMaxLoss] = useState(String(DEFAULT_RISK_SETTINGS.maxLossPct)); const [reserve, setReserve] = useState(String(DEFAULT_RISK_SETTINGS.reserveCash));
+  const [initialRisk]=useState(()=>savedDayRisk(owner));
+  const [maxPosition, setMaxPosition] = useState(String(initialRisk.maxPositionPct));
+  const [maxLoss, setMaxLoss] = useState(String(initialRisk.maxLossPct));
+  const [reserve, setReserve] = useState(String(initialRisk.reserveCash));
   const [busy, setBusy] = useState(false); const [loading, setLoading] = useState(true);
+  const masked = state.preferences.mask;
+  const validRisk = maxPosition !== '' && maxLoss !== '' && reserve !== '' && Number(maxPosition) >= 1 && Number(maxPosition) <= 100 && Number(maxLoss) >= 0.1 && Number(maxLoss) <= 30 && Number(reserve) >= 0 && Number(reserve) <= 1e9;
+  const risk={ maxPositionPct:Number(maxPosition), maxLossPct:Number(maxLoss), reserveCash:Number(reserve),
+    ...(dual?{research:true}:{staged:strategy==='staged'}) };
+  const desk=useDayPlan(owner,dual && validRisk && !masked,busy,active,risk);
+  const fingerprint=portfolioFingerprint(state);
   const [reports, setReports] = useState<AnalysisReport[]>([]); const [selected, setReport] = useState<AnalysisReport | null>(null);
   const report=preview?null:selected;
   const current=preview??report;
@@ -230,17 +241,18 @@ export function AiAnalysis({ state, owner }: { state: AppState; owner: string })
     try {
       const result = await fetch('/api/ai', { method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(235000),
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requestId: crypto.randomUUID(), mode: free?'preview':'short',
-          news:free?false:news,preview:free,risk: { maxPositionPct: Number(maxPosition), maxLossPct: Number(maxLoss),
-            reserveCash: Number(reserve), ...(dual?{research:true}:{staged:strategy==='staged'}) } }) });
+          news:free?false:news,preview:free,risk }) });
       const data = await result.json();
       if (!result.ok) throw Error(data.error || '分析失败，请查看费用状态。');
       if (!alive.current) return;
       if (free) {
         if (data.research?.version!==4 || data.content) throw Error('试算服务版本已更新，请刷新后重试。');
+        desk.accept(data.dayPlan);
         setPreview(data); setNotice(''); return;
       }
       setPreview(null);
       const next = data as AnalysisReport;
+      if (dual) desk.accept(next.dayPlan);
       setReport(next); setReports(rows => [next, ...rows].slice(0, 30));
       setStatus(s => s ? { ...s, budget: next.budget } : s); setNotice('已生成报告。');
       try { await saveLocalReport(owner, next); if (alive.current) setNotice('报告已保存在本机。'); }
@@ -254,15 +266,13 @@ export function AiAnalysis({ state, owner }: { state: AppState; owner: string })
       }
     } finally { inFlight.current = false; if (alive.current) setBusy(false); }
   };
-  const masked = state.preferences.mask;
   const legacy = report ? isLegacyReport(report) : false;
   const oldSettings=report?.research && report.trading?.riskSettings;
   const changed=oldSettings && (!dual || oldSettings.maxPositionPct!==Number(maxPosition) || oldSettings.maxLossPct!==Number(maxLoss) || oldSettings.reserveCash!==Number(reserve));
-  const stale = current && (changed || expiredReport === current.id || current.portfolioFingerprint !== portfolioFingerprint(state) || Date.parse(current.expiresAt) <= Date.now());
-  const validRisk = maxPosition !== '' && maxLoss !== '' && reserve !== '' && Number(maxPosition) >= 1 && Number(maxPosition) <= 100 && Number(maxLoss) >= 0.1 && Number(maxLoss) <= 30 && Number(reserve) >= 0 && Number(reserve) <= 1e9;
+  const stale = current && (changed || expiredReport === current.id || current.portfolioFingerprint !== fingerprint || Date.parse(current.expiresAt) <= Date.now());
   const reserved = status ? (news ? status.reserveNews : status.reserveBasic) : 0;
   return <section className={styles.page} aria-labelledby="ai-title">
-    <div className={current?styles.workspace:styles.start}>
+    <div className={dual||current?styles.workspace:styles.start}>
       <div className={styles.controls}>
         <header className={'page-intro '+styles.line}>
           <h1 id="ai-title">AI 分析</h1>
@@ -307,12 +317,13 @@ export function AiAnalysis({ state, owner }: { state: AppState; owner: string })
               <Icon name="spark" size={17}/>{busy?'计算中…':'生成分析'}
             </Button>
           </div>
-          {status?.configured && <p className={styles.priceNote}>生成分析临时预留 {compactMoney(reserved)}，按用量结算</p>}
+          {status?.configured && <p className={styles.priceNote}>{dual?'AI 已含试算 · ':''}预留 {compactMoney(reserved)}，按用量结算</p>}
         </section>
         {notice && <p className={styles.status} role="status" aria-live="polite">{notice}</p>}
         <Usage status={status} dual={dual} news={news} busy={busy} refresh={refresh}/>
       </div>
-      {current && <div className={styles.output}>
+      {(dual||current) && <div className={styles.output}>
+        {dual && <DayPlanCard desk={desk} masked={masked} fingerprint={fingerprint} risk={risk} previewId={preview?.id}/>}
         {preview && <>
           <div className="section-heading">
             <h2>策略试算</h2>
