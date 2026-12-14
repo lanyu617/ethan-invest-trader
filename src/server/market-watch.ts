@@ -11,6 +11,7 @@ import type { Market } from '../portfolio';
 import { modelConfigured, runAnalysis } from './ai';
 import { dailyRequestId, sealReview } from './scheduled-review';
 import { paperStore, recordPerformance } from './performance';
+import { recordDerivatives } from './derivative-performance';
 import type { Decision, PaperTick } from '../ai/paper-engine';
 import { sendMarketPush } from './web-push';
 import type { PushSubscription } from 'web-push';
@@ -91,6 +92,7 @@ export function summarize(slot:Slot,claim:Claim,scan:Awaited<ReturnType<typeof s
 interface Watch {
   now:()=>number;work:Work;scan:typeof scanMarket;
   track?:(tick:PaperTick)=>Promise<string>;
+  derivatives?:(tick:Parameters<typeof recordDerivatives>[1])=>Promise<string>;
   paperReady?:()=>Promise<boolean>;
   seal:(report:AnalysisReport)=>string;
   send:(device:PushSubscription,msg:Message)=>Promise<'sent'|'failed'|'expired'>;
@@ -155,6 +157,11 @@ export async function runWatch(deps:Watch) {
   if(!slot) return 200;
   const initial=summarize(slot,claim,reading,now());
   if(initial.retry) { await work('retry'); return 200; }
+  // Start the separate experiment on the claimed slot before a news review
+  // can delay sampling. Only the public index ETF snapshot is shared.
+  const q=reading?.qqq;
+  const experiment=deps.derivatives?.({day:slot.day,slot:slot.key,qqq:q?{at:q.at,price:q.price}:null})
+    .catch(()=>'failed');
   const scheduled=claim.aiEnabled && isReviewSlot(slot);
   // A forced observation (no eligible buy in the free plan) must never
   // count as a discretionary AI veto on an independent paper account.
@@ -177,7 +184,7 @@ export async function runWatch(deps:Watch) {
   const quoteAt=reading?.quote?.at;
   const observation=price!==null && quoteAt?{quoteAt}:{};
   const devices=await work('record',{...message,price,at:slot.at,...observation}) as PushSubscription[]|null;
-  if(!devices) return 200;
+  if(!devices) { await experiment; return 200; }
   // Run on the same deduplicated ticket, even without a subscribed device.
   // Neither the price provider nor a simulation failure can block push delivery.
   const tracking=deps.track?.({day:slot.day,slot:slot.key,observed,now:now(),
@@ -188,8 +195,9 @@ export async function runWatch(deps:Watch) {
     return outcome;
   }));
   const count=(type:string)=>outcomes.filter(x=>x===type).length;
-  const paper=await tracking;
+  const [paper,derivatives]=await Promise.all([tracking,experiment]);
   await work('done',{preview:!!reading,quote:price!==null,...(outcome?{review:outcome}:{}),...(paper?{paper}:{}),
+    ...(derivatives?{derivatives}:{}),
     sent:count('sent'),failed:count('failed'),expired:count('expired')});
   return 200;
 }
@@ -200,6 +208,7 @@ export async function marketWatch(token:string) {
     now:Date.now,work:marketWork(owner,token),scan:scanMarket,send:sendMarketPush,
     seal:report=>sealReview(owner,report),
     track:tick=>recordPerformance(owner,tick),
+    derivatives:tick=>recordDerivatives(owner,tick),
     paperReady:async()=>await paperStore(owner)('ready')===true,
     remove:target=>store('push',{op:'remove',owner,target,details:{}})
   });

@@ -18,7 +18,18 @@ function stats(){
     orders:[{...order,account:'ai',status:'canceled',ifKept:{at:day+'T16:00:00Z',price:46.48,fee:.33,impact:-24.31}},
       {...order,account:'rules',status:'filled',fill:{at:day+'T16:00:00Z',price:46.48,fee:.33}}]}];
   const attribution={reviews:1,deferrals:1,avoided:1,missed:0,avoidedUsd:100,missedUsd:0,difference:100};
-  return {initial,version,points,details,metrics,attribution,gaps:1};
+  const history=points.map(({day},i)=>({day,closed:true,incomplete:{option:false,future:false},
+    equity:{option:initial+110*i,future:initial-60*i},trades:{option:2,future:2},
+    paired:{option:{trend:110,reversal:-98},future:{trend:-60,reversal:52}}}));
+  const contract='QQQ261214C00640000',at=day+'T15:30:04Z',quoteAt=day+'T15:15:00Z';
+  const fill={symbol:contract,at,quoteAt,direction:'long',fee:.65,action:'open',price:3.4,pnl:null,reason:'早盘上涨'};
+  const account=(equity,fills)=>({equity,cash:equity,position:null,note:'定时平仓',incomplete:false,fills});
+  const record={day,asOf:day+'T21:00:04Z',closed:true,slot:'16:00',changePct:.5,direction:'long',
+    option:account(10220,[fill,{...fill,at:day+'T17:00:03Z',action:'close',price:4.51,reason:'定时平仓',pnl:109.7}]),
+    future:account(9880,[])};
+  const measure=equity=>({equity,returnPct:(equity/initial-1)*100,drawdownPct:-1,trades:6,gaps:0});
+  const derivatives={initial,points:history,details:[record],metrics:{option:measure(10220),future:measure(9880)}};
+  return {initial,version,points,details,metrics,attribution,gaps:1,derivatives};
 }
 
 export async function checkPerformance(browser,base,login){
@@ -45,6 +56,9 @@ export async function checkPerformance(browser,base,login){
       if(mode==='error')return route.fulfill({status:503,json:{}});
       const data=stats();
       const day=new URL(route.request().url()).searchParams.get('day');
+      if(day && new URL(route.request().url()).searchParams.get('series')==='derivatives') {
+        return route.fulfill({json:{detail:{...data.derivatives.details[0],day},bars:[{day,slot:'09:32'}]}});
+      }
       if(day){
         days.push(day);
         const detail={...data.details[0],day,signals:[{status:'normal'}],snapshots:[],parameters:{feeRate:.001}};
@@ -55,7 +69,8 @@ export async function checkPerformance(browser,base,login){
         }
         return route.fulfill({json:{detail,bars:[{at:day+'T14:31:00Z',open:47,high:48,low:46,close:47}]}});
       }
-      return route.fulfill({json:mode==='empty'?{...data,points:[],details:[]}:data});
+      return route.fulfill({json:mode==='empty'?{...data,points:[],details:[],
+        derivatives:{...data.derivatives,points:[],details:[]}}:data});
     });
     await page.goto(base);
     await login(page);
@@ -68,6 +83,10 @@ export async function checkPerformance(browser,base,login){
     const panel=page.getByRole('region',{name:'策略表现',exact:true});
     await panel.getByText('等待首个交易日').waitFor();
     assert.equal(await panel.getByRole('slider').count(),0);
+    const tab=name=>panel.getByRole('button',{name,exact:true}).click();
+    await tab('纳指期权与期货');
+    await panel.getByText('等待首次采样').waitFor();
+    await tab('TQQQ');
     mode='error';
     await panel.getByRole('button',{name:'刷新',exact:true}).click();
     await panel.getByRole('alert').waitFor();
@@ -115,6 +134,34 @@ export async function checkPerformance(browser,base,login){
       assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth && document.documentElement.scrollWidth<=innerWidth));
       await page.screenshot({path:'.local-data/test-evidence/ui/strategy'+width+'.png',fullPage:true});
     }
+    await tab('纳指期权与期货');
+    await panel.getByRole('slider',{name:'期权与期货累计收益率'}).waitFor();
+    const contracts=panel.getByRole('region',{name:'衍生品账户'});
+    await contracts.getByText('QQQ 临期期权',{exact:true}).waitFor();
+    await contracts.getByText('MNQ 微型纳指期货',{exact:true}).waitFor();
+    await contracts.getByText('$10,220.00',{exact:true}).waitFor();
+    await panel.getByText('净盈亏 +$109.70',{exact:true}).waitFor();
+    await panel.getByText('同日方向对照',{exact:true}).waitFor();
+    await panel.getByText('-$294.00',{exact:true}).waitFor();
+    for(const width of [320,390,1100]){
+      await page.setViewportSize({width,height:880});
+      assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth && document.documentElement.scrollWidth<=innerWidth));
+      await page.screenshot({path:'.local-data/test-evidence/ui/derivatives'+width+'.png',fullPage:true});
+    }
+    await panel.getByLabel('选择衍生品交易日').selectOption('2026-12-10');
+    await panel.getByText('净盈亏 +$109.70',{exact:true}).waitFor();
+    const auditFile=page.waitForEvent('download');
+    await panel.getByRole('button',{name:'审计 JSON'}).click();
+    const exported=await auditFile;
+    assert.equal(exported.suggestedFilename(),'ETHAN_DERIVATIVES_2026-12-10.json');
+    assert.equal(JSON.parse(await readFile(await exported.path(),'utf8')).bars[0].slot,'09:32');
+    await tab('同期对比');
+    const common=panel.getByRole('slider',{name:'五组同期收益率'});
+    await common.press('Home');
+    assert.match(await common.getAttribute('aria-valuetext'),/2026-12-10.*0\.00%/);
+    await common.press('End');
+    assert.match(await common.getAttribute('aria-valuetext'),/2026-12-11.*1\.09%/);
+    await tab('TQQQ');
     await page.getByRole('button',{name:'隐藏金额'}).click();
     await page.getByText('策略表现已随隐私模式隐藏。').waitFor();
     assert.equal(await chart.count(),0);

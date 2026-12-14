@@ -1,3 +1,5 @@
+import type { DerivativePerformance } from './derivative-types';
+
 export const accounts = ['hold','rules','ai'] as const;
 export type PaperAccount = (typeof accounts)[number];
 export type Balances<T> = Record<PaperAccount,T>;
@@ -47,6 +49,7 @@ export interface PaperDetail {
   equity:Balances<number>;
 }
 export interface Performance {
+  derivatives?:DerivativePerformance|null;
   initial:number;
   version:string;
   points:PaperPoint[];
