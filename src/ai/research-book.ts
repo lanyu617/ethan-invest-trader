@@ -127,7 +127,7 @@ export function researchBook(entries: Entry[], quote: Market, now: number, exitD
     if (isCash(e.kind)) {
       funded = true;
       cashFlow += e.kind === 'cash' ? e.price : -e.price;
-    } else if (e.kind === 'dividend') cashFlow += e.price-e.fee;
+    } else if (e.kind === 'dividend' || e.kind === 'income') cashFlow += e.price-e.fee;
     else if (e.kind === 'buy') cashFlow -= e.amount ?? e.price*e.shares+e.fee;
     else if (e.kind === 'sell') {
       const net = e.amount ?? e.price*e.shares-e.fee;

@@ -1,4 +1,7 @@
 import { createHmac } from 'node:crypto';
+import { activityBook, activityTypes, reconcile, type BrokerHistory } from './schwab-history';
+import { earlyClose, marketTime, newYorkDay } from '../ai/market-clock.mjs';
+import { validSymbol } from '../portfolio';
 
 // All broker requests use a fixed origin. Only the OAuth token endpoint accepts POST.
 const base = 'https://api.schwabapi.com';
@@ -63,7 +66,30 @@ export function brokerClient(credentials: Credentials, request = fetch) {
     };
   }
 
-  async function snapshot(access: string) {
+  async function quotes(access: string, held: string[]) {
+    const symbols = [...new Set(['TQQQ', 'QQQ', 'SPY', ...held.filter(validSymbol)])].slice(0, 50);
+    const query = new URLSearchParams({ symbols: symbols.join(','), fields: 'quote,regular,extended' });
+    const response = await send(base + '/marketdata/v1/quotes?' + query, {
+      method: 'GET', headers: { Authorization: 'Bearer ' + access },
+    });
+    if (!response.ok) throw new BrokerError('network');
+    const results = row(await response.json());
+    const prices: Record<string, LivePrice> = {};
+    for (const symbol of symbols) {
+      if (!results[symbol]) continue;
+      const item = row(results[symbol]);
+      if (!item.quote || (item.symbol && item.symbol !== symbol)) continue;
+      const q = row(item.quote), price = num(q.lastPrice), stamp = num(q.tradeTime);
+      if (!price || price < 0 || !stamp || stamp < 1e12 || stamp > Date.now() + 60000) continue;
+      prices[symbol] = {
+        price, at: new Date(stamp).toISOString(), realtime: item.realtime === true,
+        bid: num(q.bidPrice), ask: num(q.askPrice), close: num(q.closePrice), volume: num(q.totalVolume),
+      };
+    }
+    return prices;
+  }
+
+  async function snapshot(access: string, prior?: { accounts: {id: string; history?: BrokerHistory}[] }) {
     const at = Date.now();
     const end = new Date(at).toISOString();
     const since = (days: number) => new Date(at - days * 86400000).toISOString();
@@ -89,7 +115,7 @@ export function brokerClient(credentials: Credentials, request = fetch) {
       const hash = required(numbers.find(n => n.accountNumber === number)?.hashValue);
       if (!/^[a-zA-Z0-9_-]+$/.test(hash)) throw new BrokerError('data');
       const [transactions, orders] = await Promise.all([
-        get('/' + hash + '/transactions', { startDate: since(60), endDate: end, types: 'TRADE' }),
+        get('/' + hash + '/transactions', { startDate: since(360), endDate: end, types: activityTypes }),
         get('/' + hash + '/orders', { fromEnteredTime: since(180), toEnteredTime: end, maxResults: '5000' }),
       ]);
       const b = row(account.currentBalances);
@@ -99,8 +125,9 @@ export function brokerClient(credentials: Credentials, request = fetch) {
         symbol: required(row(p.instrument).symbol), long: num(p.longQuantity), short: num(p.shortQuantity),
         average: num(p.averagePrice), value: num(p.marketValue),
       }));
-      const trades = transactions.map(t => {
-        if (t.type !== 'TRADE') throw new BrokerError('data');
+      const id = createHmac('sha256', credentials.secret).update('view:' + number).digest('hex').slice(0, 16);
+      const history = activityBook(transactions, credentials.secret, Date.parse(since(360)), prior?.accounts.find(a => a.id === id)?.history);
+      const trades = transactions.filter(t => t.type === 'TRADE' && time(t.time ?? t.tradeDate) >= Date.parse(since(60))).map(t => {
         const legs = rows(t.transferItems).filter(item => !item.feeType && row(item.instrument).assetType !== 'CURRENCY')
           .map(item => ({ symbol: label(row(item.instrument).symbol), amount: num(item.amount), price: num(item.price) }));
         if (!legs.length) throw new BrokerError('data');
@@ -108,16 +135,34 @@ export function brokerClient(credentials: Credentials, request = fetch) {
       }).sort((a, b) => b.at - a.at);
       return {
         // The last four digits can coincide. Never expose account numbers or broker hashes.
-        id: createHmac('sha256', credentials.secret).update('view:' + number).digest('hex').slice(0, 16),
+        id, history, mismatch: reconcile(history, num(b.cashBalance), positions),
         suffix: number.slice(-4), type: label(account.type),
-        cash: num(b.cashBalance), available: num(b.cashAvailableForTrading), buyingPower: num(b.buyingPower),
+        cash: num(b.cashBalance), available: num(b.cashAvailableForTrading) ?? num(b.availableFundsNonMarginableTrade), buyingPower: num(b.buyingPower),
         liquidation: num(b.liquidationValue), positions, trades,
         orders: openOrders(orders), orderLimitReached: orders.length >= 5000,
       };
     }));
     return { at, accounts: results };
   }
-  return { exchange, snapshot };
+  async function daily(access: string, symbol: string) {
+    if (!validSymbol(symbol)) throw new BrokerError('data');
+    const query = new URLSearchParams({ symbol, periodType: 'year', period: '2', frequencyType: 'daily', frequency: '1', needExtendedHoursData: 'false' });
+    const res = await send(base + '/marketdata/v1/pricehistory?' + query, {
+      method: 'GET', headers: { Authorization: 'Bearer ' + access },
+    });
+    if (!res.ok) throw new BrokerError('network');
+    const data = row(await res.json());
+    if (data.symbol !== symbol) throw new BrokerError('data');
+    return rows(data.candles).flatMap(c => {
+      const day = newYorkDay(num(c.datetime) ?? 0);
+      const at = marketTime(day, earlyClose(day) ? 13 : 16);
+      const [open, high, low, close, volume] = [c.open,c.high,c.low,c.close,c.volume].map(num);
+      return open && high && low && close && volume != null && low > 0 && volume >= 0 &&
+        low <= Math.min(open, close) && high >= Math.max(open, close) && Date.parse(at) <= Date.now()
+        ? [{ at, open, high, low, close, volume }] : [];
+    }).sort((a,b) => Date.parse(a.at) - Date.parse(b.at));
+  }
+  return { exchange, snapshot, quotes, daily };
 }
 
 const terminal = new Set(['CANCELED', 'CANCELLED', 'FILLED', 'REJECTED', 'EXPIRED', 'REPLACED']);
@@ -142,4 +187,5 @@ function openOrders(orders: Row[]) {
   }
   return result.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
 }
+export type LivePrice = { price:number; at:string; realtime:boolean; bid:number|null; ask:number|null; close:number|null; volume:number|null };
 export type Snapshot = Awaited<ReturnType<ReturnType<typeof brokerClient>['snapshot']>>;

@@ -38,10 +38,10 @@ export interface AnalysisReport {
 }
 export const isLegacyReport = (report: AnalysisReport) => report.mode !== 'short' || report.content.strategies.some(s => s.kind !== 'short');
 // Only investment inputs invalidate a report; visual preferences and notes do not.
-export function portfolioFingerprint(state: { ledger?: unknown[]; ledgerSplits?: unknown[]; valuationMarks?: unknown[] }) {
+export function portfolioFingerprint(state: { brokerStamp?:string; ledger?: unknown[]; ledgerSplits?: unknown[]; valuationMarks?: unknown[] }) {
   // Change detector only, not an authentication hash. Avoid copying the full
   // ledger (including notes) into every locally saved/exported report.
-  const text = JSON.stringify([state.ledger ?? [], state.ledgerSplits ?? [], state.valuationMarks ?? []]);
+  const text = JSON.stringify([state.ledger ?? [], state.ledgerSplits ?? [], state.valuationMarks ?? [], ...(state.brokerStamp ? [state.brokerStamp] : [])]);
   let a = 2166136261, b = 0x9e3779b9;
   for (let i = 0; i < text.length; i++) { a = Math.imul(a ^ text.charCodeAt(i), 16777619); b = Math.imul(b ^ text.charCodeAt(i), 2246822519); }
   return (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0');

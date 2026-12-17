@@ -1,8 +1,9 @@
 import { login, logout, session } from '../../server/auth.mjs';
 import { store } from '../../server/store.mjs';
-import { market } from '../../server/market.mjs';
+import { brokerMarket } from './broker-market';
+import type { Market } from '../portfolio';
 import { HttpError } from '../../server/config.mjs';
-import { decodeState } from '../core';
+import { decodeState, freshState } from '../core';
 import { validSymbol, symbolOf, isCash, type Entry } from '../portfolio';
 import { body, endpoint, sameOrigin } from './http';
 const cookieRequest = (request: Request) => ({ headers: { cookie: request.headers.get('cookie') || '' } });
@@ -26,6 +27,12 @@ export const stateEndpoint = endpoint(async (request, headers) => {
     const data = await body(request) as { version?: unknown; state?: unknown } | null;
     if (!data || typeof data.version !== 'number' || !Number.isSafeInteger(data.version) || data.version < 0) throw new HttpError(400, '记录版本无效。');
     let state; try { state = decodeState(JSON.stringify(data.state)); } catch { throw new HttpError(400, '记录格式无效。'); }
+    if (process.env.SUPABASE_URL) {
+      const current = await store('state_get');
+      const original = current?.state ? decodeState(JSON.stringify(current.state)) : freshState();
+      // Keep the original financial records intact, including writes from older app versions.
+      state = { ...original, preferences: state.preferences, reviewNote: state.reviewNote, strategy: state.strategy };
+    }
     const result = await store('state_save', { expected_version: data.version, new_state: state });
     if (!result) throw new HttpError(409, '其他窗口已更新记录，请重新载入后再操作。');
     return result;
@@ -35,14 +42,17 @@ export const stateEndpoint = endpoint(async (request, headers) => {
 export const marketEndpoint = endpoint(async (request) => {
   await session(cookieRequest(request));
   if (request.method !== 'GET') throw new HttpError(405, '不支持此操作。');
-  const saved=await store('state_get');
-  const symbols=[...new Set<string>((saved?.state?.ledger??[]).filter((e:Entry)=>!isCash(e.kind)).map((e:Entry)=>symbolOf(e)))].filter(s=>s!=='TQQQ'&&validSymbol(s));
+  const { market, broker } = await brokerMarket();
+  const items: Entry[] = broker ? broker.snapshot?.accounts.flatMap(a => a.history?.entries ?? []) ?? [] :
+    (await store('state_get'))?.state?.ledger ?? [];
+  const held = broker?.snapshot?.accounts.flatMap(a => a.positions.map(p => p.symbol)) ?? [];
+  const symbols=[...new Set(['QQQ','SPY',...held,...items.filter(e=>!isCash(e.kind)&&e.kind!=='income').map(symbolOf)])].filter(s=>s!=='TQQQ'&&validSymbol(s));
   if(symbols.length>20)throw new HttpError(400,'最多支持 20 只证券的行情。');
   const results=await Promise.allSettled(['TQQQ',...symbols].map(symbol=>market({symbol})));
   const root=results[0].status==='fulfilled'?results[0].value:{price:0,at:'',source:'TQQQ 行情暂不可用',marks:[],splits:[]};
-  const assets:Record<string,Awaited<ReturnType<typeof market>>>={};
+  const assets: Record<string, Market> = {};
   results.slice(1).forEach((result,i)=>{if(result.status==='fulfilled')assets[symbols[i]]=result.value;});
-  if(results.every(r=>r.status==='rejected'))throw new HttpError(503,'行情暂不可用，可手动估值。');
+  if(results.every(r=>r.status==='rejected'))throw new HttpError(503,'行情暂不可用，请稍后刷新。');
   // OHLCV is for server-side research; don't send years of extra bars to phones.
   const compact=(q:Awaited<ReturnType<typeof market>>)=>{const {bars,...rest}=q;void bars;return rest;};
   return {...compact(root),assets:Object.fromEntries(Object.entries(assets).map(([s,q])=>[s,compact(q)]))};

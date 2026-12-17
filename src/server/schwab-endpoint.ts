@@ -10,6 +10,7 @@ export const schwabEndpoint = endpoint(async request => {
   await session({ headers: { cookie: request.headers.get('cookie') || '' } });
   const data = await body(request, 256) as { mode?: unknown } | null;
   const mode = data?.mode;
+  if (mode === 'quotes' && process.env.SUPABASE_URL) return (await cloudSchwab().feed()).prices;
   if (mode !== 'auto' && mode !== 'refresh' && mode !== 'disconnect') throw new HttpError(400, '不支持此操作。');
   if (!process.env.SUPABASE_URL) return { status: 'setup' };
   return cloudSchwab().sync(mode);

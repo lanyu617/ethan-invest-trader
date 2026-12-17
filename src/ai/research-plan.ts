@@ -59,10 +59,10 @@ function distribute(prior:number, low:number, high:number, shares:number) {
 }
 
 type Inputs = {
-  book: ResearchBook; base: RiskPlan; risk: RiskSettings; assets: number|null; cash:number|null;
+  availableCash?:number|null; book: ResearchBook; base: RiskPlan; risk: RiskSettings; assets: number|null; cash:number|null;
   average:number|null; held:number; quotes:Record<string,Market>;
 };
-export function researchPlan({book,base,risk,assets,cash,average,held,quotes}:Inputs, now=Date.now()): ResearchPlan {
+export function researchPlan({book,base,risk,assets,cash,availableCash=cash,average,held,quotes}:Inputs, now=Date.now()): ResearchPlan {
   const q=quotes.TQQQ, m=indicators(q,now), trend=qqqRegime(quotes.QQQ,now);
   const asOf=m.asOf ? ny.format(Date.parse(m.asOf)) : null;
   const prior=m.recentCloses.at(-1)?.price??null;
@@ -88,7 +88,7 @@ export function researchPlan({book,base,risk,assets,cash,average,held,quotes}:In
   const canBuy=ready && status!=='paused' && !reasons.length;
   const lots=book.lots.map(l=>({...l,triggered:ready && l.eligible && l.stop!==null && q.price<=l.stop && l.shares>=1}));
   const sellShares=lots.reduce((n,l)=>n+(l.triggered?Math.floor(l.shares):0),0);
-  const funds=Math.max(0,(cash??0)-risk.reserveCash);
+  const funds=Math.max(0,Math.min(cash??0,availableCash??0)-risk.reserveCash);
   // Explicitly protect unfunded core cash. Never book a hypothetical purchase.
   const coreReserve=book.core>0?0:Math.min(funds,Math.max(0,(assets??0)*.1));
   if (coreReserve) notes.push('尚无底仓，单独留出 $'+coreReserve.toFixed(2)+' 供核对建仓，未计作持股');
@@ -150,5 +150,5 @@ export function attachResearch(base:RiskPlan, r:ResearchPlan):RiskPlan {
   return {...rest,version:4,horizonSessions:1,tradeDataReady:r.status!=='blocked',
     action:base.excessPosition && base.excessPosition>0?'review_reduce':r.buyShares?'conditional_buy':'observe',
     reasons:r.reasons,maxShares:r.buyShares,maxAmount:r.reserved,
-    assumptions:['仅用已交收资金，整组买单预留 0.2% 交易摩擦。未接入券商挂单，核对可用资金和未成交委托。','2 ATR 压力只限制新增，跳空与连续下跌可能超出估算。','底仓单列。按上一交易日及更早的完整日线更新峰值，买入日高点不计。']};
+    assumptions:['仅用已交收资金，整组买单预留 0.2% 交易摩擦。操作前复核可用资金和未成交委托。','2 ATR 压力只限制新增，跳空与连续下跌可能超出估算。','底仓单列。按上一交易日及更早的完整日线更新峰值，买入日高点不计。']};
 }

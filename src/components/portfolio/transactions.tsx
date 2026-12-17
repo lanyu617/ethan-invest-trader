@@ -4,45 +4,45 @@ import { beijingTime, formatters } from '../../lib/format';
 import { Icon, Intro, Metric } from '../ui';
 import { LegacyNotice, Positions, type PortfolioProps } from './shared';
 
-const labels={buy:'买入',sell:'卖出',dividend:'分红',split:'拆股',cash:'入金','cash-out':'出金'};
-export function Transactions({ state, market, onAction }: PortfolioProps) {
+const labels={buy:'买入',sell:'卖出',dividend:'分红',income:'分红或调整',split:'拆股',cash:'入金','cash-out':'出金'};
+export function Transactions({ state, market, onAction, managed }: PortfolioProps) {
   const entries = state.ledger ?? [];
   const {usd,qty}=formatters(state.preferences.mask);
   const [filter,setFilter]=useState('all');
   const b=useMemo(()=>value(state.ledger??[],market??{ price:0,at:'',source:'',marks:[],splits:state.ledgerSplits??[] },
     market?{price:market.price,at:market.at}:null),[state.ledger,state.ledgerSplits,market]);
-  const rows=entries.filter(t=>filter==='all' || (filter==='cash' ? isCash(t.kind) : !isCash(t.kind))).reverse();
+  const rows=entries.filter(t=>filter==='all' || (filter==='cash' ? isCash(t.kind) || t.kind==='income' : !isCash(t.kind) && t.kind!=='income')).reverse();
   return <><Intro>交易与现金</Intro><LegacyNotice state={state}/>
     <div className="ledger-grid">
       <div>
         <section className="card">
-          <div className="review-metrics"><Metric label="现金余额" value={usd(b.cash)} note={b.cash===null?'待补录入金':b.cash<0?'余额为负，请核对入金':undefined}/><Metric label="累计净入金" value={usd(b.deposits-b.withdrawals)}/></div>
+          <div className="review-metrics"><Metric label="现金余额" value={usd(b.cash)} note={b.cash===null?'未找到入金记录':b.cash<0?'余额为负，请核对入金':undefined}/><Metric label="累计净入金" value={usd(b.deposits-b.withdrawals)}/></div>
           <details className="account-details"><summary>资金明细</summary><div className="review-metrics">
             <Metric label="持仓成本" value={usd(b.cost)}/><Metric label="累计买入" value={usd(b.bought)}/>
-            <Metric label="净分红" value={usd(b.dividends)}/><Metric label="总费用" value={usd(b.fees)}/>
+            <Metric label="分红与调整" value={usd(b.dividends)}/><Metric label="总费用" value={usd(b.fees)}/>
           </div></details>
         </section>
         {b.positions.some(p=>p.shares>0) && <section className="card"><h2>当前持仓</h2><Positions positions={b.positions} masked={state.preferences.mask}/></section>}
       </div>
       <section className="card activity">
-        <div className="between"><h2>交易记录</h2><button className="icon-button quiet" title="导出备份" aria-label="导出备份" data-action="export" onClick={()=>onAction('export')}><Icon name="download" size={18}/></button></div>
+        <div className="between"><h2>交易记录</h2>{!managed && <button className="icon-button quiet" title="导出备份" aria-label="导出备份" data-action="export" onClick={()=>onAction('export')}><Icon name="download" size={18}/></button>}</div>
         {entries.length>0 && <div className="range-picker" role="group" aria-label="筛选记录">
-          {[['all','全部'],['trades','证券'],['cash','出入金']].map(([key,title])=><button key={key} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{title}</button>)}
+          {[['all','全部'],['trades','证券'],['cash',managed?'资金':'出入金']].map(([key,title])=><button key={key} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{title}</button>)}
         </div>}
         {rows.length ? rows.map(t=><article className="trade-row" key={t.id}>
           <div className="trade-summary">
-            <div><strong>{isCash(t.kind)?labels[t.kind]:symbolOf(t)}</strong>
+            <div><strong>{t.kind==='income'?'USD':isCash(t.kind)?labels[t.kind]:symbolOf(t)}</strong>
               {!isCash(t.kind) && <span className={`kind ${t.kind}`}>{labels[t.kind]}</span>}
             </div>
             <strong className="num">{isCash(t.kind)?`${state.preferences.mask?'':t.kind==='cash'?'+':'−'}${usd(t.price)}`:
-              t.kind==='dividend'?usd(t.price-t.fee):t.kind==='split'?`${qty(t.shares)} → ${qty(t.price)}`:`${qty(t.shares)} 股 × ${usd(t.price)}`}</strong>
+              t.kind==='income'?usd(t.price):t.kind==='dividend'?usd(t.price-t.fee):t.kind==='split'?`${qty(t.shares)} → ${qty(t.price)}`:`${qty(t.shares)} 股 × ${usd(t.price)}`}</strong>
           </div>
           <div className="trade-meta"><time dateTime={t.tradeDate??t.at}>{t.tradeDate?`${t.tradeDate} 美东`:beijingTime(t.at)}</time>
             {t.fee>0 && <span>费用 {usd(t.fee)}</span>}
-            <div className="trade-actions">
+            {!managed && <div className="trade-actions">
               <button className="icon-button" aria-label="编辑" data-action={`ledger-edit:${t.id}`} onClick={()=>onAction(`ledger-edit:${t.id}`)}><Icon name="edit" size={15}/></button>
               <button className="icon-button remove" aria-label="删除" data-action={`ledger-delete:${t.id}`} onClick={()=>onAction(`ledger-delete:${t.id}`)}><Icon name="trash" size={15}/></button>
-            </div>
+            </div>}
           </div>
           {t.note && !state.preferences.mask && <p className="small">{t.note}</p>}
         </article>) : <div className="empty"><p>{entries.length?'暂无此类记录':'还没有交易记录'}</p></div>}

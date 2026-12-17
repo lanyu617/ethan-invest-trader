@@ -1,5 +1,7 @@
 import { config } from '../../server/config.mjs';
-import { market } from '../../server/market.mjs';
+import { brokerMarket, type Source } from './broker-market';
+import { brokerPortfolio } from '../lib/broker-portfolio';
+import { cloudSchwab } from './schwab';
 import { store } from '../../server/store.mjs';
 import { alertMessage, alertSlot, isReviewSlot } from '../ai/market-alert';
 import { sameRisk } from '../ai/day-plan';
@@ -32,7 +34,8 @@ export function marketWork(owner:string,token:string|null):Work {
 // Take all values from one pass through the very same preview used on screen.
 // Capturing the quote is important at the close: the newest complete daily bar
 // may already be today's close and must not serve as its own comparison price.
-export async function scanMarket(settings:Preferences|null, source={store,market,fetch:globalThis.fetch}) {
+export async function scanMarket(settings:Preferences|null, inputs?: Source & { store:typeof store; fetch:typeof globalThis.fetch }) {
+  const source = inputs ?? { store, fetch: globalThis.fetch, ...await brokerMarket() };
   const quotes:Record<string,Market>={};
   const saved=await source.store('state_get');
   const masked=!!saved?.state?.preferences?.mask;
@@ -42,6 +45,7 @@ export async function scanMarket(settings:Preferences|null, source={store,market
       if(action!=='state_get') throw Error('Read-only scan');
       return saved;
     },
+    broker:source.broker,
     market:async args=>{
       const q=await source.market(args);
       if(args?.symbol) quotes[args.symbol]=q;
@@ -53,6 +57,7 @@ export async function scanMarket(settings:Preferences|null, source={store,market
   async function review(day:string,observations:Observation[]) {
     const result=await runAnalysis({requestId:dailyRequestId(day),mode:'short',news:true,risk},{
       store:async (action,args)=>action==='state_get'?saved:source.store(action,args),
+      broker:source.broker,
       market:async args=>{
         const quote=args?.symbol && quotes[args.symbol];
         if(!quote) throw Error('Missing scan quote');
@@ -66,7 +71,8 @@ export async function scanMarket(settings:Preferences|null, source={store,market
   async function recheck() {
     const latest=await source.store('state_get');
     const state=latest?.state?decodeState(JSON.stringify(latest.state)):freshState();
-    return {masked:!!state.preferences.mask,changed:portfolioFingerprint(state)!==data.portfolioFingerprint};
+    const updated = source.broker ? brokerPortfolio(state,await cloudSchwab().sync('auto')).state : state;
+    return {masked:!!state.preferences.mask,changed:portfolioFingerprint(updated)!==data.portfolioFingerprint};
   }
   const decision:{model?:string;reason?:string}={};
   return {data,masked,quote:quotes.TQQQ,qqq:quotes.QQQ,review,recheck,decision};

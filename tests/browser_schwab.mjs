@@ -14,7 +14,35 @@ export async function checkSchwab(page, base) {
       legs: [{ symbol: 'QQQ', action: 'BUY', quantity: 2 }] }],
     trades: [{ at: Date.now(), status: 'VALID', net: -55, legs: [{ symbol: 'TQQQ', amount: 1, price: 55 }] }],
   };
-  await page.route(url, route => route.fulfill({ json: route.request().postDataJSON().mode === 'disconnect'
+  const single = async route => {
+    const at = new Date().toISOString();
+    const history = { entries: [
+      { id:'api-fund', at, kind:'cash', price:1077.15, fee:0, shares:0, note:'' },
+      { id:'api-trade', at, kind:'buy', symbol:'TQQQ', price:50, amount:650, shares:13, fee:0, note:'' },
+    ] };
+    const prices = { TQQQ: { price:63.1, bid:63.09, ask:63.11, volume:1000, close:62, realtime:true, at } };
+    const json = route.request().postDataJSON().mode === 'quotes' ? prices :
+      { status:'connected', snapshot:{at:Date.now(), accounts:[{...account, history, mismatch:null}]} };
+    await route.fulfill({ json });
+  };
+  await page.route(url, single);
+  await page.reload();
+  await page.locator('.broker-quotes summary').click();
+  await page.locator('.broker-quotes').getByText(/63\.09/).waitFor();
+  await page.locator('.broker-status').getByText(/已对账/).waitFor();
+  await page.setViewportSize({ width:320, height:844 });
+  await page.locator('.market-card').screenshot({path:'.local-data/test-evidence/schwab-live.png'});
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
+    document.querySelector('.broker-quotes').getBoundingClientRect().width > 245));
+  await page.setViewportSize({ width:390, height:844 });
+  assert.equal(await page.locator('[data-action="manual-price"],[data-action="record-trade"],#backup-input').count(), 0);
+  await page.locator('.bottom-nav [data-action="nav-holdings"]').click();
+  assert.equal(await page.locator('.trade-row').count(), 2);
+  assert.equal(await page.locator('.trade-row button').count(), 0);
+  await page.locator('.bottom-nav [data-action="nav-settings"]').click();
+  assert.equal(await page.locator('[data-action="import"],[data-action="import-legacy"],[data-action="reset"]').count(), 0);
+  await page.unroute(url, single);
+  await page.route(url, route => route.fulfill({ json: route.request().postDataJSON().mode === 'quotes' ? {} : route.request().postDataJSON().mode === 'disconnect'
     ? { status: 'login' }
     : { status: 'connected', authorized: Date.now(), snapshot: { at: Date.now(), accounts: [
       account, { ...account, id: 'b456', cash: 32.87, positions: [], trades: [], orders: [] },

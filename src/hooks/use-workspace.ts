@@ -38,7 +38,7 @@ export function useWorkspace() {
     } catch (error) {
       if (current !== generation.current) return;
       if (error instanceof ApiError && error.status === 401) lock(error.message);
-      else setMarketError('行情暂不可用，可手动估值。');
+      else setMarketError('历史行情暂不可用，请稍后刷新。');
     } finally { if (current === generation.current) setRefreshing(false); }
   }, [lock]);
   const load = useCallback(async () => {
@@ -104,6 +104,6 @@ export function useWorkspace() {
     }
     return root;
   }, [state.valuationMarks, state.ledgerSplits, marketData]);
-  return { user, state, loading, message, saving, market, marketError, refreshing, legacyAvailable, login, logout, load, save, refreshMarket };
+  return { user, state, loading, message, saving, market, automaticMarket:marketData, marketError, refreshing, legacyAvailable, login, logout, load, save, refreshMarket };
 }
 export type WorkspaceModel = ReturnType<typeof useWorkspace>;

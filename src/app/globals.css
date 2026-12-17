@@ -433,3 +433,21 @@ input[type=datetime-local],input[type=date] { font-size:14px; text-align:left }
 @media(prefers-reduced-motion:reduce) {
   *,*::before,*::after { scroll-behavior:auto!important; transition:none!important }
 }
+.broker-status,.broker-quotes { font-size:13px; font-variant-numeric:tabular-nums; color:var(--muted) }
+.broker-status { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin:0 0 8px }
+.broker-status.warning { color:var(--amber) }
+.broker-quotes { padding:12px var(--pad); border-top:1px solid var(--line) }
+.broker-quotes summary { display:grid; grid-template-columns:1fr auto minmax(75px,auto); align-items:center; gap:8px; cursor:pointer; min-height:38px; color:var(--ink) }
+.broker-quotes summary span:last-child { text-align:right }
+.broker-quotes summary::-webkit-details-marker { display:none }
+.broker-quotes small { display:block; font-size:12px; line-height:1.7 }
+.broker-quotes details[open] { padding-bottom:8px }
+.broker-quotes summary::marker { content:'' }
+.broker-quotes summary span:first-child::after { content:' ›'; color:var(--muted) }
+.broker-quotes details[open] summary span:first-child::after { content:' ⌄' }
+@media(max-width:800px) {
+  .market-card { flex-wrap:wrap }
+  .market-card .broker-quotes,.market-card .notice { flex:0 0 100%; order:3; padding:10px 0 }
+  .market-card .ticker small { max-width:96px }
+  .market-card .quote-price { flex-shrink:0 }
+}

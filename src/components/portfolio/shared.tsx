@@ -4,7 +4,7 @@ import type { Market, value } from '../../portfolio';
 import { formatters } from '../../lib/format';
 import { Icon } from '../ui';
 
-export interface PortfolioProps { state: AppState; market: Market | null; onAction: (action: string) => void }
+export interface PortfolioProps { managed?: boolean; state: AppState; market: Market | null; onAction: (action: string) => void }
 export function LegacyNotice({ state }: { state: AppState }) {
   return state.ledger === undefined && (state.account || state.trades.length)
     ? <div className="notice">旧版记录已保留，请补录成交明细。</div> : null;
@@ -25,7 +25,7 @@ function quoteSeries(market:Market|null) {
   if (!market || !market.price || !Number.isFinite(Date.parse(market.at))) return [];
   const at=Date.parse(market.at), today=nyDay.format(at);
   // Use the last completed US session before the quote date, adjusted for subsequent splits.
-  const prior=(market.bars??[]).filter(b=>b.close>0 && Date.parse(b.at)<=at).slice(-23)
+  const prior=(market.bars ?? market.marks.map(m=>({at:m.at,close:m.price}))).filter(b=>b.close>0 && Date.parse(b.at)<=at).slice(-23)
     .filter(b=>nyDay.format(Date.parse(b.at))<today).slice(-21)
     .map(b=>b.close/market.splits.reduce((n,s)=>Date.parse(s.at)>Date.parse(b.at) && Date.parse(s.at)<=at?n*s.ratio:n,1));
   return [...prior,market.price];
@@ -36,20 +36,20 @@ function Sparkline({values}:{values:number[]}) {
   const points=values.map((v,i)=>[i*114/(values.length-1),high===low?18:3+30*(high-v)/(high-low)].join(',')).join(' ');
   return <svg className="quote-spark" viewBox="0 0 114 36" role="img" aria-label="TQQQ 近期走势"><title>TQQQ 近期走势</title><polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"/></svg>;
 }
-export function Quote({ market, masked, error, refreshing, onAction }: { market: Market | null; masked: boolean; error: string; refreshing: boolean; onAction: (action: string) => void }) {
+export function Quote({ market, masked, error, refreshing, onAction, managed }: { managed?: boolean; market: Market | null; masked: boolean; error: string; refreshing: boolean; onAction: (action: string) => void }) {
   const values=useMemo(()=>quoteSeries(market),[market]);
   const last=values.at(-1),prev=values.at(-2);
   const change=last && prev ? (last/prev-1)*100 : null;
   const manual=market?.source==='Manual quote';
   return <section className="quote-strip" aria-label="TQQQ 行情">
     <div className="ticker"><strong>TQQQ</strong><small>{last && market
-      ? (manual?'手动 ':'')+quoteTime.format(Date.parse(market.at)) : error?'暂无报价':'更新中…'}</small></div>
+      ? (manual?'手动 ':market.source.startsWith('嘉信')?market.source+' ':'公开 ')+quoteTime.format(Date.parse(market.at)) : error?'暂无报价':'更新中…'}</small></div>
     <div className="quote-price num"><strong>{formatters(masked).usd(last)}</strong>
       {change!==null && <span className={tone(change,masked)}>{signed(change,masked,true)}</span>}
     </div>
     {!masked && <Sparkline values={values}/>}
     <div className="quote-tools">
-      <button type="button" className="icon-button" title="手动估值" aria-label="手动估值" data-action="manual-price" onClick={() => onAction('manual-price')}><Icon name="edit" size={17}/></button>
+      {!managed && <button type="button" className="icon-button" title="手动估值" aria-label="手动估值" data-action="manual-price" onClick={() => onAction('manual-price')}><Icon name="edit" size={17}/></button>}
       <button type="button" className="icon-button" title="刷新行情" aria-label="刷新行情" disabled={refreshing} data-action="market-refresh" onClick={() => onAction('market-refresh')}><Icon name="refresh" size={18}/></button>
     </div>
   </section>;

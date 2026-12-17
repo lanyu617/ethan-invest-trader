@@ -4,6 +4,7 @@ import { store } from '../../server/store.mjs';
 import { brokerClient, BrokerError, type Credentials, type Snapshot, type Tokens } from './schwab-client';
 
 type Vault = {
+  archive?: {accounts: Pick<Snapshot['accounts'][number], 'id'|'history'>[]};
   auth?: { credentials: Credentials; tokens: Tokens };
   snapshot?: Snapshot;
   warning?: string;
@@ -57,9 +58,11 @@ export function schwabService(key: Buffer, rpc: Rpc, request = fetch) {
     finally { await rpc('release', lease).catch(() => {}); }
   }
 
-  const login = (credentials: Credentials, code: string) => exclusive(async (_, save) => {
+  const login = (credentials: Credentials, code: string) => exclusive(async (record, save) => {
     const tokens = await brokerClient(credentials, request).exchange({ code });
-    await save({ auth: { credentials, tokens } });
+    const prior = decode(record);
+    const accounts = (prior.snapshot ?? prior.archive)?.accounts.map(({ id, history }) => ({ id, history }));
+    await save({ auth: { credentials, tokens }, archive: accounts ? { accounts } : undefined });
   });
 
   function view(data: Vault): SchwabView {
@@ -74,7 +77,7 @@ export function schwabService(key: Buffer, rpc: Rpc, request = fetch) {
       if (!await rpc('disconnect')) throw new HttpError(409, '断开失败，请重试。');
       return { status: 'login' };
     }
-    // Browsers read the saved snapshot. Only scheduled work or an explicit refresh calls Schwab.
+    // Browsers read the saved snapshot. Only scheduled work or an explicit refresh updates the account snapshot.
     if (mode === 'auto') return view(decode(await rpc('read')));
     return exclusive(async (record, save) => {
       const data = decode(record);
@@ -86,14 +89,15 @@ export function schwabService(key: Buffer, rpc: Rpc, request = fetch) {
         await save(data); // Persist a rotated refresh token even if a subsequent GET fails.
       };
       try {
-        const due = auth.tokens.expires <= Date.now() + 90000;
+        const due = auth.tokens.expires <= Date.now() + 6 * 60000;
         if (due) await refresh();
-        try { data.snapshot = await client.snapshot(auth.tokens.access); }
+        try { data.snapshot = await client.snapshot(auth.tokens.access, data.snapshot ?? data.archive); }
         catch (error) {
           if (due || !(error instanceof BrokerError && error.kind === 'expired')) throw error;
           await refresh();
-          data.snapshot = await client.snapshot(auth.tokens.access);
+          data.snapshot = await client.snapshot(auth.tokens.access, data.snapshot ?? data.archive);
         }
+        delete data.archive;
         delete data.warning;
       } catch (error) {
         if (error instanceof HttpError) throw error;
@@ -117,5 +121,15 @@ export function schwabService(key: Buffer, rpc: Rpc, request = fetch) {
     const result = await sync('scheduled');
     return result.status === 'connected' && !result.warning ? 200 : 503;
   }
-  return { login, sync, run, ready: () => rpc('ready') };
+  async function feed() {
+    const data = decode(await rpc('read'));
+    const symbols = data.snapshot?.accounts.flatMap(a => a.positions.map(p => p.symbol)) ?? [];
+    const prices = data.auth && data.snapshot
+      ? await brokerClient(data.auth.credentials, request).quotes(data.auth.tokens.access, symbols).catch(() => ({}))
+      : {};
+    const auth = data.auth;
+    const daily = auth ? (symbol: string) => brokerClient(auth.credentials, request).daily(auth.tokens.access, symbol) : null;
+    return { view: view(data), prices, daily };
+  }
+  return { login, sync, run, feed, ready: () => rpc('ready') };
 }

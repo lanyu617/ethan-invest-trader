@@ -92,7 +92,7 @@ export function DayPlanCard({desk,masked,fingerprint,risk,previewId}:{
         <OrderGroup title="限价买入" rows={pending.filter(o=>!o.review&&o.side==='buy')} desk={desk} locked={stale}/>
         <OrderGroup title="本机标记" rows={tracked.map(t=>t.order)} desk={desk} locked={false}/>
         {!desk.superseded && !pending.length && !tracked.length && !plan.reason && <p className={styles.note}>当前没有待挂委托。</p>}
-        {tracked.some(t=>t.mark==='filled'||t.mark==='partial') && <p className={styles.note}>成交后请用「记一笔」录入实际价格、股数和档位。</p>}
+        {tracked.some(t=>t.mark==='filled'||t.mark==='partial') && <p className={styles.note}>请等待嘉信同步，并在「成交」页核对实际价格和股数。</p>}
       </>}
     </>}
     {!masked && desk.recent.length>0 && <details className={styles.fold}>

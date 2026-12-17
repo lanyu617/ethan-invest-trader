@@ -15,14 +15,14 @@ const credentials = { id: 'test-client', secret: 'test-secret' };
 const owner = randomBytes(32).toString('hex');
 const number = '9876543201';
 const hash = 'private-hash';
-const time = '2026-12-14T14:00:00+0000';
+const time = new Date(Date.now()-86400000).toISOString();
 function fixture() {
   const data = {
     '/accountNumbers': [{ accountNumber: number, hashValue: hash }],
     '': [{ securitiesAccount: { type: 'CASH', accountNumber: number, currentBalances: {
       liquidationValue: 1500, cashBalance: 500, cashAvailableForTrading: 475,
     }, positions: [{ instrument: { symbol: 'TQQQ' }, longQuantity: 10, shortQuantity: 0, averagePrice: 89, marketValue: 1000 }] } }],
-    '/private-hash/transactions': [{ time, status: 'VALID', type: 'TRADE', netAmount: 200.12, transferItems: [
+    '/private-hash/transactions': [{ activityId: 100, time, status: 'VALID', type: 'TRADE', netAmount: 200.12, transferItems: [
       { instrument: { assetType: 'CURRENCY', symbol: 'CURRENCY_USD' }, feeType: 'COMMISSION', amount: 0 },
       { instrument: { symbol: 'TQQQ', assetType: 'EQUITY' }, amount: -2, price: 100.06 },
     ] }],
@@ -126,7 +126,9 @@ test('saves only encrypted cloud data, excludes secrets, handles nested orders, 
   assert.equal(calls.length, 5);
   assert.ok(calls.every(c => c.url.origin === 'https://api.schwabapi.com' && c.redirect === 'error'
     && (c.url.pathname === '/v1/oauth/token' ? c.method === 'POST' : c.method === 'GET')));
-  assert.equal(calls.find(c => c.url.pathname.endsWith('transactions')).url.searchParams.get('types'), 'TRADE');
+  const query = calls.find(c => c.url.pathname.endsWith('transactions')).url.searchParams;
+  for (const type of ['TRADE', 'DIVIDEND_OR_INTEREST', 'WIRE_IN', 'JOURNAL']) assert.ok(query.get('types').split(',').includes(type));
+  assert.equal(Date.parse(query.get('endDate')) - Date.parse(query.get('startDate')), 360*86400000);
   assert.deepEqual(await service.sync('auto'), view);
   assert.equal(calls.length, 5);
   const raw = Buffer.from(db.sealed, 'base64');

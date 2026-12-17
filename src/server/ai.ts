@@ -1,6 +1,7 @@
 import { session } from '../../server/auth.mjs';
 import { store } from '../../server/store.mjs';
-import { market } from '../../server/market.mjs';
+import { brokerMarket, type Source as MarketInputs } from './broker-market';
+import { brokerPortfolio } from '../lib/broker-portfolio';
 import { HttpError } from '../../server/config.mjs';
 import { decodeState, freshState } from '../core';
 import { value, isCash, symbolOf, type Market } from '../portfolio';
@@ -93,13 +94,16 @@ async function aiStore(action: string, args = {}) {
 }
 
 // Dependencies are injectable for paid-API-free tests; no configurable API host.
-export async function runAnalysis(request: AnalysisRequest, deps = { store: aiStore, market, fetch: globalThis.fetch },
+export async function runAnalysis(request: AnalysisRequest, dependencies?: MarketInputs & { store: typeof aiStore; fetch: typeof globalThis.fetch },
   observations?: {at:string;price:number}[]) {
   const key = request.preview ? null : getKey();
+  const deps = dependencies ?? { store: aiStore, fetch: globalThis.fetch, ...await brokerMarket() };
   const saved = await deps.store('state_get');
-  const state = saved?.state ? decodeState(JSON.stringify(saved.state)) : freshState();
+  const original = saved?.state ? decodeState(JSON.stringify(saved.state)) : freshState();
+  const broker = deps.broker ? brokerPortfolio(original, deps.broker) : null;
+  const state = broker?.state ?? original;
   const entries = state.ledger ?? [];
-  const symbols = [...new Set(['TQQQ', 'QQQ', 'SPY', ...entries.filter(e => !isCash(e.kind)).map(symbolOf)])];
+  const symbols = [...new Set(['TQQQ', 'QQQ', 'SPY', ...entries.filter(e => !isCash(e.kind) && e.kind !== 'income').map(symbolOf)])];
   if (symbols.length > 23) throw new HttpError(400, '证券数量过多。');
   const results = await Promise.allSettled(symbols.map(symbol => deps.market({ symbol, force:!!request.risk.research })));
   const quotes: Record<string, Market> = {}; const limitations: string[] = [];
@@ -110,18 +114,42 @@ export async function runAnalysis(request: AnalysisRequest, deps = { store: aiSt
   const portfolio = value(entries, root, null, now);
   const target = portfolio.positions.find(p => p.symbol === 'TQQQ');
   const staleHolding = portfolio.positions.some(p => p.shares > 0 && (!quotes[p.symbol] || Date.now() - Date.parse(quotes[p.symbol].at) > 4 * 86400000));
-  const snapshot = { cash: portfolio.cash, assets: portfolio.totalAssets, maxAdditionalBuy: 0,
+  const reasons: string[] = [];
+  if (broker) {
+    if (broker.block) reasons.push(broker.block);
+    const required = new Set(['TQQQ', 'QQQ', ...portfolio.positions.filter(p => p.shares > 0).map(p => p.symbol)]);
+    for (const symbol of required) {
+      const quote = quotes[symbol];
+      if (quote?.source !== '嘉信实时' || now - Date.parse(quote.at) > 120000)
+        reasons.push(symbol + ' 缺少新鲜嘉信实时报价');
+    }
+  }
+  if (broker && !request.preview && (broker.reason || (!request.risk.research && reasons.length)))
+    throw new HttpError(409, reasons[0] || '等待嘉信同步');
+  const assets = broker ? broker.account?.liquidation ?? null : portfolio.totalAssets;
+  const cash = broker ? broker.account?.cash ?? null : portfolio.cash;
+  const spendable = broker ? broker.available : cash;
+  const snapshot = { cash, assets, maxAdditionalBuy: 0,
+    ...(broker ? { availableCash: spendable, openOrders: broker.account?.orders.length ?? 0 } : {}),
     positions: portfolio.positions.filter(p => p.shares > 0).map(p => ({ symbol: p.symbol, shares: p.shares, average: p.average, unrealized: p.unrealized })) };
   const metrics = Object.fromEntries(Object.entries(quotes).map(([s, q]) => {
     const m = indicators(q,now);
     return [s, { price: q.price, quoteAt: q.at, ...m, recentCloses: m.recentCloses.slice(['TQQQ', 'QQQ'].includes(s) ? -30 : -5) }];
   }));
   const lots = lotBook(entries,quotes.TQQQ,now);
-  const base=riskPlan({cash:portfolio.cash,assets:portfolio.totalAssets,positions:snapshot.positions,quotes,risk:request.risk,lots},now);
+  const base=riskPlan({cash:spendable,assets,positions:snapshot.positions,quotes,risk:request.risk,lots},now);
+  if (reasons.length) {
+    base.tradeDataReady = false;
+    base.action = 'observe';
+    base.maxAmount = base.maxShares = 0;
+    base.reasons.unshift(...reasons);
+  }
   const research=request.risk.research ? researchPlan({book:researchBook(entries,quotes.TQQQ,now),base,
-    risk:request.risk,assets:portfolio.totalAssets,cash:portfolio.cash,average:target?.average??null,held:target?.shares??0,quotes},now):undefined;
+    risk:request.risk,assets,cash,availableCash:spendable,average:target?.average??null,held:target?.shares??0,quotes},now):undefined;
+  if (broker && research) research.notes.push('嘉信现金和可用资金取较低值，不使用融资额度。未完成订单 ' + (broker.account?.orders.length ?? 0) + ' 笔。');
   const plan=research?attachResearch(base,research):base;
   let expiry = now + (plan.marketStatus === 'regular' ? 15 * 60000 : 12 * 3600000);
+  if (deps.broker?.snapshot && plan.tradeDataReady) expiry = Math.min(expiry, deps.broker.snapshot.at + 12 * 60000);
   if (plan.tradeDataReady && root.session) {
     const requiredSymbols = ['TQQQ', 'QQQ', ...snapshot.positions.map(p => p.symbol)];
     expiry = Math.min(expiry, Date.parse(root.session.end), ...requiredSymbols.map(s => Date.parse(quotes[s].at) + 20 * 60000));
@@ -134,16 +162,16 @@ export async function runAnalysis(request: AnalysisRequest, deps = { store: aiSt
   // Only the scheduled server entry point supplies observations. Never trust
   // client-provided prices, and never treat sampled quotes as complete bars.
   if (observations && (!research || research.status==='blocked' || expiry<=now)) throw new HttpError(409,'行情已过期。');
-  const trading=tradingContext({cash:portfolio.cash,assets:portfolio.totalAssets,heldShares:target?.shares??0,quote:quotes.TQQQ,risk:request.risk,plan,lots,research},now);
+  const trading=tradingContext({cash:spendable,assets,heldShares:target?.shares??0,quote:quotes.TQQQ,risk:request.risk,plan,lots,research},now);
   snapshot.maxAdditionalBuy=plan.maxAmount;
   const evidenceSources:NonNullable<AnalysisReport['evidenceSources']>=[{id:'ACCOUNT',title:'账户与风险测算',at:new Date().toISOString()},...Object.entries(quotes).flatMap(([symbol,q])=>[
-    {id:`${symbol}_QUOTE`,title:`${symbol} 最新报价`,at:q.at,url:`https://finance.yahoo.com/quote/${encodeURIComponent(symbol)}/`},
-    {id:`${symbol}_DAILY`,title:`${symbol} 完整日线与指标`,at:indicators(q).asOf??q.at,url:`https://finance.yahoo.com/quote/${encodeURIComponent(symbol)}/history/`}
+    {id:`${symbol}_QUOTE`,title:`${symbol} 最新报价 · ${q.source ?? '公开行情'}`,at:q.at,url:q.source?.startsWith('嘉信')?'https://www.schwab.com/':`https://finance.yahoo.com/quote/${encodeURIComponent(symbol)}/`},
+    {id:`${symbol}_DAILY`,title:`${symbol} 完整日线与指标`,at:indicators(q).asOf??q.at,url:q.dailySource?'https://www.schwab.com/':`https://finance.yahoo.com/quote/${encodeURIComponent(symbol)}/history/`}
   ])];
   observations?.forEach(({at,price},i)=>evidenceSources.push({
     id:'TQQQ_SAMPLE_'+(i+1),title:'TQQQ 盘中抽样报价 $'+price.toFixed(2),at
   }));
-  limitations.push('公开行情可能延迟；指标采用拆股调整后的日线收盘价，不含分红。', '未接入盘中 OHLCV；没有执行策略回测，不提供预测收益或胜率。');
+  limitations.push(broker ? '嘉信账户为定时快照，报价按成交时间标记。日线指标已调整拆股，不含分红。' : '公开行情可能延迟。指标采用拆股调整后的日线收盘价，不含分红。', '未接入盘中 OHLCV；没有执行策略回测，不提供预测收益或胜率。');
   for (const [s, q] of Object.entries(quotes)) if (Date.now() - Date.parse(q.at) > 86400000) limitations.push(`${s} 报价超过 24 小时（休市期间可能正常），操作前核对券商报价。`);
   if (portfolio.cash === null) limitations.push('现金记录不完整，买入预算按 0 处理。');
   if (staleHolding) limitations.push('部分持仓报价缺失或超过 4 天，买入预算按 0 处理。');

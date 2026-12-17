@@ -1,10 +1,10 @@
-export interface Entry {id:string;kind:'buy'|'sell'|'dividend'|'split'|'cash'|'cash-out';at:string;price:number;shares:number;fee:number;note:string;symbol?:string;amount?:number;tradeDate?:string;datePrecision?:'day'}
+export interface Entry {id:string;kind:'buy'|'sell'|'dividend'|'split'|'cash'|'cash-out'|'income';at:string;price:number;shares:number;fee:number;note:string;symbol?:string;amount?:number;tradeDate?:string;datePrecision?:'day'}
 export const isCash = (kind: Entry['kind']) => kind === 'cash' || kind === 'cash-out';
 export const symbolOf = (entry: Entry) => entry.symbol ?? 'TQQQ';
 export const validSymbol = (symbol: unknown): symbol is string => typeof symbol==='string'&&/^[A-Z][A-Z0-9.-]{0,9}$/.test(symbol);
 export interface Mark {at:string;price:number;symbol?:string}
 export interface Bar {at:string;open:number;high:number;low:number;close:number;volume:number}
-export interface Market {price:number;at:string;source:string;marks:Mark[];splits:{at:string;ratio:number;symbol?:string}[];assets?:Record<string,Market>;bars?:Bar[];session?:{start:string;end:string};fetchedAt?:string}
+export interface Market {dailySource?:'Schwab';price:number;at:string;source:string;marks:Mark[];splits:{at:string;ratio:number;symbol?:string}[];assets?:Record<string,Market>;bars?:Bar[];session?:{start:string;end:string};fetchedAt?:string}
 export const beijingDay=(at:string)=>new Date(Date.parse(at)+28800000).toISOString().slice(0,10);
 export function validateEntries(input:unknown):Entry[]{
  if(!Array.isArray(input)||input.length>10000)throw Error('成交记录最多 10,000 条。');
@@ -40,6 +40,7 @@ function singleBook(entries:Entry[],market?:Market|null,until=Infinity,sales?:Sa
    realized+=proceeds-removed;sold+=proceeds;cost-=removed;shares-=t.shares;fees+=t.fee;
    if(Math.abs(shares)<1e-7){shares=0;cost=0;}
   }
+  else if(t.kind==='income')dividends+=t.price;
   else if(t.kind==='dividend'){dividends+=t.price-t.fee;fees+=t.fee;}
   else if(t.kind==='cash'){deposits+=t.price;cashRecorded=true;}
   else if(t.kind==='cash-out'){withdrawals+=t.price;cashRecorded=true;}
@@ -63,11 +64,11 @@ export function marketFor(market:Market|null|undefined,symbol:string):Market|nul
 }
 function groups(entries:Entry[]){
  const result=new Map<string,Entry[]>();
- for(const entry of entries){if(isCash(entry.kind))continue;const symbol=symbolOf(entry);const list=result.get(symbol)??[];list.push(entry);result.set(symbol,list);}
+ for(const entry of entries){if(isCash(entry.kind)||entry.kind==='income')continue;const symbol=symbolOf(entry);const list=result.get(symbol)??[];list.push(entry);result.set(symbol,list);}
  return [...result];
 }
 export function book(entries:Entry[],market?:Market|null,until=Infinity){
- const base=singleBook(entries.filter(e=>isCash(e.kind)),null,until);
+ const base=singleBook(entries.filter(e=>isCash(e.kind)||e.kind==='income'),null,until);
  const positions=groups(entries).map(([symbol,rows])=>({symbol,...singleBook(rows,marketFor(market,symbol),until)}));
  for(const p of positions)for(const key of ['shares','cost','realized','bought','fees','dividends','sold'] as const)base[key]+=p[key];
  base.average=positions.length===1?positions[0].average:null;

@@ -5,7 +5,7 @@ import { PushSettings } from './push-settings';
 import { SchwabPanel } from './schwab-panel';
 import type { useSchwab } from '../hooks/use-schwab';
 
-export function Settings({model,onAction,schwab}:{model:WorkspaceModel;onAction:(action:string)=>void;schwab:ReturnType<typeof useSchwab>}) {
+export function Settings({model,onAction,schwab,managed}:{managed?:boolean;model:WorkspaceModel;onAction:(action:string)=>void;schwab:ReturnType<typeof useSchwab>}) {
   const row=(title:string,action:string,subtitle?:string)=>
     <button className="setting-row" data-action={action} onClick={()=>onAction(action)}>
       <span>{title}</span>{subtitle && <small>{subtitle}</small>}<Icon name="chevron" size={16}/>
@@ -31,12 +31,12 @@ export function Settings({model,onAction,schwab}:{model:WorkspaceModel;onAction:
         <PushSettings/>
         <section className="card">
           <h2>数据管理</h2>
-          {model.legacyAvailable && row('导入旧版记录','import-legacy')}
+          {!managed && model.legacyAvailable && row('导入旧版记录','import-legacy')}
           {row('从云端重新载入','reload-cloud')}
-          {row('导出备份','export')}
-          {row('恢复备份','import')}
+          {row(managed?'导出原账本备份':'导出备份','export')}
+          {!managed && row('恢复备份','import')}
           {row('数据与隐私','privacy')}
-          {row('清空我的记录','reset')}
+          {!managed && row('清空我的记录','reset')}
         </section>
       </div>
     </div>
