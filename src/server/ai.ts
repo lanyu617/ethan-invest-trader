@@ -154,7 +154,7 @@ export async function runAnalysis(request: AnalysisRequest, dependencies?: Marke
     const requiredSymbols = ['TQQQ', 'QQQ', ...snapshot.positions.map(p => p.symbol)];
     expiry = Math.min(expiry, Date.parse(root.session.end), ...requiredSymbols.map(s => Date.parse(quotes[s].at) + 20 * 60000));
   }
-  const identity={id:request.requestId,portfolioFingerprint:portfolioFingerprint(state),quoteAt:root.at,expiresAt:new Date(expiry).toISOString()};
+  const identity={...(broker ? {dataSource:'schwab' as const} : {}),id:request.requestId,portfolioFingerprint:portfolioFingerprint(state),quoteAt:root.at,expiresAt:new Date(expiry).toISOString()};
   if (request.preview) {
     if (!research) throw new HttpError(400,'请使用双仓试算。');
     return {...identity,research,dayPlan:createDayPlan(now,identity,research,request.risk)};
@@ -171,7 +171,7 @@ export async function runAnalysis(request: AnalysisRequest, dependencies?: Marke
   observations?.forEach(({at,price},i)=>evidenceSources.push({
     id:'TQQQ_SAMPLE_'+(i+1),title:'TQQQ 盘中抽样报价 $'+price.toFixed(2),at
   }));
-  limitations.push(broker ? '嘉信账户为定时快照，报价按成交时间标记。日线指标已调整拆股，不含分红。' : '公开行情可能延迟。指标采用拆股调整后的日线收盘价，不含分红。', '未接入盘中 OHLCV；没有执行策略回测，不提供预测收益或胜率。');
+  limitations.push(broker ? '嘉信账户为定时快照，报价按成交时间标记。日线取自嘉信，不含分红。' : '公开行情可能延迟。指标采用拆股调整后的日线收盘价，不含分红。', '未接入盘中 OHLCV；没有执行策略回测，不提供预测收益或胜率。');
   for (const [s, q] of Object.entries(quotes)) if (Date.now() - Date.parse(q.at) > 86400000) limitations.push(`${s} 报价超过 24 小时（休市期间可能正常），操作前核对券商报价。`);
   if (portfolio.cash === null) limitations.push('现金记录不完整，买入预算按 0 处理。');
   if (staleHolding) limitations.push('部分持仓报价缺失或超过 4 天，买入预算按 0 处理。');

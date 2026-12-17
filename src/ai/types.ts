@@ -24,6 +24,7 @@ export interface AnalysisContent {
 }
 export interface Source { title: string; url: string }
 export interface AnalysisReport {
+  dataSource?: 'schwab';
   dayPlan?: import('./day-plan').DayPlan;
   research?: import('./research-plan').ResearchPlan;
   searches?: number;

@@ -17,8 +17,25 @@ function read(key:string):Checklist|null {
   return value?.plan?.day && Array.isArray(value.plan.orders) && value.plan.risk && value.marked ? value : null;
 }
 
+// Retain user limits separately when discarding pre-Schwab prices and orders.
+export function retireLegacyPlan(owner:string) {
+  const key = storageKey(owner);
+  if (localStorage.getItem(key) === null) return;
+  let prior: Checklist | null = null;
+  try { prior = read(key); } catch { /* Discard unreadable legacy data. */ }
+  if (prior?.plan.dataSource === 'schwab') return;
+  if (prior?.plan.risk) {
+    const { maxPositionPct, maxLossPct, reserveCash } = prior.plan.risk;
+    localStorage.setItem(key+':risk',JSON.stringify({maxPositionPct,maxLossPct,reserveCash}));
+  }
+  localStorage.removeItem(key);
+  localStorage.removeItem(key+':cleared');
+  localStorage.removeItem('ethan-cleared-review:'+owner);
+}
+
 export function savedDayRisk(owner:string) {
-  try { return read(storageKey(owner))?.plan.risk??DEFAULT_RISK_SETTINGS; }
+  try { const key=storageKey(owner);
+    return read(key)?.plan.risk ?? JSON.parse(localStorage.getItem(key+':risk') ?? 'null') ?? DEFAULT_RISK_SETTINGS; }
   catch { return DEFAULT_RISK_SETTINGS; }
 }
 

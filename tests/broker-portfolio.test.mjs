@@ -4,6 +4,9 @@ import { activityBook, reconcile } from '../src/server/schwab-history.ts';
 import { brokerClient } from '../src/server/schwab-client.ts';
 import { brokerPortfolio, withQuote, applyPrices } from '../src/lib/broker-portfolio.ts';
 import { portfolioFingerprint } from '../src/ai/types.ts';
+import { cloudSettings } from '../src/server/endpoints.ts';
+import { schwabSource } from '../src/server/broker-market.ts';
+import { freshState } from '../src/core.ts';
 import { book } from '../src/portfolio.ts';
 
 const day = '2025-12-15', time = day+'T16:00:00Z', now = Date.parse(time);
@@ -80,4 +83,23 @@ test('broker quotes and complete daily candles use only GET, omit bad ticks and 
   assert.equal(q.MSFT.realtime,false);
   assert.equal(q.QQQ,undefined);
   assert.equal((await client.daily('fake','TQQQ')).length,1);
+});
+
+test('cloud state only holds the user settings and note even on old client writes',()=>{
+  const state={...freshState(),reviewNote:'keep',preferences:{mask:true,quiet:false}};
+  const old={...state,ledger:rows,ledgerSplits:[{}],valuationMarks:[{}],trades:[{}],events:[{}],account:{},mode:'demo'};
+  assert.deepEqual(cloudSettings(old),state);
+});
+
+test('cloud pricing never substitutes public history or a legacy quote',async()=>{
+  const prices={TQQQ:{price:65,realtime:true,at:time}};
+  const candle={close:54,at:time};
+  const source=schwabSource({view:{status:'connected'},prices,daily:async()=>[candle]});
+  const q=await source.market({symbol:'TQQQ'});
+  assert.equal(q.price,65);
+  assert.deepEqual(q.marks,[{at:time,price:54}]);
+  assert.equal(q.dailySource,'Schwab');
+  await assert.rejects(source.market({symbol:'QQQ'}));
+  const failed=schwabSource({view:{status:'connected'},prices,daily:async()=>{throw Error('offline');}});
+  assert.deepEqual((await failed.market({symbol:'TQQQ'})).marks,[]);
 });

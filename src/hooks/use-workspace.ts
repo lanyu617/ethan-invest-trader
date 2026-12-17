@@ -2,10 +2,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { decodeState, freshState, type AppState } from '../core';
 import type { Market } from '../portfolio';
+import { retireLegacyPlan } from './use-day-plan';
 import { api, ApiError } from '../lib/client-api';
 
 export interface Session { username: string; expiresAt: number }
-interface Saved { state: AppState | null; version: number }
+interface Saved { brokerOnly?: boolean; state: AppState | null; version: number }
 export const LEGACY_KEY = 'ethan-invest-trader.local.v1';
 
 export function useWorkspace() {
@@ -17,6 +18,7 @@ export function useWorkspace() {
   const [marketData, setMarketData] = useState<Market | null>(null);
   const [marketError, setMarketError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [brokerOnly, setBrokerOnly] = useState(false);
   const [legacyAvailable, setLegacyAvailable] = useState(false);
   const snapshot = useRef({ state, version: 0, user });
   const generation = useRef(0);
@@ -49,7 +51,16 @@ export function useWorkspace() {
       const next = saved.state ? decodeState(JSON.stringify(saved.state)) : freshState();
       snapshot.current = { state: next, version: saved.version, user: session };
       setState(next); setUser(session); setMessage('');
-      try { setLegacyAvailable(!!localStorage.getItem(LEGACY_KEY)); } catch { setLegacyAvailable(false); }
+      setBrokerOnly(!!saved.brokerOnly);
+      if (saved.brokerOnly) {
+        try {
+          localStorage.removeItem(LEGACY_KEY);
+          retireLegacyPlan(session.username);
+        } catch { /* Browser storage is unavailable. */ }
+        setLegacyAvailable(false);
+      } else {
+        try { setLegacyAvailable(!!localStorage.getItem(LEGACY_KEY)); } catch { setLegacyAvailable(false); }
+      }
       void refreshMarket();
     } catch (error) {
       if (current === generation.current) lock(error instanceof ApiError ? (error.message === '请登录。' ? '' : error.message) : '无法连接服务，请联网后重试。');
@@ -81,7 +92,7 @@ export function useWorkspace() {
     try {
       const next = typeof update === 'function' ? structuredClone(snapshot.current.state) : structuredClone(update);
       if (typeof update === 'function') update(next);
-      if (marketRef.current) { const q=marketRef.current; const refreshed=new Set(['TQQQ',...Object.keys(q.assets??{})]); next.ledgerSplits=[...(next.ledgerSplits??[]).filter(s=>!refreshed.has(s.symbol??'TQQQ')),...q.splits,...Object.entries(q.assets??{}).flatMap(([symbol,m])=>m.splits.map(s=>({...s,symbol})))]; }
+      if (!brokerOnly && marketRef.current) { const q=marketRef.current; const refreshed=new Set(['TQQQ',...Object.keys(q.assets??{})]); next.ledgerSplits=[...(next.ledgerSplits??[]).filter(s=>!refreshed.has(s.symbol??'TQQQ')),...q.splits,...Object.entries(q.assets??{}).flatMap(([symbol,m])=>m.splits.map(s=>({...s,symbol})))]; }
       const valid = decodeState(JSON.stringify(next));
       const saved = await api<Saved>('state', 'PUT', { state: valid, version: snapshot.current.version });
       if (current !== generation.current) throw new Error('会话已改变，请重新登录。');
@@ -104,6 +115,6 @@ export function useWorkspace() {
     }
     return root;
   }, [state.valuationMarks, state.ledgerSplits, marketData]);
-  return { user, state, loading, message, saving, market, automaticMarket:marketData, marketError, refreshing, legacyAvailable, login, logout, load, save, refreshMarket };
+  return { user, state, brokerOnly, loading, message, saving, market, automaticMarket:marketData, marketError, refreshing, legacyAvailable, login, logout, load, save, refreshMarket };
 }
 export type WorkspaceModel = ReturnType<typeof useWorkspace>;

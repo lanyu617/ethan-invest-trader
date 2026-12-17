@@ -123,7 +123,10 @@ export function schwabService(key: Buffer, rpc: Rpc, request = fetch) {
   }
   async function feed() {
     const data = decode(await rpc('read'));
-    const symbols = data.snapshot?.accounts.flatMap(a => a.positions.map(p => p.symbol)) ?? [];
+    const symbols = data.snapshot?.accounts.flatMap(a => [
+      ...a.positions.map(p => p.symbol),
+      ...(a.history?.entries.flatMap(e => e.symbol ? [e.symbol] : []) ?? []),
+    ]) ?? [];
     const prices = data.auth && data.snapshot
       ? await brokerClient(data.auth.credentials, request).quotes(data.auth.tokens.access, symbols).catch(() => ({}))
       : {};

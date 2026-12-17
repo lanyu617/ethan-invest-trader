@@ -443,6 +443,7 @@ export function StrategyPerformance() {
         <Icon name="refresh" size={15}/>{error?'重试':'刷新'}
       </button>
     </div>
+    <p className={css.meta}>独立模拟实验使用嘉信行情和 Yahoo Finance 分钟线、衍生品报价。模拟交易和盈亏不计入嘉信账户。</p>
     {error && <p className="notice" role="alert">暂时无法更新策略表现。</p>}
     {!data && busy && <p role="status">正在读取模拟记录…</p>}
     {data && <div className={css.groups} role="group" aria-label="模拟账户分组">

@@ -3,7 +3,7 @@ import { store } from '../../server/store.mjs';
 import { brokerMarket } from './broker-market';
 import type { Market } from '../portfolio';
 import { HttpError } from '../../server/config.mjs';
-import { decodeState, freshState } from '../core';
+import { decodeState, freshState, type AppState } from '../core';
 import { validSymbol, symbolOf, isCash, type Entry } from '../portfolio';
 import { body, endpoint, sameOrigin } from './http';
 const cookieRequest = (request: Request) => ({ headers: { cookie: request.headers.get('cookie') || '' } });
@@ -19,20 +19,23 @@ export const authEndpoint = endpoint(async (request, headers) => {
   if (request.method === 'DELETE') { sameOrigin(request); await logout(cookieRequest(request), cookieResponse(headers)); return { ok: true }; }
   headers.set('Allow', 'GET, POST, DELETE'); throw new HttpError(405, '不支持此操作。');
 });
+// Allowlist the only fields used across sessions in the connected workspace.
+export function cloudSettings(state: AppState) {
+  return { ...freshState(), preferences: state.preferences, reviewNote: state.reviewNote, strategy: state.strategy };
+}
 export const stateEndpoint = endpoint(async (request, headers) => {
   await session(cookieRequest(request));
-  if (request.method === 'GET') return store('state_get');
+  if (request.method === 'GET') {
+    const saved = await store('state_get');
+    if (!process.env.SUPABASE_URL) return saved;
+    return { version:saved.version, brokerOnly:true, state:cloudSettings(saved.state ?? freshState()) };
+  }
   if (request.method === 'PUT') {
     sameOrigin(request);
     const data = await body(request) as { version?: unknown; state?: unknown } | null;
     if (!data || typeof data.version !== 'number' || !Number.isSafeInteger(data.version) || data.version < 0) throw new HttpError(400, '记录版本无效。');
     let state; try { state = decodeState(JSON.stringify(data.state)); } catch { throw new HttpError(400, '记录格式无效。'); }
-    if (process.env.SUPABASE_URL) {
-      const current = await store('state_get');
-      const original = current?.state ? decodeState(JSON.stringify(current.state)) : freshState();
-      // Keep the original financial records intact, including writes from older app versions.
-      state = { ...original, preferences: state.preferences, reviewNote: state.reviewNote, strategy: state.strategy };
-    }
+    if (process.env.SUPABASE_URL) state = cloudSettings(state);
     const result = await store('state_save', { expected_version: data.version, new_state: state });
     if (!result) throw new HttpError(409, '其他窗口已更新记录，请重新载入后再操作。');
     return result;

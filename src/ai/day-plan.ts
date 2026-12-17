@@ -3,7 +3,7 @@ import { tradingSession } from './market-session';
 import type { ResearchPlan } from './research-plan';
 import type { RiskSettings, StrategyAdvice } from './types';
 
-type Identity = { id:string; portfolioFingerprint:string; quoteAt:string; expiresAt:string };
+type Identity = { dataSource?:'schwab'; id:string; portfolioFingerprint:string; quoteAt:string; expiresAt:string };
 export interface DayPlan extends Identity {
   day:string; asOf:string; risk:RiskSettings; quote:number|null;
   verdict?:StrategyAdvice['verdict'];

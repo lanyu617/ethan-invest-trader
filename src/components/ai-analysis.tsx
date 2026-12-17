@@ -197,7 +197,7 @@ function ReportBody({ report, stale, legacy }: { report:AnalysisReport; stale:bo
   </article>;
 }
 
-export function AiAnalysis({ state, owner, active }: { state: AppState; owner: string; active:boolean }) {
+export function AiAnalysis({ state, owner, active, brokerOnly }: { brokerOnly:boolean; state: AppState; owner: string; active:boolean }) {
   const [performance,setPerformance]=useState(false);
   useEffect(()=>{
     if(!active) { setPerformance(false); return; }
@@ -248,13 +248,13 @@ export function AiAnalysis({ state, owner, active }: { state: AppState; owner: s
   };
   useEffect(() => {
     alive.current = true; void refresh();
-    void localReports(owner).then(rows => { if (alive.current) setReports(rows); })
+    void localReports(owner, brokerOnly).then(rows => { if (alive.current) setReports(rows); })
       .catch(e => { if (alive.current) setNotice(errorMessage(e)); })
       .finally(()=>{if(alive.current) setHistoryReady(true);});
     return () => { alive.current = false; };
     // The private workspace remounts after logout; reports are never read before login.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [owner]);
+  }, [owner, brokerOnly]);
   useEffect(()=>{
     const review=desk.review;
     if(!historyReady || masked || !review || imported.current===review.id) return;

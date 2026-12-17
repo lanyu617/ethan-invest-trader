@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { market } from '../../server/market.mjs';
+import { brokerMarket } from './broker-market';
 import { store } from '../../server/store.mjs';
 import type { Market } from '../portfolio';
 
@@ -29,7 +29,7 @@ export function createScheduledCheck(dependencies: Dependencies) {
   return async (request: Request, slot: string) => {
     if (!authorized(request, dependencies.secret())) return response({ error: 'Unauthorized' }, 401);
     if (!slots.has(slot)) return response({ error: 'Unknown schedule' }, 404);
-    // Both checks run independently: a Yahoo outage must not prevent a database query.
+    // Both checks run independently: a quote outage must not prevent a database query.
     const [database, quote] = await Promise.allSettled([dependencies.readDatabase(), dependencies.fetchMarket()]);
     const saved = database.status === 'fulfilled' ? database.value as { state?: unknown; version?: unknown } | null : null;
     const databaseOk = !!saved && typeof saved.version === 'number' && Number.isSafeInteger(saved.version) && saved.version >= 0 && saved.state != null;
@@ -51,7 +51,7 @@ export const scheduledCheck = createScheduledCheck({
     if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) throw new Error('Cloud database not configured');
     return store('state_get');
   },
-  fetchMarket: () => market({ force: true }),
+  fetchMarket: async () => (await brokerMarket()).market({ symbol:'TQQQ', force:true }),
   now: () => new Date(),
   log: report => console.info(JSON.stringify(report)),
 });

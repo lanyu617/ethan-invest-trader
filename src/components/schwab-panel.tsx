@@ -17,7 +17,7 @@ export function SchwabPanel({ connection, masked }: { connection: ReturnType<typ
   const price = (n: number | null) => masked || n == null ? usd(n) : '$' + n.toLocaleString('en-US', { maximumFractionDigits: 6 });
   return <section className={'card ' + styles.panel} aria-label="嘉信账户">
     <div className={styles.line}><h2>嘉信账户</h2><span className={styles.badge}>云端只读</span></div>
-    <p>总览和分析使用对账后的嘉信数据，保留原账本。应用不发送交易指令。</p>
+    <p>总览、成交和收益仅使用嘉信账户与行情数据。应用不发送交易指令。</p>
     {view.status === 'setup' && !view.warning && <p>请先配置 Supabase 并启用嘉信云端任务。</p>}
     {view.status === 'login' && <p>请在本机项目目录运行 <code>npm run schwab:login</code>，完成授权后点击同步。</p>}
     {view.warning && <p role="alert">{view.warning}{snapshot && ' 以下为上次成功同步的数据。'}</p>}

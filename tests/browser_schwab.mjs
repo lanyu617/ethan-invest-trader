@@ -25,6 +25,22 @@ export async function checkSchwab(page, base) {
       { status:'connected', snapshot:{at:Date.now(), accounts:[{...account, history, mismatch:null}]} };
     await route.fulfill({ json });
   };
+  const stateUrl=base+'/api/state';
+  await page.route(stateUrl, route => route.fulfill({json:{...before,brokerOnly:true}}));
+  await page.evaluate(async () => {
+    localStorage.setItem('ethan-invest-trader.local.v1','legacy');
+    localStorage.setItem('ethan-day-v1:test-owner',JSON.stringify({plan:{day:'2020-01-02',risk:{maxPositionPct:75,maxLossPct:10,reserveCash:40},orders:[]},marked:{}}));
+    const db=await new Promise(resolve=>{
+      const req=indexedDB.open('ethan-ai-reports-v1',1);
+      req.onupgradeneeded=()=>req.result.createObjectStore('reports',{keyPath:'id'});
+      req.onsuccess=()=>resolve(req.result);
+    });
+    const tx=db.transaction('reports','readwrite');
+    tx.objectStore('reports').put({id:'old',owner:'test-owner',createdAt:'2020-01-02'});
+    tx.objectStore('reports').put({id:'unrelated',owner:'other'});
+    await new Promise(resolve=>{tx.oncomplete=resolve;});
+    db.close();
+  });
   await page.route(url, single);
   await page.reload();
   await page.locator('.broker-quotes summary').click();
@@ -41,6 +57,26 @@ export async function checkSchwab(page, base) {
   assert.equal(await page.locator('.trade-row button').count(), 0);
   await page.locator('.bottom-nav [data-action="nav-settings"]').click();
   assert.equal(await page.locator('[data-action="import"],[data-action="import-legacy"],[data-action="reset"]').count(), 0);
+  assert.equal(await page.locator('[data-action="export"]').count(),0);
+  assert.deepEqual(await page.evaluate(async () => {
+    const db=await new Promise(resolve=>{
+      const req=indexedDB.open('ethan-ai-reports-v1',1);
+      req.onsuccess=()=>resolve(req.result);
+    });
+    const keys=await new Promise(resolve=>{
+      const req=db.transaction('reports').objectStore('reports').getAllKeys();
+      req.onsuccess=()=>resolve(req.result);
+    });
+    const cleanup=db.transaction('reports','readwrite');
+    cleanup.objectStore('reports').delete('unrelated');
+    await new Promise(resolve=>{cleanup.oncomplete=resolve;});
+    db.close();
+    const k='ethan-day-v1:test-owner';
+    const risk=JSON.parse(localStorage.getItem(k+':risk'));
+    localStorage.removeItem(k+':risk');
+    return [keys,localStorage.getItem('ethan-invest-trader.local.v1'),localStorage.getItem(k),risk?.reserveCash];
+  }),[['unrelated'],null,null,40]);
+  await page.unroute(stateUrl);
   await page.unroute(url, single);
   await page.route(url, route => route.fulfill({ json: route.request().postDataJSON().mode === 'quotes' ? {} : route.request().postDataJSON().mode === 'disconnect'
     ? { status: 'login' }

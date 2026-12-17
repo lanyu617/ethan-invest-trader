@@ -9,14 +9,23 @@ async function open() {
     request.onerror = () => reject(Error('本机存储不可用，请下载报告保存。'));
   });
 }
-export async function localReports(owner: string): Promise<AnalysisReport[]> {
+export async function localReports(owner: string, brokerOnly = false): Promise<AnalysisReport[]> {
   const db = await open();
   try {
     return await new Promise((resolve, reject) => {
-      const tx = db.transaction('reports', 'readonly');
-      const req = tx.objectStore('reports').getAll();
-      req.onsuccess = () => resolve((req.result as (AnalysisReport & { owner: string })[]).filter(r => r.owner === owner).sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
-      req.onerror = () => reject(Error('无法读取本机报告。'));
+      const tx = db.transaction('reports', brokerOnly ? 'readwrite' : 'readonly');
+      const store = tx.objectStore('reports');
+      const req = store.getAll();
+      const kept: AnalysisReport[] = [];
+      req.onsuccess = () => {
+        for (const row of req.result) {
+          if (row.owner !== owner) continue;
+          if (brokerOnly && row.dataSource !== 'schwab') store.delete(row.id);
+          else kept.push(row);
+        }
+      };
+      tx.oncomplete = () => resolve(kept.sort((a,b) => b.createdAt.localeCompare(a.createdAt)));
+      tx.onabort = tx.onerror = () => reject(Error('无法读取本机报告。'));
     });
   } finally { db.close(); }
 }
