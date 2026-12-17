@@ -9,6 +9,8 @@
     "test": "node --import tsx --test tests/*.test.mjs",
     "check": "next typegen && tsc -p tsconfig.json --noEmit",
     "dev": "next dev -p 4173",
+    "schwab:login": "node --import tsx scripts/schwab-login.mjs",
+    "schwab:cloud": "node --import tsx scripts/schwab-cloud.mjs",
     "start": "next start -p 4173",
     "test:browser": "node tests/browser_smoke.mjs",
     "test:production": "node tests/production_smoke.mjs",

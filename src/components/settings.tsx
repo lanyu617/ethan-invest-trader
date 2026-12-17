@@ -2,8 +2,10 @@ import type { WorkspaceModel } from '../hooks/use-workspace';
 import { beijingTime } from '../lib/format';
 import { Icon, InfoRow, Intro } from './ui';
 import { PushSettings } from './push-settings';
+import { SchwabPanel } from './schwab-panel';
+import type { useSchwab } from '../hooks/use-schwab';
 
-export function Settings({model,onAction}:{model:WorkspaceModel;onAction:(action:string)=>void}) {
+export function Settings({model,onAction,schwab}:{model:WorkspaceModel;onAction:(action:string)=>void;schwab:ReturnType<typeof useSchwab>}) {
   const row=(title:string,action:string,subtitle?:string)=>
     <button className="setting-row" data-action={action} onClick={()=>onAction(action)}>
       <span>{title}</span>{subtitle && <small>{subtitle}</small>}<Icon name="chevron" size={16}/>
@@ -17,6 +19,7 @@ export function Settings({model,onAction}:{model:WorkspaceModel;onAction:(action
           <InfoRow label="登录有效期">{model.user && beijingTime(model.user.expiresAt).split(' ')[0]}</InfoRow>
           {row('退出登录','logout')}
         </section>
+        <SchwabPanel connection={schwab} masked={model.state.preferences.mask}/>
         <section className="card">
           <h2>偏好</h2>
           {row('金额隐私','mask',model.state.preferences.mask?'已隐藏':'已显示')}

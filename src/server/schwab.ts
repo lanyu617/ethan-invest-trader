@@ -1,0 +1,121 @@
+import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { config, HttpError } from '../../server/config.mjs';
+import { store } from '../../server/store.mjs';
+import { brokerClient, BrokerError, type Credentials, type Snapshot, type Tokens } from './schwab-client';
+
+type Vault = {
+  auth?: { credentials: Credentials; tokens: Tokens };
+  snapshot?: Snapshot;
+  warning?: string;
+};
+export type SchwabView = {
+  status: 'setup' | 'login' | 'connected';
+  snapshot?: Snapshot;
+  authorized?: number;
+  warning?: string;
+};
+type Rpc = (op: string, token?: string | null, payload?: object) => Promise<unknown>;
+type Mode = 'auto' | 'refresh' | 'scheduled' | 'disconnect';
+
+export function cloudSchwab() {
+  const { accountKey } = config();
+  // The database also has account identifiers. Derive independent keys from a server-only secret.
+  const key = createHmac('sha256', process.env.APP_SESSION_SECRET!).update('schwab-cloud-v1:' + accountKey).digest();
+  const owner = createHmac('sha256', key).update('owner').digest('hex');
+  const call: Rpc = (op, token = null, payload = {}) => store('schwab', { op, owner, token, payload });
+  return { owner, ...schwabService(key, call) };
+}
+
+export function schwabService(key: Buffer, rpc: Rpc, request = fetch) {
+  function decode(record: unknown): Vault {
+    if (!record) throw new HttpError(503, '嘉信云端连接尚未初始化。');
+    const { sealed } = record as { sealed: string | null };
+    if (sealed === null) return {};
+    try {
+      const buffer = Buffer.from(sealed, 'base64');
+      const d = createDecipheriv('aes-256-gcm', key, buffer.subarray(0, 12));
+      d.setAuthTag(buffer.subarray(12, 28));
+      return JSON.parse(Buffer.concat([d.update(buffer.subarray(28)), d.final()]).toString());
+    } catch {
+      throw new HttpError(409, '无法解密嘉信连接，请核对云端配置。');
+    }
+  }
+
+  async function exclusive<T>(work: (record: unknown, save: (v: Vault) => Promise<void>) => Promise<T>) {
+    const lease = randomUUID();
+    const record = await rpc('lock', lease);
+    if (!record) throw new HttpError(409, '嘉信正在同步或尚未配置，请稍后重试。');
+    async function save(data: Vault) {
+      const iv = randomBytes(12);
+      const c = createCipheriv('aes-256-gcm', key, iv);
+      const ciphertext = Buffer.concat([c.update(JSON.stringify(data)), c.final()]);
+      const sealed = Buffer.concat([iv, c.getAuthTag(), ciphertext]).toString('base64');
+      if (!await rpc('save', lease, { sealed, active: !!data.auth }))
+        throw new HttpError(409, '连接已变更或同步超时，请刷新页面。');
+    }
+    try { return await work(record, save); }
+    finally { await rpc('release', lease).catch(() => {}); }
+  }
+
+  const login = (credentials: Credentials, code: string) => exclusive(async (_, save) => {
+    const tokens = await brokerClient(credentials, request).exchange({ code });
+    await save({ auth: { credentials, tokens } });
+  });
+
+  function view(data: Vault): SchwabView {
+    const stale = data.snapshot && Date.now() - data.snapshot.at > 12 * 60000;
+    return {
+      status: data.auth ? 'connected' : 'login', authorized: data.auth?.tokens.authorized,
+      snapshot: data.snapshot, warning: data.warning || (stale ? '云端快照已超过 12 分钟未更新。' : undefined),
+    };
+  }
+  async function sync(mode: Mode): Promise<SchwabView> {
+    if (mode === 'disconnect') {
+      if (!await rpc('disconnect')) throw new HttpError(409, '断开失败，请重试。');
+      return { status: 'login' };
+    }
+    // Browsers read the saved snapshot. Only scheduled work or an explicit refresh calls Schwab.
+    if (mode === 'auto') return view(decode(await rpc('read')));
+    return exclusive(async (record, save) => {
+      const data = decode(record);
+      const auth = data.auth;
+      if (!auth || (data.snapshot && Date.now() - data.snapshot.at < 10000)) return view(data);
+      const client = brokerClient(auth.credentials, request);
+      const refresh = async () => {
+        auth.tokens = await client.exchange({ previous: auth.tokens });
+        await save(data); // Persist a rotated refresh token even if a subsequent GET fails.
+      };
+      try {
+        const due = auth.tokens.expires <= Date.now() + 90000;
+        if (due) await refresh();
+        try { data.snapshot = await client.snapshot(auth.tokens.access); }
+        catch (error) {
+          if (due || !(error instanceof BrokerError && error.kind === 'expired')) throw error;
+          await refresh();
+          data.snapshot = await client.snapshot(auth.tokens.access);
+        }
+        delete data.warning;
+      } catch (error) {
+        if (error instanceof HttpError) throw error;
+        const kind = error instanceof BrokerError ? error.kind : 'network';
+        if (kind === 'auth' || kind === 'expired') {
+          delete data.auth;
+          data.warning = '授权失效或权限不足，自动同步已暂停。请重新授权并核对所选账户。';
+        } else {
+          data.warning = kind === 'busy' ? '嘉信请求频率受限，云端会稍后重试。'
+            : kind === 'data' ? '嘉信返回的数据不完整，未更新快照。' : '嘉信同步失败，云端会稍后重试。';
+        }
+      }
+      await save(data);
+      return view(data);
+    });
+  }
+  async function run(ticket: string) {
+    const job = await rpc('claim', ticket) as { probe: boolean } | null;
+    if (!job) return 401;
+    if (job.probe) return 200;
+    const result = await sync('scheduled');
+    return result.status === 'connected' && !result.warning ? 200 : 503;
+  }
+  return { login, sync, run, ready: () => rpc('ready') };
+}

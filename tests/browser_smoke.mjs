@@ -11,10 +11,11 @@ import {portfolioFingerprint} from '../src/ai/types.ts';
 import {checkDayPlan} from './browser_day_plan.mjs';
 import {checkPush} from './browser_push.mjs';
 import {checkPerformance} from './browser_performance.mjs';
+import {checkSchwab} from './browser_schwab.mjs';
 const password=randomBytes(24).toString('hex');
 const dataFile=`.local-data/browser-test-${randomBytes(8).toString('hex')}.json`;
 const base='http://localhost:4174';
-const server=spawn(process.execPath,['node_modules/next/dist/bin/next','dev','-p','4174'],{env:{...process.env,PORT:'4174',LOCAL_DEV:'1',NODE_ENV:'development',VERCEL:'',APP_USERNAME:'test-owner',APP_PASSWORD_HASH:(await hashPassword(password)).replaceAll('$','\\$'),APP_SESSION_SECRET:randomBytes(48).toString('hex'),APP_SESSION_DAYS:'30',APP_ORIGIN:base,LOCAL_DATA_FILE:dataFile,SUPABASE_URL:'',SUPABASE_SERVICE_ROLE_KEY:'',NEXT_TELEMETRY_DISABLED:'1',OPENAI_API_KEY:'isolated-browser-test-key',OPENAI_MODEL:''},stdio:['ignore','pipe','pipe']});
+const server=spawn(process.execPath,['node_modules/next/dist/bin/next','dev','-p','4174'],{env:{...process.env,PORT:'4174',LOCAL_DEV:'1',NODE_ENV:'development',VERCEL:'',APP_USERNAME:'test-owner',APP_PASSWORD_HASH:(await hashPassword(password)).replaceAll('$','\\$'),APP_SESSION_SECRET:randomBytes(48).toString('hex'),APP_SESSION_DAYS:'30',APP_ORIGIN:base,LOCAL_DATA_FILE:dataFile,SUPABASE_URL:'',SUPABASE_SERVICE_ROLE_KEY:'',NEXT_TELEMETRY_DISABLED:'1',OPENAI_API_KEY:'isolated-browser-test-key',OPENAI_MODEL:'',SCHWAB_CLIENT_ID:'',SCHWAB_CLIENT_SECRET:''},stdio:['ignore','pipe','pipe']});
 let serverOutput='';server.stdout.on('data',chunk=>{serverOutput+=chunk;});server.stderr.on('data',chunk=>{serverOutput+=chunk;});
 let browser,testPage;const errors=[];
 try{
@@ -55,6 +56,7 @@ try{
  await page.locator('[name=username]').fill('test-owner');await page.locator('[name=password]').fill('wrong');await page.locator('#login-form [type=submit]').click();await page.waitForFunction(()=>document.querySelector('#login-error')?.textContent.includes('不正确'));
  await login(page);
  console.log('PASS: login and authentication boundary');
+ await checkSchwab(page,base);
  await checkDayPlan(browser,base,login);
  await checkPush(browser,base,login);
  await checkPerformance(browser,base,login);

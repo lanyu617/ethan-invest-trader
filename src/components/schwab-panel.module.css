@@ -1,0 +1,11 @@
+.panel { font-variant-numeric: tabular-nums }
+.line { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px }
+.badge { font-size:12px; font-weight:600; border-radius:6px; padding:4px 8px; background:var(--soft-blue); color:var(--accent) }
+.panel small,.panel p { display:block; font-size:13px; line-height:1.6; color:var(--muted) }
+.panel p { margin:8px 0 14px }
+.panel p[role=alert] { color:var(--amber) }
+.panel select,.panel h3 { margin:16px 0 0; font-size:15px }
+.panel select { width:100%; padding:10px; border-radius:8px; border:1px solid var(--line); background:white; color:inherit }
+.panel summary { cursor:pointer; font-size:14px; padding:14px 0; font-weight:600 }
+.panel details { max-height:320px; overflow:auto; border-bottom:1px solid var(--line) }
+.panel article { padding:10px; margin-bottom:8px; border-radius:8px; background:var(--surface); font-size:14px; line-height:1.7 }

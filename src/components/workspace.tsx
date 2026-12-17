@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { decodeState, freshState, type AppState } from '../core';
 import { LEGACY_KEY, useWorkspace, type WorkspaceModel } from '../hooks/use-workspace';
 import { usePwa } from '../hooks/use-pwa';
+import { useSchwab } from '../hooks/use-schwab';
 import { errorMessage } from '../lib/client-api';
 import { Login } from './login';
 import { Modal } from './modal';
@@ -40,6 +41,7 @@ function PrivateWorkspace({ model, pwa, openAnalysis, setOpenAnalysis }: {
   model: WorkspaceModel; pwa: ReturnType<typeof usePwa>; openAnalysis: boolean; setOpenAnalysis: (open: boolean) => void;
 }) {
   const [page, setPage] = useState<Page>('decision'); const [dialog, setDialog] = useState<Dialog | null>(null);
+  const schwab = useSchwab();
   useEffect(() => {
     if (!openAnalysis) return;
     setPage('analysis');
@@ -89,7 +91,7 @@ function PrivateWorkspace({ model, pwa, openAnalysis, setOpenAnalysis }: {
       case 'delete': modal = wrap('删除这条记录？', '', <SaveForm id="delete-form" label="确认删除" onCancel={close} onSave={async () => { await model.save(draft => { draft.ledger = (draft.ledger ?? []).filter(t => t.id !== dialog.id); }); done('记录已删除。'); }}/>); break;
       case 'restore': modal = wrap(dialog.legacy ? '导入旧版记录？' : '恢复这份备份？', '将覆盖云端记录，请先导出备份。', <SaveForm id="restore-form" label={dialog.legacy ? '确认导入' : '确认恢复'} onCancel={close} onSave={async () => { await model.save(dialog.state); done('备份已恢复。'); setPage('holdings'); }}><p>{dialog.state.ledger?.length ?? dialog.state.trades.length} 条成交记录</p></SaveForm>); break;
       case 'reset': modal = wrap('清空云端记录？', '不可撤销，请先导出备份。', <><Button kind="secondary full" onClick={exportBackup}>先导出备份</Button><SaveForm id="reset-form" label="确认清空" onCancel={close} onSave={async () => { await model.save(freshState()); done('云端记录已清空。'); setPage('decision'); }}/></>); break;
-      case 'privacy': modal = wrap('数据与隐私', '私人账户 · 云端保存', <><div className="note-box"><h3>记录与备份</h3><p>交易记录保存在云端。AI 报告只保存在本机，可在 AI 页面下载或清除，退出登录不会删除本机报告。</p></div><div className="note-box"><h3>AI 分析</h3><p>分析时发送持仓摘要给 OpenAI，费用记录保存在云端。不连接券商，不自动下单。</p></div></>); break;
+      case 'privacy': modal = wrap('数据与隐私', '私人账户 · 云端保存', <><div className="note-box"><h3>记录与备份</h3><p>交易记录保存在云端。AI 报告只保存在本机，可在 AI 页面下载或清除，退出登录不会删除本机报告。</p></div><div className="note-box"><h3>AI 分析</h3><p>分析时发送账本持仓摘要给 OpenAI，费用记录保存在云端。嘉信只读快照与授权凭据在云端加密保存，不参与 AI 分析，不自动下单。</p></div></>); break;
       case 'install': modal = wrap('添加到主屏幕', '在手机浏览器中打开。', <><div className="note-box"><h3>iPhone / iPad</h3><p>Safari → 分享 → 添加到主屏幕。</p></div><div className="note-box"><h3>Android</h3><p>Chrome → 菜单 → 安装应用。</p></div></>); break;
     }
   }
@@ -116,7 +118,7 @@ function PrivateWorkspace({ model, pwa, openAnalysis, setOpenAnalysis }: {
     </div></header>
     <main id="main" className={`page page-${page}`}><div id="network-status" className={`offline-bar ${pwa.online ? 'hidden' : ''}`}>当前离线 · 恢复网络后才能保存</div>
       <div hidden={page !== 'analysis'}><AiAnalysis state={model.state} owner={model.user!.username} active={page === 'analysis'}/></div>
-      {page === 'decision' && <Overview {...props} quote={quote}/>}{page === 'holdings' && <Transactions {...props}/>}{page === 'review' && <Performance {...props} quote={quote} saving={model.saving} onSaveNote={note => run(async () => { await model.save(draft => { draft.reviewNote = note; }); notify('笔记已保存。'); })}/>}{page === 'settings' && <Settings model={model} onAction={onAction}/>}
+      {page === 'decision' && <Overview {...props} quote={quote}/>}{page === 'holdings' && <Transactions {...props}/>}{page === 'review' && <Performance {...props} quote={quote} saving={model.saving} onSaveNote={note => run(async () => { await model.save(draft => { draft.reviewNote = note; }); notify('笔记已保存。'); })}/>}{page === 'settings' && <Settings model={model} onAction={onAction} schwab={schwab}/>}
     </main>
     {modal}<div id="toast" className={`toast ${toast ? 'visible' : ''}`} role="status" aria-live="polite">{toast}</div>
     <input type="file" id="backup-input" ref={fileInput} accept="application/json,.json" hidden onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (!file || model.saving) return; run(async () => { if (file.size > 4_000_000) throw new Error('备份超过 4 MB。'); setDialog({ kind: 'restore', state: decodeState(await file.text()) }); }); }}/>
