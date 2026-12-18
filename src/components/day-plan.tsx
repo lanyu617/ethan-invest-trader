@@ -1,4 +1,6 @@
 'use client';
+import { matchReceipt, receiptText } from '../ai/broker-orders';
+import { newYorkDay } from '../ai/market-clock.mjs';
 import { useState } from 'react';
 import { matchOrders, sameRisk, type OrderMark } from '../ai/day-plan';
 import type { DayOrder } from '../ai/day-orders';
@@ -30,7 +32,7 @@ function OrderGroup({title,rows,desk,locked}:{title:string;rows:DayOrder[];desk:
           <div><strong>{usd(price)}</strong><span>{shares} 股</span></div>
           <small>{buy?'委托额 ':'触发时约 '}{usd(price*shares)}</small>
         </div>
-        {locked&&!mark?<small className={css.readonly}>仅核对</small>:<label className={css.mark}>
+        {desk.brokerOnly && desk.today?<small className={css.readonly}>{matchReceipt(desk.today.plan,order,desk.orderFeed,desk.now).text}</small>:locked&&!mark?<small className={css.readonly}>仅核对</small>:<label className={css.mark}>
           <select aria-label={label+' '+price.toFixed(2)+' 状态'} value={mark??''}
             onChange={e=>desk.mark(order,e.target.value as OrderMark|'')}>
             <option value="">{order.review?'待核对':'未挂单'}</option>
@@ -50,10 +52,11 @@ function OrderGroup({title,rows,desk,locked}:{title:string;rows:DayOrder[];desk:
 export function DayPlanCard({desk,masked,fingerprint,risk,previewId}:{
   desk:Desk;masked:boolean;fingerprint:string;risk:RiskSettings;previewId?:string;
 }) {
-  const {open,session,today,now}=desk;
+  const {open,session,today,now,brokerOnly,orderFeed}=desk;
+  const receipts=orderFeed?.day===newYorkDay(now)?orderFeed.items:[];
   const [confirmClear,setConfirmClear]=useState(false);
   const plan=today?.plan;
-  const {tracked,changed,pending:orders}=today?matchOrders(today):{tracked:[],changed:false,pending:[]};
+  const {tracked,changed,pending:orders}=today?matchOrders(brokerOnly?{...today,marked:{}}:today):{tracked:[],changed:false,pending:[]};
   const pending=desk.superseded?[]:orders;
   const expired=plan && now>=Date.parse(plan.expiresAt);
   const mismatch=plan && (plan.portfolioFingerprint!==fingerprint || !sameRisk(plan.risk,risk));
@@ -71,6 +74,13 @@ export function DayPlanCard({desk,masked,fingerprint,risk,previewId}:{
       <span>北京 {time(session.start)}–次日 {time(session.end)}</span>
     </div>
     {masked?<p className={styles.note}>计划已随隐私模式隐藏。</p>:<>
+      {brokerOnly && <p className={styles.note}>嘉信自动核对 · {orderFeed && orderFeed.complete && now-orderFeed.at<=720000?'北京 '+time(new Date(orderFeed.at).toISOString())+' 快照':'委托数据待更新'}。未匹配时请先查券商订单。</p>}
+      {brokerOnly && receipts.length>0 && <details className={styles.fold}>
+        <summary>今日嘉信委托 · TQQQ <span className={styles.meta}>{receipts.length} 笔</span></summary>
+        {receipts.map((r,i)=><div key={i} className={css.digest}>
+          <small>北京 {time(new Date(r.at).toISOString())} · {r.side==='buy'?'买入':'卖出'} {r.shares} 股 · {usd(r.price)}</small>
+          <strong>{receiptText(r)}{!r.eligible?' · 仅供核对':''}</strong></div>)}
+      </details>}
       {desk.warning && <p className={styles.message}>{desk.warning}</p>}
       {desk.syncError && today && <p className={styles.message}>提醒未同步，推送可能含已处理的委托。</p>}
       {!open?<p className={styles.note}>开盘后自动试算。可在设置中开启本机提醒。</p>
@@ -107,9 +117,9 @@ export function DayPlanCard({desk,masked,fingerprint,risk,previewId}:{
       <p className={styles.note}>美东 {session.day} 09:30–{session.early?'13:00':'16:00'}。选择 Day，仅当日剩余常规时段有效。</p>
       <p className={styles.note}>买入用 Buy Limit。按已交收资金计算，卖款 T+1 交收后再用。核对 Settled Funds 和已有挂单。</p>
       <p className={styles.note}>卖出用 Sell Stop，按截至昨日已激活的滚动批次计算今日固定触发价。触发后转市价，成交价可能更低。</p>
-      <p className={styles.note}>请在 Schwab 下单。状态由你标记，仅保存在本机，不会修改账本。</p>
+      <p className={styles.note}>{brokerOnly?'按时间、方向、类型、价格和股数匹配独立 Day 单。同价多单、计划外委托请到嘉信核对。应用只读。':'请在 Schwab 下单。状态由你标记，仅保存在本机，不会修改账本。'}</p>
       {!masked && today && <div className={styles.line}>
-        {confirmClear?<><button className={'text-button '+css.more} onClick={()=>{desk.clear();setConfirmClear(false);}}>确认清除本机计划和标记</button>
+        {confirmClear?<><button className={'text-button '+css.more} onClick={()=>{desk.clear();setConfirmClear(false);}}>{brokerOnly?'确认清除本机计划':'确认清除本机计划和标记'}</button>
           <button className="text-button" onClick={()=>setConfirmClear(false)}>取消</button></>
           :<button className="text-button" onClick={()=>setConfirmClear(true)}>清除本机计划</button>}
       </div>}

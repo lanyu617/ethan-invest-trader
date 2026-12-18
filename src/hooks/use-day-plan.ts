@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { heldIds, type OrderFeed } from '../ai/broker-orders';
 import { tradingSession } from '../ai/market-session';
 import { newYorkDay } from '../ai/market-clock.mjs';
 import { matchOrders, updateChecklist, type Checklist, type DayPlan, type OrderMark } from '../ai/day-plan';
@@ -39,7 +40,7 @@ export function savedDayRisk(owner:string) {
   catch { return DEFAULT_RISK_SETTINGS; }
 }
 
-export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:boolean, risk:RiskSettings) {
+export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:boolean, risk:RiskSettings, brokerOnly=false, orderFeed?:OrderFeed) {
   const key=storageKey(owner);
   const [now,setNow]=useState(Date.now);
   const [list,setList]=useState<Checklist|null>(null);
@@ -59,6 +60,7 @@ export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:b
   const start=Date.parse(session.start);
   const open=now>=start;
   const today=open && list?.plan.day===session.day?list:null;
+  const handled=brokerOnly && today?heldIds(today.plan,orderFeed,now).join(','):'';
   const superseded=!!today && verdictAt>=start && (!today.plan.verdict || Date.parse(today.plan.asOf)<verdictAt);
   const checkOpening=ready && checkedDay===session.day && !busy && enabled && open && (active || now<start+2*3600000);
 
@@ -69,19 +71,19 @@ export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:b
     let ignore=false;
     const {plan,marked}=today;
     const timer=setTimeout(()=>{
-      const ids=Object.keys(marked);
+      const ids=brokerOnly?(handled?handled.split(','):[]):Object.keys(marked);
       const previous=previousMarks.current;
       const removed=previous.day===plan.day?previous.ids.filter(id=>!marked[id]):[];
       previousMarks.current={day:plan.day,ids};
       void api<{ok:boolean}>('market-alerts','POST',{
         day:plan.day,asOf:plan.asOf,risk:plan.risk,handledIds:ids,removed,
-        holdBuys:plan.verdict==='avoid'||plan.verdict==='observe',ai:!!plan.verdict,conflict:matchOrders(today).changed
+        holdBuys:plan.verdict==='avoid'||plan.verdict==='observe',ai:!!plan.verdict,conflict:!brokerOnly && matchOrders(today).changed
       }).then(({ok})=>{if(!ignore) setSyncError(!ok);}).catch(()=>{
         if(!ignore) {previousMarks.current=previous;setSyncError(true);}
       });
     },250);
     return ()=>{clearTimeout(timer);ignore=true;};
-  },[today,checkedDay]);
+  },[today,checkedDay,handled,brokerOnly]);
 
   useEffect(()=>{
     if(!enabled) {setCheckedDay('');return;}
@@ -201,7 +203,7 @@ export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:b
     return ()=>{ignore=true;if (!done) attempt.current=last;};
   },[checkOpening,now,session.day,today,risk.maxPositionPct,risk.maxLossPct,risk.reserveCash]);
 
-  return {session,now,open,today,mark,accept,warning,auto,recent,review,verdictAt,superseded,syncError,clear:()=>{
+  return {session,brokerOnly,orderFeed,now,open,today,mark,accept,warning,auto,recent,review,verdictAt,superseded,syncError,clear:()=>{
     attempt.current={day:session.day,at:Date.now(),count:10};
     try { if(review) localStorage.setItem(key+':cleared',review.id); } catch { /* in-memory plan */ }
     change(()=>null);

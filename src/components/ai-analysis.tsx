@@ -197,7 +197,24 @@ function ReportBody({ report, stale, legacy }: { report:AnalysisReport; stale:bo
   </article>;
 }
 
-export function AiAnalysis({ state, owner, active, brokerOnly }: { brokerOnly:boolean; state: AppState; owner: string; active:boolean }) {
+function MinuteEvidence({data}:{data:import('../ai/intraday').IntradayReport}) {
+  const num=(n:number|null,unit='')=>n===null?'—':n.toFixed(2)+unit;
+  return <section className="card" aria-label="嘉信分钟线">
+    <h2>盘中信号</h2>
+    {Object.entries(data).map(([symbol,q])=><details key={symbol} className={styles.fold}>
+      <summary>{symbol}<span className={styles.meta}>{q?'偏离 VWAP '+num(q.vsVwapPct,'%'):'分钟线不完整'}</span></summary>
+      {q?<><p>截至 {time(q.through)} · {q.count} 个完整分钟</p>
+        <p>{q.windows.map(w=>w.minutes+' 分 '+num(w.changePct,'%')).join(' · ')}</p>
+        <p>VWAP 约 ${num(q.vwap)} · RSI 14 {num(q.rsi14)} · ATR 14 {num(q.atr14)}</p>
+        <p>同时间量比 {num(q.relativeVolume,'×')} · 分钟收盘最大回撤 {num(q.maxCloseDrawdownPct,'%')}</p>
+        {q.opening15 && <p>开盘 15 分钟区间 ${num(q.opening15.low)} – ${num(q.opening15.high)}</p>}
+        <small>嘉信常规时段快照。VWAP 按分钟典型价估算，量比参考此前 {q.volumeDays} 个完整同期样本。</small>
+      </>:<p>等待当日连续的完整分钟数据。</p>}
+    </details>)}
+  </section>;
+}
+
+export function AiAnalysis({ state, owner, active, brokerOnly, orderFeed }: { orderFeed?:import('../ai/broker-orders').OrderFeed; brokerOnly:boolean; state: AppState; owner: string; active:boolean }) {
   const [performance,setPerformance]=useState(false);
   useEffect(()=>{
     if(!active) { setPerformance(false); return; }
@@ -224,7 +241,7 @@ export function AiAnalysis({ state, owner, active, brokerOnly }: { brokerOnly:bo
   const validRisk = maxPosition !== '' && maxLoss !== '' && reserve !== '' && Number(maxPosition) >= 1 && Number(maxPosition) <= 100 && Number(maxLoss) >= 0.1 && Number(maxLoss) <= 30 && Number(reserve) >= 0 && Number(reserve) <= 1e9;
   const risk={ maxPositionPct:Number(maxPosition), maxLossPct:Number(maxLoss), reserveCash:Number(reserve),
     ...(dual?{research:true}:{staged:strategy==='staged'}) };
-  const desk=useDayPlan(owner,dual && validRisk && !masked,busy,active,risk);
+  const desk=useDayPlan(owner,dual && validRisk && !masked,busy,active,risk,brokerOnly,orderFeed);
   const fingerprint=portfolioFingerprint(state);
   const [reports, setReports] = useState<SavedReport[]>([]);
   const [historyReady,setHistoryReady]=useState(false);
@@ -369,6 +386,8 @@ export function AiAnalysis({ state, owner, active, brokerOnly }: { brokerOnly:bo
         <Usage status={status} dual={dual} news={news} busy={busy} refresh={refresh}/>
       </div>
       {(dual||current) && <div className={styles.output}>
+        {!masked && current?.intraday && <MinuteEvidence data={current.intraday}/>}
+        {!masked && !current && dual && desk.today?.plan.intraday && <MinuteEvidence data={desk.today.plan.intraday}/>}
         {dual && <DayPlanCard desk={desk} masked={masked} fingerprint={fingerprint} risk={risk} previewId={preview?.id}/>}
         {preview && <>
           <div className="section-heading">

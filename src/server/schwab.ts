@@ -121,6 +121,11 @@ export function schwabService(key: Buffer, rpc: Rpc, request = fetch) {
     const result = await sync('scheduled');
     return result.status === 'connected' && !result.warning ? 200 : 503;
   }
+  async function markets() {
+    const {auth}=decode(await rpc('read'));
+    if(!auth) throw new HttpError(409,'请重新授权嘉信');
+    return brokerClient(auth.credentials,request).markets(auth.tokens.access);
+  }
   async function feed() {
     const data = decode(await rpc('read'));
     const symbols = data.snapshot?.accounts.flatMap(a => [
@@ -132,7 +137,8 @@ export function schwabService(key: Buffer, rpc: Rpc, request = fetch) {
       : {};
     const auth = data.auth;
     const daily = auth ? (symbol: string) => brokerClient(auth.credentials, request).daily(auth.tokens.access, symbol) : null;
-    return { view: view(data), prices, daily };
+    const minutes=auth?brokerClient(auth.credentials,request).markets(auth.tokens.access).minutes:null;
+    return { view: view(data), prices, daily, minutes };
   }
-  return { login, sync, run, feed, ready: () => rpc('ready') };
+  return { login, sync, run, feed, markets, ready: () => rpc('ready') };
 }

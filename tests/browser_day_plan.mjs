@@ -185,6 +185,33 @@ export async function checkDayPlan(browser, base, login) {
     assert.equal(await card.locator('select').count(), 0);
     assert.doesNotMatch(await card.innerText(), /46\.80|49\.00/);
     assert.equal(requests.length, 3);
+    // A connected workspace derives statuses from the authenticated snapshot.
+    review=null; verdictAt=undefined;
+    await page.clock.setFixedTime(new Date('2026-12-09T15:35:00Z'));
+    await page.evaluate(()=>{
+      const day='2026-12-09',at=day+'T15:33:00Z';
+      const intraday={TQQQ:{through:at,count:63,windows:[],vwap:47,vsVwapPct:1.5,rsi14:55,atr14:.1,volumeDays:5,relativeVolume:1.1,maxCloseDrawdownPct:-1}};
+      const plan={id:'live',dataSource:'schwab',day,asOf:at,expiresAt:day+'T15:44:00Z',quote:48,quoteAt:at,
+        risk:{maxPositionPct:100,maxLossPct:30,reserveCash:0},intraday,
+        orders:[{id:'buy-4680',side:'buy',price:46.8,shares:2,allocations:[{sleeve:1,shares:2}]}]};
+      localStorage.setItem('ethan-day-v1:test-owner',JSON.stringify({plan,marked:{}}));
+    });
+    await context.route('**/api/state',route=>route.fulfill({json:{version:1,brokerOnly:true,state:null}}));
+    const at=Date.parse('2026-12-09T15:34:01Z');
+    const orderFeed={day:'2026-12-09',at,complete:true,items:[
+      {at:at-1000,eligible:true,side:'buy',price:46.8,shares:2,filled:1,status:'WORKING'}]};
+    await context.route('**/api/schwab',route=>route.fulfill({json:route.request().postDataJSON().mode==='quotes'?{}:
+      {status:'connected',snapshot:{at,accounts:[{id:'example',history:{entries:[]},mismatch:null,cash:500,available:500,
+        orderFeed,orders:[],positions:[],trades:[]}]}}}));
+    await page.reload();
+    await analysis.click();
+    await card.locator('small').filter({hasText:'部分成交 1/2'}).waitFor({timeout:7000});
+    assert.equal(await card.locator('select').count(),0);
+    await page.getByRole('region',{name:'嘉信分钟线'}).locator('summary').click();
+    await page.getByText(/同时间量比 1.10/).waitFor();
+    await page.setViewportSize({width:320,height:844});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await card.screenshot({path:'.local-data/test-evidence/auto-orders.png'});
     assert.deepEqual(errors, []);
     console.log('PASS: opening fallback, scheduled report, manual priority, local deletion, marks, privacy and expiry');
   } finally {

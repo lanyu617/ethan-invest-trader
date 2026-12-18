@@ -1,3 +1,4 @@
+import { heldIds } from '../ai/broker-orders';
 import { config } from '../../server/config.mjs';
 import { brokerMarket, type Source } from './broker-market';
 import { brokerPortfolio } from '../lib/broker-portfolio';
@@ -75,7 +76,8 @@ export async function scanMarket(settings:Preferences|null, inputs?: Source & { 
     return {masked:!!state.preferences.mask,changed:portfolioFingerprint(updated)!==data.portfolioFingerprint};
   }
   const decision:{model?:string;reason?:string}={};
-  return {data,masked,quote:quotes.TQQQ,qqq:quotes.QQQ,review,recheck,decision};
+  const orderFeed=source.broker?.snapshot?.accounts[0]?.orderFeed;
+  return {data,masked,orderFeed,quote:quotes.TQQQ,qqq:quotes.QQQ,review,recheck,decision};
 }
 
 export function summarize(slot:Slot,claim:Claim,scan:Awaited<ReturnType<typeof scanMarket>>|null,now:number) {
@@ -89,7 +91,7 @@ export function summarize(slot:Slot,claim:Claim,scan:Awaited<ReturnType<typeof s
   const usable=plan && Date.parse(plan.expiresAt)>now && !prefs?.conflict && !slot.close;
   const message=alertMessage(slot,{
     price:fresh?quote.price:0,quoteAt,previous:claim.previous,prior:prior??null,
-    plan:usable?plan:undefined,masked:scan?.masked??true,handledIds:prefs?.handledIds??[],holdBuys:!!prefs?.holdBuys
+    plan:usable?plan:undefined,masked:scan?.masked??true,handledIds:plan && scan?.orderFeed ? heldIds(plan,scan.orderFeed,now) : prefs?.handledIds??[],holdBuys:!!prefs?.holdBuys
   });
   const wait=!fresh || (slot.close?time<Date.parse(slot.end):!plan || (plan.blocked && /时段|报价|日线/.test(plan.reason??'')));
   return {message,price:fresh?quote.price:null,retry:wait && now<Date.parse(slot.at)+4*60000};

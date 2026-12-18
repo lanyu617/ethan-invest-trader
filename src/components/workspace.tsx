@@ -130,7 +130,7 @@ function PrivateWorkspace({ model, pwa, openAnalysis, setOpenAnalysis }: {
         <span>{broker.reason || '嘉信只读 · 已对账'}{schwab.view?.snapshot && ' · '+new Date(schwab.view.snapshot.at).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})}</span>
         <button className="text-button" onClick={()=>setPage('settings')}>{broker.account?'未完成订单 '+broker.account.orders.length:'查看连接'} ›</button>
       </div>}
-      <div hidden={page !== 'analysis'}><AiAnalysis brokerOnly={model.brokerOnly} state={displayed} owner={model.user!.username} active={page === 'analysis'}/></div>
+      <div hidden={page !== 'analysis'}><AiAnalysis orderFeed={!broker?.reason?broker?.account?.orderFeed:undefined} brokerOnly={model.brokerOnly} state={displayed} owner={model.user!.username} active={page === 'analysis'}/></div>
       {page === 'decision' && <Overview {...props} quote={quote} pending={broker?.mismatch} account={broker?.account} live={<LiveQuotes {...feed} masked={displayed.preferences.mask}/>}/>}{page === 'holdings' && (broker?.mismatch ? <p>待嘉信流水对账完成后显示交易记录。</p> : <Transactions {...props}/>)}{page === 'review' && (broker?.mismatch ? <p>待嘉信流水对账完成后显示收益。</p> : <Performance {...props} quote={quote} saving={model.saving} onSaveNote={note => run(async () => { await model.save(draft => { draft.reviewNote = note; }); notify('笔记已保存。'); })}/>)}{page === 'settings' && <Settings managed={managed} model={model} onAction={onAction} schwab={schwab}/>}
     </main>
     {modal}<div id="toast" className={`toast ${toast ? 'visible' : ''}`} role="status" aria-live="polite">{toast}</div>

@@ -226,3 +226,25 @@ test('endpoint requires local origin, session and known mode, never receives cre
   assert.match(response.headers.get('cache-control'), /no-store/);
   assert.deepEqual(await response.json(), { status: 'setup' });
 });
+
+test('transient order reads retry once; rate limits and token exchange never replay', async()=>{
+  const {request}=fixture();
+  let attempts=0;
+  const client=brokerClient(credentials,async(url,opts)=>{
+    if(url.includes('/orders') && ++attempts===1) return new Response(null,{status:503});
+    return request(url,opts);
+  });
+  const snapshot=await client.snapshot('test');
+  assert.equal(attempts,2);
+  assert.equal(snapshot.accounts.length,1);
+  let limited=0,posts=0;
+  const busy=brokerClient(credentials,async(url,opts)=>{
+    if(opts.method==='POST'){posts++;return new Response(null,{status:503});}
+    if(url.includes('/orders')){limited++;return new Response(null,{status:429});}
+    return request(url,opts);
+  });
+  await assert.rejects(busy.snapshot('test'),/busy/);
+  await assert.rejects(busy.exchange({code:'test'}),/network/);
+  assert.equal(limited,1);
+  assert.equal(posts,1);
+});

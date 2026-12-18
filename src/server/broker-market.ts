@@ -1,9 +1,10 @@
+import { minuteSummary } from '../ai/intraday';
 import { market as localMarket } from '../../server/market.mjs';
 import { withQuote, type Prices } from '../lib/broker-portfolio';
 import type { Market } from '../portfolio';
 import { cloudSchwab, type SchwabView } from './schwab';
 
-export type MarketSource = (args: { symbol: string; force?: boolean }) => Promise<Market>;
+export type MarketSource = (args: { symbol: string; force?: boolean; intraday?:boolean }) => Promise<Market>;
 export type Source = { market: MarketSource; broker?: SchwabView };
 
 export async function brokerMarket(): Promise<Source> {
@@ -12,16 +13,20 @@ export async function brokerMarket(): Promise<Source> {
 }
 
 // A missing Schwab quote stays missing. The independent paper accounts have their own feeds.
-export function schwabSource({ view, prices, daily }: Awaited<ReturnType<ReturnType<typeof cloudSchwab>['feed']>>): Source {
+export function schwabSource({ view, prices, daily, minutes }: Awaited<ReturnType<ReturnType<typeof cloudSchwab>['feed']>>): Source {
   const quotes: Prices = prices;
   return {
     broker: view,
-    async market({ symbol }) {
+    async market({ symbol, intraday }) {
       const live = quotes[symbol];
       if (!live || !daily) throw Error('嘉信报价暂不可用');
-      const bars = await daily(symbol).catch(() => []);
+      const now=Date.now();
+      const [bars,summary]=await Promise.all([daily(symbol).catch(()=>[]),
+        intraday && minutes && ['TQQQ','QQQ'].includes(symbol) && live.realtime
+          ? minutes(symbol,now-10*86400000,now).then(rows=>minuteSummary(rows,now)).catch(()=>null):null]);
+      const spreadBps=live.bid && live.ask && live.ask>=live.bid ? Math.round((live.ask-live.bid)*200000/(live.ask+live.bid))/10:null;
       const marks = bars.map(({at, close}) => ({at, price:close}));
-      return { ...withQuote(null, live)!, marks, bars, dailySource:'Schwab' };
+      return { ...withQuote(null, live)!, marks, bars, dailySource:'Schwab', ...(summary?{intraday:summary,spreadBps}:{}) };
     },
   };
 }

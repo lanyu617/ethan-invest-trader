@@ -49,6 +49,8 @@ function validContract(q:InstrumentQuote,day:string) {
   const month=Number(q.expiry.slice(5,7));
   return q.expiry>day && month%3===0 &&
     q.symbol==='MNQ'+'HMUZ'[month/3-1]+q.expiry.slice(2,4)+'.CME' &&
+    ((q.bid===undefined && q.ask===undefined) || (q.bid!==undefined && q.ask!==undefined && q.bid>0 && q.ask>=q.bid &&
+      Number.isSafeInteger(q.bid/tickSize) && Number.isSafeInteger(q.ask/tickSize))) &&
     Number.isSafeInteger(q.price/tickSize) && q.price>tickSize;
 }
 
@@ -81,7 +83,7 @@ function enter(a:DerivativeAccount,q:InstrumentQuote,direction:Direction,t:Deriv
     if(cost>Math.min(optionBudget,a.cash)) { a.note='权利金和费用超出预算'; return; }
     a.cash=cents(a.cash-cost);
   } else {
-    price=q.price+sign(direction)*tickSize;
+    price=(direction==='long'?q.ask:q.bid) ?? q.price+sign(direction)*tickSize;
     fee=futureFee;
     if(a.cash-fee<paperMargin) { a.note='模拟保证金不足'; return; }
     a.cash=cents(a.cash-fee);
@@ -96,7 +98,7 @@ function checkExit(a:DerivativeAccount,p:DerivativePosition,q:InstrumentQuote,t:
   const {entry,direction}=p;
   const carry=newYorkDay(Date.parse(p.openedAt))<t.day;
   const option=q.kind==='option';
-  const price=option?optionPrices(q).sell:q.price-sign(direction)*tickSize;
+  const price=option?optionPrices(q).sell:(direction==='long'?q.bid:q.ask) ?? q.price-sign(direction)*tickSize;
   if(!price){
     // A zero liquidation mark is not a fill. Preserve the outstanding lot
     // and its full loss until we observe a tradable price or reconcile it.

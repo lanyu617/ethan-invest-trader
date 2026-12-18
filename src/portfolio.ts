@@ -4,7 +4,7 @@ export const symbolOf = (entry: Entry) => entry.symbol ?? 'TQQQ';
 export const validSymbol = (symbol: unknown): symbol is string => typeof symbol==='string'&&/^[A-Z][A-Z0-9.-]{0,9}$/.test(symbol);
 export interface Mark {at:string;price:number;symbol?:string}
 export interface Bar {at:string;open:number;high:number;low:number;close:number;volume:number}
-export interface Market {dailySource?:'Schwab';price:number;at:string;source:string;marks:Mark[];splits:{at:string;ratio:number;symbol?:string}[];assets?:Record<string,Market>;bars?:Bar[];session?:{start:string;end:string};fetchedAt?:string}
+export interface Market {intraday?:import('./ai/intraday').Intraday;spreadBps?:number|null;dailySource?:'Schwab';price:number;at:string;source:string;marks:Mark[];splits:{at:string;ratio:number;symbol?:string}[];assets?:Record<string,Market>;bars?:Bar[];session?:{start:string;end:string};fetchedAt?:string}
 export const beijingDay=(at:string)=>new Date(Date.parse(at)+28800000).toISOString().slice(0,10);
 export function validateEntries(input:unknown):Entry[]{
  if(!Array.isArray(input)||input.length>10000)throw Error('成交记录最多 10,000 条。');

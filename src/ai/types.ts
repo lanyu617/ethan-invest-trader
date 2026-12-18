@@ -5,6 +5,7 @@ export interface RiskSettings { maxPositionPct: number; maxLossPct: number; rese
 export const DEFAULT_RISK_SETTINGS: RiskSettings = { maxPositionPct: 100, maxLossPct: 30, reserveCash: 0 };
 export interface AnalysisRequest { requestId: string; mode: AnalysisMode; news: boolean; risk: RiskSettings; preview?: boolean }
 export interface ResearchPreview {
+  intraday?: import('./intraday').IntradayReport;
   id: string; expiresAt: string; portfolioFingerprint: string; quoteAt: string;
   dayPlan?: import('./day-plan').DayPlan;
   research: import('./research-plan').ResearchPlan;
@@ -24,6 +25,7 @@ export interface AnalysisContent {
 }
 export interface Source { title: string; url: string }
 export interface AnalysisReport {
+  intraday?: import('./intraday').IntradayReport;
   dataSource?: 'schwab';
   dayPlan?: import('./day-plan').DayPlan;
   research?: import('./research-plan').ResearchPlan;

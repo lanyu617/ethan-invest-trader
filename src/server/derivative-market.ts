@@ -1,3 +1,4 @@
+import { cloudSchwab } from './schwab';
 import type { FutureQuote, OptionQuote } from '../ai/derivative-types';
 import { earlyClose, marketTime } from '../ai/market-clock.mjs';
 import { isTradingDay, nextDay } from '../ai/market-session';
@@ -79,10 +80,24 @@ async function lastTrade({day,now}:Sample,symbol:string,kind:'OPTION'|'FUTURE') 
   return null;
 }
 
+async function book(input:Sample,contract:Contract) {
+  const api=await cloudSchwab().markets();
+  const q=await api.contract(contract.symbol,contract.expiry);
+  if(!q) return null;
+  const stamp=Date.parse(q.at),now=Date.now();
+  if(stamp<Date.parse(marketTime(input.day,9,30)) || stamp>Date.parse(marketTime(input.day,earlyClose(input.day)?13:16))
+    ||stamp>now||now-stamp>120000) return null;
+  return q;
+}
+
 export async function fetchOption(input:OptionInput):Promise<OptionQuote|null> {
   if(!isTradingDay(input.day)) return null;
   const contract=optionContract(input);
   if(!contract) return null;
+  if(process.env.SUPABASE_URL || process.env.NODE_ENV==='production') {
+    const q=await book(input,contract);
+    return q?{kind:'option',...contract,at:q.at,bid:q.bid,ask:q.ask}:null;
+  }
   const trade=await lastTrade(input,contract.symbol,'OPTION');
   return trade?{kind:'option',...contract,at:trade.at,last:trade.price}:null;
 }
@@ -91,6 +106,10 @@ export async function fetchFuture(input:FutureInput):Promise<FutureQuote|null> {
   if(!isTradingDay(input.day)) return null;
   const contract=futureContract(input);
   if(!contract) return null;
+  if(process.env.SUPABASE_URL || process.env.NODE_ENV==='production') {
+    const q=await book(input,contract);
+    return q?{kind:'future',...contract,...q}:null;
+  }
   const trade=await lastTrade(input,contract.symbol,'FUTURE');
   return trade?{kind:'future',...contract,...trade}:null;
 }

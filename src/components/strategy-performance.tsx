@@ -390,8 +390,8 @@ function Derivatives({data}:{data:DerivativePerformance}) {
         <p>两组各从 {dollars.format(data.initial)} 起步。按美东时间采样，报价可能延迟。</p>
         <p>QQQ 在 09:32 至 10:00 涨跌达到 0.35% 时顺势交易。10:30 进场，11:00 和 11:30 检查止盈止损，12:00 平仓。</p>
         <p>期权组买入 1 张下一交易日到期的 QQQ 看涨或看跌期权，行权价取最接近 10:00 信号价的整数。含费不超过 $800，亏损 30% 或盈利 50% 退出。</p>
-        <p>期权每张 100 股，单边费用 $0.65。按 Yahoo 最新成交价模拟，单边滑点取 $0.05 和成交价 1% 较高者，向上取整到美分。</p>
-        <p>期货组做多或做空 1 手 MNQ，每点 $2，模拟开仓门槛 $5,000。亏损 100 点或盈利 150 点退出，单边费用 $1.50，另计 0.25 点滑点。</p>
+        <p>期权每张 100 股，单边费用 $0.65。嘉信盘口按卖一买入、买一卖出，价差超过中间价 10% 时不开仓。</p>
+        <p>期货组做多或做空 1 手 MNQ，每点 $2，模拟开仓门槛 $5,000。亏损 100 点或盈利 150 点退出，单边费用 $1.50，按嘉信买一卖一模拟成交。</p>
         <p>同日反向试算用相同资金和时点，期权换成同一行权价的另一方向，期货交换多空。</p>
       </details>
     </div>
@@ -443,7 +443,7 @@ export function StrategyPerformance() {
         <Icon name="refresh" size={15}/>{error?'重试':'刷新'}
       </button>
     </div>
-    <p className={css.meta}>独立模拟实验使用嘉信行情和 Yahoo Finance 分钟线、衍生品报价。模拟交易和盈亏不计入嘉信账户。</p>
+    <p className={css.meta}>新增模拟记录使用嘉信分钟线及合约盘口。切换前的历史模拟含 Yahoo 行情，模拟盈亏独立于实盘。</p>
     {error && <p className="notice" role="alert">暂时无法更新策略表现。</p>}
     {!data && busy && <p role="status">正在读取模拟记录…</p>}
     {data && <div className={css.groups} role="group" aria-label="模拟账户分组">

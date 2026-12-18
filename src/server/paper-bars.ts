@@ -1,3 +1,4 @@
+import { cloudSchwab } from './schwab';
 import { earlyClose, marketTime, newYorkDay } from '../ai/market-clock.mjs';
 import { isTradingDay } from '../ai/market-session';
 
@@ -71,7 +72,11 @@ export function parsePaperBars(data:unknown,day:string,now:number):PaperBar[] {
 export async function fetchPaperBars(day:string,now:number):Promise<PaperBar[]> {
   const hours=session(day,now);
   if(!hours) return [];
-  // Query through now so later splits are present when repairing an earlier day.
+  if(process.env.SUPABASE_URL || process.env.NODE_ENV==='production') {
+    const api=await cloudSchwab().markets();
+    return api.minutes('TQQQ',hours.start,hours.end);
+  }
+  // Local fixtures only. Query through now so later splits are present when repairing an earlier day.
   const params=new URLSearchParams({interval:'1m',period1:String(hours.start/1000),period2:String(Math.floor(now/1000)),
     events:'splits',includePrePost:'false'});
   let best:PaperBar[]|undefined;

@@ -1,3 +1,5 @@
+import { dayReceipts } from '../ai/broker-orders';
+import { readMarkets } from './schwab-data';
 import { createHmac } from 'node:crypto';
 import { activityBook, activityTypes, reconcile, type BrokerHistory } from './schwab-history';
 import { earlyClose, marketTime, newYorkDay } from '../ai/market-clock.mjs';
@@ -95,7 +97,14 @@ export function brokerClient(credentials: Credentials, request = fetch) {
     const since = (days: number) => new Date(at - days * 86400000).toISOString();
     async function get(path: string, query?: Record<string, string>) {
       const url = base + '/trader/v1/accounts' + path + (query ? '?' + new URLSearchParams(query) : '');
-      const res = await send(url, { method: 'GET', headers: { Authorization: 'Bearer ' + access } });
+      // Retry transient failures once, only on idempotent account reads.
+      const read = () => send(url, { method: 'GET', headers: { Authorization: 'Bearer ' + access } });
+      let res = await read().catch(() => null);
+      if (!res || res.status >= 500 || res.status === 408) {
+        await res?.body?.cancel().catch(() => {});
+        await new Promise(resolve => setTimeout(resolve, 450));
+        res = await read();
+      }
       if (res.status === 401) throw new BrokerError('expired');
       if (res.status === 403) throw new BrokerError('auth');
       if (res.status === 429) throw new BrokerError('busy');
@@ -139,7 +148,7 @@ export function brokerClient(credentials: Credentials, request = fetch) {
         suffix: number.slice(-4), type: label(account.type),
         cash: num(b.cashBalance), available: num(b.cashAvailableForTrading) ?? num(b.availableFundsNonMarginableTrade), buyingPower: num(b.buyingPower),
         liquidation: num(b.liquidationValue), positions, trades,
-        orders: openOrders(orders), orderLimitReached: orders.length >= 5000,
+        orderFeed: dayReceipts(orders,at), orders: openOrders(orders), orderLimitReached: orders.length >= 5000,
       };
     }));
     return { at, accounts: results };
@@ -162,7 +171,16 @@ export function brokerClient(credentials: Credentials, request = fetch) {
         ? [{ at, open, high, low, close, volume }] : [];
     }).sort((a,b) => Date.parse(a.at) - Date.parse(b.at));
   }
-  return { exchange, snapshot, quotes, daily };
+  function markets(access:string) {
+    return readMarkets(async (path,params)=>{
+      const r=await send(base+'/marketdata/v1/'+path+'?'+new URLSearchParams(params),{
+        method:'GET',headers:{Authorization:'Bearer '+access},
+      });
+      if(!r.ok) throw new BrokerError('network');
+      return r.json();
+    });
+  }
+  return { exchange, snapshot, quotes, daily, markets };
 }
 
 const terminal = new Set(['CANCELED', 'CANCELLED', 'FILLED', 'REJECTED', 'EXPIRED', 'REPLACED']);

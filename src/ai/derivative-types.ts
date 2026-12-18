@@ -6,7 +6,7 @@ export type OptionQuote = {
   at:string;
 } & ({last:number; bid?:never; ask?:never}|{last?:never; bid:number; ask:number});
 export type FutureQuote = {
-  kind:'future'; symbol:string; expiry:string; at:string; price:number;
+  kind:'future'; symbol:string; expiry:string; at:string; price:number; bid?:number; ask?:number;
 };
 export type InstrumentQuote = OptionQuote|FutureQuote;
 export type DerivativeTick = {
