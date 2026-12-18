@@ -80,7 +80,7 @@ try{
   await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
   assert(await nav.evaluate(el=>{
    const bar=el.getBoundingClientRect();
-   return getComputedStyle(el).position==='fixed' && bar.left>0 && bar.right<innerWidth && bar.bottom<innerHeight && bar.top>innerHeight/2;
+   return getComputedStyle(el).position==='fixed' && bar.height===66 && bar.left>0 && bar.right<innerWidth && bar.bottom<innerHeight && bar.top>innerHeight/2;
   }),`Floating navigation at ${width}px`);
   const items=nav.locator('.nav-item');
   assert.equal(await items.count(),tabs.length);
@@ -158,7 +158,8 @@ try{
  await page.getByText('昨收下方 3%',{exact:true}).waitFor();
  await page.keyboard.press('ArrowLeft');
  assert(await method.getByRole('radio',{name:'两仓滚雪球'}).isChecked());
- await page.getByRole('button',{name:'免费试算'}).click();
+ await page.getByRole('button',{name:'策略计算',exact:true}).click();
+ await page.getByRole('heading',{name:'策略计算结果'}).waitFor();
  await page.getByRole('heading',{name:'补仓回本试算'}).waitFor();
  await page.getByLabel('目标反弹（%）').fill('12');
  await page.getByText('第 1 档',{exact:false}).first().click();

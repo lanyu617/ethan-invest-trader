@@ -302,7 +302,7 @@ export function AiAnalysis({ state, owner, active, brokerOnly, orderFeed }: { or
       if (!result.ok) throw Error(data.error || '分析失败，请查看费用状态。');
       if (!alive.current) return;
       if (free) {
-        if (data.research?.version!==4 || data.content) throw Error('试算服务版本已更新，请刷新后重试。');
+        if (data.research?.version!==4 || data.content) throw Error('策略计算服务版本已更新，请刷新后重试。');
         desk.accept(data.dayPlan);
         setPreview(data); setNotice(''); return;
       }
@@ -373,14 +373,14 @@ export function AiAnalysis({ state, owner, active, brokerOnly, orderFeed }: { or
           {error && <p className="notice" role="alert">{error}</p>}
           {status && !status.configured && <p className="notice">AI 服务暂未配置完成。</p>}
           {status?.configured && status.budget.remaining<reserved && <p className="notice">本月应用预算不足。</p>}
-          {dual && masked && <p className={styles.note}>关闭隐私模式后可试算。</p>}
+          {dual && masked && <p className={styles.note}>关闭隐私模式后即可计算策略。</p>}
           <div className={styles.buttons}>
-            {dual && <Button kind="secondary" disabled={busy||!validRisk||masked} onClick={()=>void run(true)}>免费试算</Button>}
+            {dual && <Button kind="secondary" disabled={busy||!validRisk||masked} onClick={()=>void run(true)}>策略计算</Button>}
             <Button kind="primary" onClick={()=>void run()} disabled={busy||loading||!validRisk||!status?.configured||status.budget.remaining<reserved}>
               <Icon name="spark" size={17}/>{busy?'计算中…':'生成分析'}
             </Button>
           </div>
-          {status?.configured && <p className={styles.priceNote}>{dual?'免费试算不调用 AI。':''}生成分析预留 {compactMoney(reserved)}，按实际用量结算</p>}
+          {status?.configured && <p className={styles.priceNote}>{dual?'策略计算按预设规则运行，不调用 AI。':''}生成分析预留 {compactMoney(reserved)}，按实际用量结算</p>}
         </section>
         {notice && <p className={styles.status} role="status" aria-live="polite">{notice}</p>}
         <Usage status={status} dual={dual} news={news} busy={busy} refresh={refresh}/>
@@ -391,10 +391,10 @@ export function AiAnalysis({ state, owner, active, brokerOnly, orderFeed }: { or
         {dual && <DayPlanCard desk={desk} masked={masked} fingerprint={fingerprint} risk={risk} previewId={preview?.id}/>}
         {preview && <>
           <div className="section-heading">
-            <h2>策略试算</h2>
-            <button className="text-button" onClick={()=>{setPreview(null);setNotice('');}}>{selected?'返回报告':'关闭试算'}</button>
+            <h2>策略计算结果</h2>
+            <button className="text-button" onClick={()=>{setPreview(null);setNotice('');}}>{selected?'返回报告':'关闭结果'}</button>
           </div>
-          {masked?<p>试算已随隐私模式隐藏。</p>:stale?<p className="notice">持仓已变化或试算已过期，请重新试算。</p>:<>
+          {masked?<p>隐私模式已隐藏策略计算结果。</p>:stale?<p className="notice">持仓已变化或结果已过期，请重新计算。</p>:<>
             <p className={styles.stamp}>报价 {time(preview.quoteAt)} · 北京时间</p>
             <ResearchPanel key={preview.id} plan={preview.research}/>
           </>}

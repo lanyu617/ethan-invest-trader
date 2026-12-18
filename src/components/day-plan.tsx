@@ -63,7 +63,7 @@ export function DayPlanCard({desk,masked,fingerprint,risk,previewId}:{
   const stale=!!(expired || mismatch || changed || plan?.blocked || desk.superseded);
   const review=pending.filter(o=>o.review);
   const status=!open?'休市':plan?.blocked?'仅观察':stale?'待更新':plan?.verdict
-    ?(plan.id===desk.review?.id?'定时 AI 已复核':'AI 已复核'):plan?'规则试算':'常规盘';
+    ?(plan.id===desk.review?.id?'定时 AI 已复核':'AI 已复核'):plan?'策略计算':'常规盘';
   return <section className={'card '+css.card} aria-label="今日交易计划">
     <div className={styles.line}>
       <h2>今日交易计划</h2>
@@ -83,7 +83,7 @@ export function DayPlanCard({desk,masked,fingerprint,risk,previewId}:{
       </details>}
       {desk.warning && <p className={styles.message}>{desk.warning}</p>}
       {desk.syncError && today && <p className={styles.message}>提醒未同步，推送可能含已处理的委托。</p>}
-      {!open?<p className={styles.note}>开盘后自动试算。可在设置中开启本机提醒。</p>
+      {!open?<p className={styles.note}>开盘后自动计算策略。可在设置中开启本机提醒。</p>
       :!plan?<p className={styles.note}>{desk.auto||'等待开盘行情，也可手动生成分析。'}</p>:<>
         <div className={css.head}>
           <strong>TQQQ {plan.quote!==null&&usd(plan.quote)}</strong>
@@ -92,7 +92,7 @@ export function DayPlanCard({desk,masked,fingerprint,risk,previewId}:{
         {desk.superseded?<p className={styles.message}>其他设备已有更新的 AI 复核，请以最新计划为准。</p>
         :mismatch?<p className={styles.message}>持仓或参数已变化，更新计划后再核对新单。</p>
         :expired?<p className={styles.message}>报价已过期。更新后再挂新单，已挂 Day 单以 Schwab 为准。</p>:null}
-        {plan.verdict && previewId && plan.id!==previewId && <p className={styles.note}>试算仅供比较，今日计划保留 AI 复核结果。</p>}
+        {plan.verdict && previewId && plan.id!==previewId && <p className={styles.note}>策略计算结果仅供比较，今日计划保留 AI 复核结果。</p>}
         {!desk.superseded && plan.reason && <p className={styles.note}>{plan.reason}</p>}
         {changed && <p className={styles.message}>原挂单与新计划不同，请先在 Schwab 核对余单。</p>}
         {!!plan.reserved && !stale && <div className={css.funds}><span>买单合计预留</span><strong>{usd(plan.reserved)}</strong></div>}

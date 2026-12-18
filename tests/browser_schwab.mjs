@@ -60,6 +60,11 @@ export async function checkSchwab(page, base) {
   await page.setViewportSize({ width:320, height:844 });
   await page.screenshot({path:'.local-data/test-evidence/ui/home320.png'});
   await page.setViewportSize({width:390,height:844});
+  const sync = page.locator('[data-action="sync-broker"]');
+  assert.equal(await sync.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(41, 98, 255)');
+  for (const selector of ['.app-shell','.account-summary']) {
+    assert.equal(await page.locator(selector).first().evaluate(el=>getComputedStyle(el).backgroundImage),'none');
+  }
   await page.screenshot({path:'.local-data/test-evidence/ui/home390.png'});
   await page.setViewportSize({width:1250,height:880});
   await page.screenshot({path:'.local-data/test-evidence/ui/home1250.png'});

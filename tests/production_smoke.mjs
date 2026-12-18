@@ -41,6 +41,17 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(() => { window.__violations = []; document.addEventListener('securitypolicyviolation', event => window.__violations.push(event.violatedDirective)); });
   await page.goto(base); await page.waitForSelector('#login-form');
+  const icons = await page.locator('link[rel="icon"],link[rel="apple-touch-icon"]').evaluateAll(links=>links.map(link=>link.href));
+  assert(icons.some(url=>new URL(url).pathname==='/favicon.ico'));
+  const manifestURL = await page.locator('link[rel="manifest"]').evaluate(link=>link.href);
+  const manifest = await (await fetch(manifestURL)).json();
+  for (const {src} of manifest.icons) icons.push(new URL(src,manifestURL).href);
+  for (const url of new Set(icons)) {
+    assert.equal(new URL(url).origin,base);
+    const response = await fetch(url);
+    assert.equal(response.status,200,url);
+    assert.match(response.headers.get('content-type'),/^image\//,url);
+  }
   assert.equal(await page.locator('.bottom-nav').count(), 0);
   await page.locator('[name=username]').fill('interactive input');
   assert.equal(await page.locator('[name=username]').inputValue(), 'interactive input');

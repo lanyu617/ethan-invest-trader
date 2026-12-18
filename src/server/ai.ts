@@ -43,7 +43,7 @@ export function validateRequest(input: unknown): AnalysisRequest {
   if (!risk || !Number.isFinite(risk.maxPositionPct) || risk.maxPositionPct < 1 || risk.maxPositionPct > 100 || !Number.isFinite(risk.maxLossPct) || risk.maxLossPct < 0.1 || risk.maxLossPct > 30 || !Number.isFinite(risk.reserveCash) || risk.reserveCash < 0 || risk.reserveCash > 1e9) throw new HttpError(400, '请核对仓位、风险和保留现金。');
   if (risk.staged !== undefined && typeof risk.staged !== 'boolean') throw new HttpError(400, '请核对分批方式。');
   if ((risk.research!==undefined && typeof risk.research!=='boolean') || (risk.research && risk.staged) ||
-      (r.preview!==undefined && typeof r.preview!=='boolean') || (r.preview && (!risk.research || r.news))) throw new HttpError(400,'请核对双仓试算方式。');
+      (r.preview!==undefined && typeof r.preview!=='boolean') || (r.preview && (!risk.research || r.news))) throw new HttpError(400,'请核对双仓策略的计算方式。');
   return { requestId: r.requestId, mode: r.mode, news: r.news, ...(r.preview?{preview:true}:{}),
     risk: { maxPositionPct: risk.maxPositionPct, maxLossPct: risk.maxLossPct, reserveCash: risk.reserveCash,
       ...(risk.research?{research:true}:risk.staged===undefined?{}:{staged:risk.staged}) } };
@@ -157,7 +157,7 @@ export async function runAnalysis(request: AnalysisRequest, dependencies?: Marke
   }
   const identity={...(broker ? {dataSource:'schwab' as const,intraday} : {}),id:request.requestId,portfolioFingerprint:portfolioFingerprint(state),quoteAt:root.at,expiresAt:new Date(expiry).toISOString()};
   if (request.preview) {
-    if (!research) throw new HttpError(400,'请使用双仓试算。');
+    if (!research) throw new HttpError(400,'请选择双仓策略后再计算。');
     return {...identity,research,dayPlan:createDayPlan(now,identity,research,request.risk)};
   }
   // Only the scheduled server entry point supplies observations. Never trust
@@ -267,7 +267,7 @@ export const aiEndpoint = endpoint(async (request,headers) => {
   // A dedicated wire mode prevents older deployments accepting a free preview
   // as a paid short analysis during a client/server rollout or rollback.
   if ((input as {mode?:string})?.mode==='preview') {
-    if (input.preview!==true) throw new HttpError(400,'请重新试算。');
+    if (input.preview!==true) throw new HttpError(400,'请重新计算策略。');
     return runAnalysis(validateRequest({...input,mode:'short'}));
   }
   return runAnalysis(validateRequest(input));

@@ -129,7 +129,6 @@
 .mode {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
 .mode .picker {background:#e6edf8;margin:0;flex:1;max-width:320px;min-width:175px}
 .period {margin:14px 0;color:var(--muted);font-size:13px}
-.focus {background:linear-gradient(160deg,#eff6ff,white 36%)}
 .focus .heading .pickStrategy {font-size:17px;font-weight:650;color:var(--ink);background:transparent;border:0;padding-left:0}
 .focus .gain strong {font-size:clamp(26px,8cqw,36px)}
 .focus .gain small {color:var(--muted)}
