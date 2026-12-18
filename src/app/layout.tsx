@@ -5,11 +5,11 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false }, manifest: '/manifest.webmanifest',
   icons: {
     icon: [
-      { url: '/favicon.ico?v=4', sizes: '16x16 32x32 48x48', type: 'image/x-icon' },
-      { url: '/icons/icon-192.png?v=4', sizes: '192x192', type: 'image/png' },
-      { url: '/icons/brand.svg?v=4', sizes: 'any', type: 'image/svg+xml' },
+      { url: '/favicon.ico?v=5', sizes: '16x16 32x32 48x48', type: 'image/x-icon' },
+      { url: '/icons/icon-192.png?v=5', sizes: '192x192', type: 'image/png' },
+      { url: '/icons/brand.svg?v=5', sizes: 'any', type: 'image/svg+xml' },
     ],
-    apple: { url: '/icons/apple-touch-icon.png?v=4', sizes: '180x180' },
+    apple: { url: '/icons/apple-touch-icon.png?v=5', sizes: '180x180' },
   },
   // Keep installed iOS content below the status bar and Dynamic Island.
   appleWebApp: { capable: true, title: 'ETHAN TRADER', statusBarStyle: 'default' },

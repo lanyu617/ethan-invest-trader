@@ -1,7 +1,7 @@
 /* Only cache public offline resources. Never cache Next HTML, RSC, API or credentials. */
-const CACHE_NAME = 'ethan-trader-shell-0.5.3';
+const CACHE_NAME = 'ethan-trader-shell-0.5.4';
 const ROOT = new URL('./', self.location.href);
-const FILES = ['./offline.html', './manifest.webmanifest', './favicon.ico?v=4', './icons/brand.svg?v=4', './icons/icon-192.png?v=4', './icons/icon-512.png?v=4', './icons/maskable-512.png?v=4', './icons/apple-touch-icon.png?v=4'].map(path => new URL(path, ROOT).href);
+const FILES = ['./offline.html', './manifest.webmanifest', './favicon.ico?v=5', './icons/brand.svg?v=5', './icons/icon-192.png?v=5', './icons/icon-512.png?v=5', './icons/maskable-512.png?v=5', './icons/apple-touch-icon.png?v=5'].map(path => new URL(path, ROOT).href);
 const ALLOWED = new Set(FILES);
 self.addEventListener('install', event => { event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(FILES))); });
 self.addEventListener('activate', event => { event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('ethan-trader-shell-') && k !== CACHE_NAME).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
@@ -13,7 +13,7 @@ self.addEventListener('push', event => {
   event.waitUntil(self.registration.showNotification(title, {
     body: typeof payload?.body === 'string' ? payload.body : '查看今日交易计划',
     tag: typeof payload?.tag === 'string' ? payload.tag : 'market-reminder',
-    icon: new URL('./icons/icon-192.png?v=4', ROOT).href,
+    icon: new URL('./icons/icon-192.png?v=5', ROOT).href,
   }));
 });
 self.addEventListener('notificationclick', event => {
