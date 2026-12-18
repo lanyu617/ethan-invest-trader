@@ -1,3 +1,5 @@
+import { useBrokerStream } from './use-broker-stream';
+import type { Limits } from '../lib/account-risk';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SchwabView } from '../server/schwab';
 
@@ -5,7 +7,7 @@ export function useSchwab() {
   const [view, setView] = useState<SchwabView>();
   const [busy, setBusy] = useState(false);
   const pending = useRef<AbortController | null>(null);
-  const sync = useCallback(async (mode: 'auto' | 'refresh' | 'disconnect') => {
+  const sync = useCallback(async (mode: 'auto' | 'refresh' | 'disconnect' | 'limits', limits?:Limits) => {
     if (pending.current) return;
     const controller = new AbortController();
     pending.current = controller;
@@ -13,12 +15,12 @@ export function useSchwab() {
     try {
       const response = await fetch('/api/schwab', {
         method: 'POST', cache: 'no-store', credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }),
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode, limits }),
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(115000)]),
       });
       const result = await response.json();
       if (controller.signal.aborted) return;
-      if (response.ok) setView(result);
+      if (response.ok) { setView(result); return true; }
       else if (response.status === 401 || response.status === 403) setView(undefined);
       else setView(previous => ({ status: 'login', ...previous, warning: result.error || '嘉信同步失败。' }));
     } catch {
@@ -42,5 +44,6 @@ export function useSchwab() {
       pending.current = null;
     };
   }, [sync]);
-  return { view, busy, sync };
+  const stream=useBrokerStream(view?.status==='connected' && !!view.snapshot,sync);
+  return { view, busy, sync, stream };
 }

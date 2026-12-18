@@ -1,4 +1,6 @@
 'use client';
+import { mergedPrices } from '../hooks/use-broker-stream';
+import { authorizationClock } from '../lib/account-risk';
 import { useEffect, useRef, useState } from 'react';
 import { decodeState, freshState, type AppState } from '../core';
 import { LEGACY_KEY, useWorkspace, type WorkspaceModel } from '../hooks/use-workspace';
@@ -27,35 +29,40 @@ const tabs: [Page, string, string][] = [['decision', 'dashboard', '总览'], ['h
 export function Workspace() {
   const model = useWorkspace(); const pwa = usePwa();
   // Keep the request until login completes, including clicks on an existing locked tab.
-  const [openAnalysis, setOpenAnalysis] = useState(false);
+  const [requestedPage, setRequestedPage] = useState<Page|null>(null);
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get('view') === 'analysis') setOpenAnalysis(true);
+    const view=new URLSearchParams(window.location.search).get('view');
+    if (view==='analysis'||view==='settings') setRequestedPage(view);
     const worker = navigator.serviceWorker;
     const receive = (event: MessageEvent) => {
-      if (worker.controller && event.source === worker.controller && event.data?.type === 'OPEN_ANALYSIS') setOpenAnalysis(true);
+      if (worker.controller && event.source === worker.controller && event.data?.type === 'OPEN_ANALYSIS') setRequestedPage('analysis');
+      if(worker.controller && event.source===worker.controller && event.data?.type==='OPEN_SETTINGS') setRequestedPage('settings');
     };
     worker?.addEventListener('message', receive);
     return () => worker?.removeEventListener('message', receive);
   }, []);
   if (model.loading) return <main id="main" className="loading-shell"><BrandMark/><h1>ETHAN</h1><p>正在载入…</p></main>;
-  return <>{pwa.waiting && <div className="update-banner">发现新版本 <button className="text-button" onClick={pwa.update}>立即更新</button></div>}{model.user ? <PrivateWorkspace model={model} pwa={pwa} openAnalysis={openAnalysis} setOpenAnalysis={setOpenAnalysis}/> : <Login message={model.message} onLogin={model.login}/>}</>;
+  return <>{pwa.waiting && <div className="update-banner">发现新版本 <button className="text-button" onClick={pwa.update}>立即更新</button></div>}{model.user ? <PrivateWorkspace model={model} pwa={pwa} requestedPage={requestedPage} setRequestedPage={setRequestedPage}/> : <Login message={model.message} onLogin={model.login}/>}</>;
 }
-function PrivateWorkspace({ model, pwa, openAnalysis, setOpenAnalysis }: {
-  model: WorkspaceModel; pwa: ReturnType<typeof usePwa>; openAnalysis: boolean; setOpenAnalysis: (open: boolean) => void;
+function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage }: {
+  model: WorkspaceModel; pwa: ReturnType<typeof usePwa>; requestedPage: Page|null; setRequestedPage: (open: Page|null) => void;
 }) {
   const [page, setPage] = useState<Page>('decision'); const [dialog, setDialog] = useState<Dialog | null>(null);
   const schwab = useSchwab();
   const managed = model.brokerOnly || process.env.NODE_ENV === 'production' || !!schwab.view?.snapshot || schwab.view?.status === 'connected';
   const broker = managed ? brokerPortfolio(model.state, schwab.view) : null;
   const displayed = broker?.state ?? model.state;
-  const feed = useLivePrices(schwab.view?.status === 'connected', schwab.view?.snapshot?.at);
+  const poll = useLivePrices(schwab.view?.status === 'connected', schwab.view?.snapshot?.at);
+  const prices=mergedPrices(poll.prices,schwab.stream.prices);
+  const feed={prices,failed:poll.failed && !prices.TQQQ,streaming:schwab.stream.quotes};
+  const auth=authorizationClock(schwab.view?.authorized);
   const market = managed ? (schwab.view?.status === 'connected' ? applyPrices(model.automaticMarket, feed.prices, feed.failed) : null) : model.market;
   useEffect(() => {
-    if (!openAnalysis) return;
-    setPage('analysis');
+    if (!requestedPage) return;
+    setPage(requestedPage);
     window.scrollTo({ top: 0 });
-    setOpenAnalysis(false);
-  }, [openAnalysis, setOpenAnalysis]);
+    setRequestedPage(null);
+  }, [requestedPage, setRequestedPage]);
   const [toast, setToast] = useState(''); const timer = useRef<ReturnType<typeof setTimeout> | null>(null); const fileInput = useRef<HTMLInputElement>(null);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const notify = (text: string) => { if (timer.current) clearTimeout(timer.current); setToast(text); timer.current = setTimeout(() => setToast(''), 4500); };
@@ -130,6 +137,11 @@ function PrivateWorkspace({ model, pwa, openAnalysis, setOpenAnalysis }: {
         <span>{broker.reason || '嘉信只读 · 已对账'}{schwab.view?.snapshot && ' · '+new Date(schwab.view.snapshot.at).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})}</span>
         <button className="text-button" onClick={()=>setPage('settings')}>{broker.account?'未完成订单 '+broker.account.orders.length:'查看连接'} ›</button>
       </div>}
+      {broker && page!=='settings' && <div className="broker-status">
+        <span>{schwab.stream.orders?'订单推送已连接':'订单定时同步'}{schwab.stream.activity && ' · '+schwab.stream.activity.label+' '+new Date(schwab.stream.activity.at).toLocaleTimeString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})}</span>
+        <button className="text-button" onClick={()=>{setPage('settings');window.scrollTo({top:0});}}>风控中心{broker.block?' · 暂停计划':''} ›</button>
+      </div>}
+      {page!=='settings' && auth?.stage && <p className="notice">嘉信授权{auth.hours<=0?'已到预计续期时间':'预计还剩 '+auth.hours+' 小时'}，请在电脑上重新授权。</p>}
       <div hidden={page !== 'analysis'}><AiAnalysis orderFeed={!broker?.reason?broker?.account?.orderFeed:undefined} brokerOnly={model.brokerOnly} state={displayed} owner={model.user!.username} active={page === 'analysis'}/></div>
       {page === 'decision' && <Overview {...props} quote={quote} pending={broker?.mismatch} account={broker?.account} live={<LiveQuotes {...feed} masked={displayed.preferences.mask}/>}/>}{page === 'holdings' && (broker?.mismatch ? <p>待嘉信流水对账完成后显示交易记录。</p> : <Transactions {...props}/>)}{page === 'review' && (broker?.mismatch ? <p>待嘉信流水对账完成后显示收益。</p> : <Performance {...props} quote={quote} saving={model.saving} onSaveNote={note => run(async () => { await model.save(draft => { draft.reviewNote = note; }); notify('笔记已保存。'); })}/>)}{page === 'settings' && <Settings managed={managed} model={model} onAction={onAction} schwab={schwab}/>}
     </main>

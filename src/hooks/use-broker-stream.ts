@@ -1,0 +1,92 @@
+import {useEffect,useState} from 'react';
+import type {StreamEvent} from '../server/schwab-stream';
+import type {Prices} from '../lib/broker-portfolio';
+import type {useSchwab} from './use-schwab';
+
+const offline={quotes:false,orders:false,prices:{} as Prices};
+type Stream=typeof offline & {activity?:{label:string;at:number}};
+
+export function useBrokerStream(enabled:boolean,sync:ReturnType<typeof useSchwab>['sync']) {
+  const [state,set]=useState<Stream>(offline);
+  useEffect(()=>{
+    set(offline);
+    if(!enabled) return;
+    let current:AbortController|undefined,failures=0;
+    let retry:ReturnType<typeof setTimeout>,refresh:ReturnType<typeof setTimeout>|undefined,
+      check:ReturnType<typeof setTimeout>,watch:ReturnType<typeof setTimeout>;
+    function update(e:StreamEvent) {
+      if(e.type==='connected') {
+        if(e.quotes && e.orders) failures=0;
+        set(s=>({...s,quotes:e.quotes,orders:e.orders}));
+      } else if(e.type==='quote') {
+        set(s=>({...s,prices:{...s.prices,[e.symbol]:e.quote}}));
+      } else if(e.type==='activity'){
+        const activity={label:e.label,at:Date.now()};
+        set(s=>({...s,activity}));
+        if(!refresh) refresh=setTimeout(()=>{refresh=undefined;void sync('refresh');},900);
+        // A second read covers rapid fills inside the broker snapshot cooldown.
+        clearTimeout(check);
+        check=setTimeout(()=>void sync('refresh'),13000);
+      }
+    }
+    async function start(){
+      if(document.hidden || !navigator.onLine || current) return;
+      clearTimeout(retry);
+      const c=current=new AbortController();
+      let renew=false;
+      try {
+        watch=setTimeout(()=>c.abort(),30000);
+        const res=await fetch('/api/schwab/stream',{method:'POST',cache:'no-store',credentials:'same-origin',signal:c.signal});
+        if(!res.ok || !res.body || !res.headers.get('content-type')?.startsWith('application/x-ndjson')) return;
+        const reader=res.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buffer='';
+        while(current===c) {
+          const {done,value}=await reader.read();
+          if(done || current!==c) break;
+          clearTimeout(watch);watch=setTimeout(()=>c.abort(),30000);
+          const lines=(buffer+value).split('\n');
+          buffer=lines.pop()!;
+          for(const line of lines) {
+            const event=JSON.parse(line) as StreamEvent;
+            if(event.type==='renew') renew=true;
+            else update(event);
+          }
+        }
+      } catch { /* Snapshot polling continues independently. */ }
+      finally {
+        c.abort();
+        if(current===c) {
+          current=undefined;clearTimeout(watch);
+          set(s=>({...offline,activity:s.activity}));
+          retry=setTimeout(start,renew?250:Math.min(60000,3000*2**Math.min(failures++,5)));
+        }
+      }
+    }
+    function stop(){
+      clearTimeout(retry);clearTimeout(watch);
+      current?.abort();current=undefined;
+    }
+    function visible(){
+      if(document.hidden||!navigator.onLine) {stop();set(s=>({...offline,activity:s.activity}));}
+      else void start();
+    }
+    visible();
+    document.addEventListener('visibilitychange',visible);
+    window.addEventListener('online',visible);window.addEventListener('offline',visible);
+    return ()=>{
+      stop();clearTimeout(refresh);clearTimeout(check);
+      document.removeEventListener('visibilitychange',visible);
+      window.removeEventListener('online',visible);window.removeEventListener('offline',visible);
+    };
+  },[enabled,sync]);
+  return enabled?state:offline as Stream;
+}
+
+export function mergedPrices(poll:Prices,stream:Prices) {
+  const prices={...poll};
+  for(const [key,q] of Object.entries(stream)) {
+    const previous=prices[key];
+    if(!previous || (q.at>=previous.at && (q.realtime || !previous.realtime))) prices[key]=q;
+  }
+  return prices;
+}

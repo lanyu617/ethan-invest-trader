@@ -1,3 +1,4 @@
+import { accountRisk } from './account-risk';
 import type { AppState } from '../core';
 import type { Market } from '../portfolio';
 import type { LivePrice, Snapshot } from '../server/schwab-client';
@@ -37,14 +38,13 @@ export function brokerPortfolio(state: AppState, view: SchwabView | undefined, n
     : !account.history ? '等待嘉信历史流水同步' : account.mismatch;
   const reason = mismatch || view?.warning || (view?.status !== 'connected' ? '请重新授权嘉信' :
     snap && now - snap.at > 12 * 60000 ? '嘉信账户数据已过期' : null);
-  const available = account?.cash == null || account.available == null ? null :
-    Math.max(0, Math.min(account.cash, account.available));
-  const block = reason || (account?.orderLimitReached ? '未完成订单查询可能不完整' :
+  const {stops,available}=accountRisk(account,view?.limits);
+  const block = reason || stops[0] || (account?.orderLimitReached ? '未完成订单查询可能不完整' :
     account?.orders.length ? '嘉信已有未完成订单，请先核对余单，暂停生成新委托' :
     available === null ? '无法核实嘉信可交易现金' : null);
   const projected = {
     ...state, ledger: mismatch ? [] : account!.history.entries, ledgerSplits: [], valuationMarks: [],
-    brokerStamp: JSON.stringify([account?.id, account?.cash, available, account?.orders, block]),
+    brokerStamp: JSON.stringify([account?.id, account?.cash, available, account?.orders, block, view?.limits]),
   };
   return { state: projected, account, available, reason, block, mismatch };
 }

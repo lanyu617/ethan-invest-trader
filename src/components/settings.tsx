@@ -1,3 +1,4 @@
+import { RiskCenter } from './risk-center';
 import type { WorkspaceModel } from '../hooks/use-workspace';
 import { beijingTime } from '../lib/format';
 import { Icon, InfoRow, Intro } from './ui';
@@ -13,6 +14,7 @@ export function Settings({model,onAction,schwab,managed}:{managed?:boolean;model
   return <><Intro>设置</Intro>
     <div className="settings-grid">
       <div>
+        {managed && <RiskCenter connection={schwab} masked={model.state.preferences.mask}/>}
         <section className="card">
           <h2>账户</h2>
           <InfoRow label="用户名">{model.user?.username}</InfoRow>

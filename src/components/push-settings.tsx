@@ -175,7 +175,7 @@ function DevicePush({ session, afterOpen, close }: ReturnType<typeof useSchedule
       <dt>每半小时</dt><dd>{afterOpen(recurring)} – 次日 {afterOpen(ALERT_MINUTES[ALERT_MINUTES.length - 1])}</dd>
       <dt>{session.early ? '提前收盘' : '收盘'}</dt><dd>次日 {close}</dd>
     </dl>
-    <p>推送 TQQQ 涨跌和待挂提醒。开启金额隐私后只推行情。</p>
+    <p>推送 TQQQ 涨跌和待挂提醒。金额隐私会隐藏交易信息。本设备开启推送后，也会在嘉信授权预计到期前 24 小时和 6 小时收到提醒。</p>
     {(message || !device) && <p role="status" className={css.message}>{message || '正在检查本机推送状态…'}
       {retry && <button className="text-button" onClick={() => { setRetry(false); setMessage(''); setReload(n => n + 1); }}>重试</button>}
     </p>}

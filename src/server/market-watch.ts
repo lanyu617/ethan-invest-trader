@@ -101,6 +101,7 @@ interface Watch {
   now:()=>number;work:Work;scan:typeof scanMarket;
   track?:(tick:PaperTick)=>Promise<string>;
   derivatives?:(tick:Parameters<typeof recordDerivatives>[1])=>Promise<string>;
+  streamCheck?:()=>Promise<object>;
   paperReady?:()=>Promise<boolean>;
   seal:(report:AnalysisReport)=>string;
   send:(device:PushSubscription,msg:Message)=>Promise<'sent'|'failed'|'expired'>;
@@ -158,7 +159,8 @@ export async function runWatch(deps:Watch) {
   if(probe) {
     // The one-time installation check exercises the live quote and the free
     // preview, without saving a report, logging a price or listing devices.
-    await work('verified',{preview:!!reading,model:false,push:false,aiEnabled:claim.aiEnabled,
+    const streaming=await deps.streamCheck?.().catch(()=>({streamError:true}));
+    await work('verified',{...streaming,preview:!!reading,model:false,push:false,aiEnabled:claim.aiEnabled,
       ...(reading?.orderFeed ? {ordersReady:reading.orderFeed.complete,minutesReady:!!reading.quote?.intraday && !!reading.qqq?.intraday}:{}),
       aiConfigured:modelConfigured(),paperReady:await deps.paperReady?.().catch(()=>false)});
     return 200;
@@ -218,6 +220,28 @@ export async function marketWatch(token:string) {
     seal:report=>sealReview(owner,report),
     track:tick=>recordPerformance(owner,tick),
     derivatives:tick=>recordDerivatives(owner,tick),
+    async streamCheck(){
+      const stream=await cloudSchwab().stream(AbortSignal.timeout(18000));
+      const reader=stream.getReader();
+      const flags={quoteSubscription:false,orderSubscription:false,quoteReceived:false,liveTick:false};
+      try {
+        while(true) {
+          const row=await reader.read();
+          if(row.done) break;
+          const event=JSON.parse(new TextDecoder().decode(row.value));
+          if(event.type==='connected') {
+            flags.quoteSubscription=event.quotes;
+            flags.orderSubscription=event.orders;
+          }
+          if(event.type==='quote') {
+            flags.quoteReceived=true;
+            flags.liveTick ||= event.quote.realtime===true;
+          }
+          if(flags.quoteReceived && flags.orderSubscription && flags.liveTick) break;
+        }
+      } finally {await reader.cancel();}
+      return flags;
+    },
     paperReady:async()=>await paperStore(owner)('ready')===true,
     remove:target=>store('push',{op:'remove',owner,target,details:{}})
   });

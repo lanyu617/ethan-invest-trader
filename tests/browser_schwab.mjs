@@ -14,6 +14,9 @@ export async function checkSchwab(page, base) {
       legs: [{ symbol: 'QQQ', action: 'BUY', quantity: 2 }] }],
     trades: [{ at: Date.now(), status: 'VALID', net: -55, legs: [{ symbol: 'TQQQ', amount: 1, price: 55 }] }],
   };
+  let limits={cashFloor:0,minEquityPct:0,paused:false};
+  const monitor={equity:1234,maintenance:200,marginBalance:0,excess:1034,maintenanceCall:0,regTCall:0,closingOnly:false,equityPct:90,
+    options:[{symbol:'QQQ 261218C00500000',short:1,long:0,dte:3,expiry:'2026-12-18',value:-35}],shortValue:-35,longValue:0};
   const single = async route => {
     const at = new Date().toISOString();
     const history = { entries: [
@@ -21,8 +24,10 @@ export async function checkSchwab(page, base) {
       { id:'api-trade', at, kind:'buy', symbol:'TQQQ', price:50, amount:650, shares:13, fee:0, note:'' },
     ] };
     const prices = { TQQQ: { price:63.1, bid:63.09, ask:63.11, volume:1000, close:62, realtime:true, at } };
+    const payload=route.request().postDataJSON();
+    if(payload.mode==='limits') limits=payload.limits;
     const json = route.request().postDataJSON().mode === 'quotes' ? prices :
-      { status:'connected', snapshot:{at:Date.now(), accounts:[{...account, history, mismatch:null}]} };
+      { status:'connected', limits, authorized:Date.now()-6.5*86400000,snapshot:{at:Date.now(), accounts:[{...account,type:'MARGIN',monitor,history, mismatch:null}]} };
     await route.fulfill({ json });
   };
   const stateUrl=base+'/api/state';
@@ -76,6 +81,21 @@ export async function checkSchwab(page, base) {
     localStorage.removeItem(k+':risk');
     return [keys,localStorage.getItem('ethan-invest-trader.local.v1'),localStorage.getItem(k),risk?.reserveCash];
   }),[['unrelated'],null,null,40]);
+  const risk=page.getByRole('region',{name:'风控中心'});
+  await risk.getByText(/预计剩余/).waitFor();
+  await risk.getByText('暂停生成交易计划').click();
+  await risk.getByText('解除手动暂停').waitFor();
+  await risk.getByText('计划风控参数').click();
+  await risk.getByLabel(/额外保留现金/).fill('100');
+  await risk.getByLabel(/权益比例下限/).fill('45');
+  await risk.getByText('保存风控参数').click();
+  await risk.getByText('$200.00').waitFor();
+  assert.deepEqual(limits,{cashFloor:100,minEquityPct:45,paused:true});
+  await page.getByText(/期权权限与敞口/).click();
+  await page.getByText(/还有 3 天到期/).waitFor();
+  await page.setViewportSize({width:320,height:844});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await risk.screenshot({path:'.local-data/test-evidence/risk-center.png',style:'.app-header {visibility:hidden}'});
   await page.unroute(stateUrl);
   await page.unroute(url, single);
   await page.route(url, route => route.fulfill({ json: route.request().postDataJSON().mode === 'quotes' ? {} : route.request().postDataJSON().mode === 'disconnect'

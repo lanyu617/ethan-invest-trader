@@ -1,15 +1,20 @@
+import { remind, type Reminder } from './authorization-reminders';
+import { authorizationClock, defaults, parseLimits, type Limits } from '../lib/account-risk';
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { config, HttpError } from '../../server/config.mjs';
 import { store } from '../../server/store.mjs';
 import { brokerClient, BrokerError, type Credentials, type Snapshot, type Tokens } from './schwab-client';
 
 type Vault = {
+  limits?: Limits;
+  reminded?: string[];
   archive?: {accounts: Pick<Snapshot['accounts'][number], 'id'|'history'>[]};
   auth?: { credentials: Credentials; tokens: Tokens };
   snapshot?: Snapshot;
   warning?: string;
 };
 export type SchwabView = {
+  limits?: Limits;
   status: 'setup' | 'login' | 'connected';
   snapshot?: Snapshot;
   authorized?: number;
@@ -24,10 +29,10 @@ export function cloudSchwab() {
   const key = createHmac('sha256', process.env.APP_SESSION_SECRET!).update('schwab-cloud-v1:' + accountKey).digest();
   const owner = createHmac('sha256', key).update('owner').digest('hex');
   const call: Rpc = (op, token = null, payload = {}) => store('schwab', { op, owner, token, payload });
-  return { owner, ...schwabService(key, call) };
+  return { owner, ...schwabService(key, call, fetch, remind) };
 }
 
-export function schwabService(key: Buffer, rpc: Rpc, request = fetch) {
+export function schwabService(key: Buffer, rpc: Rpc, request = fetch, notify?:Reminder) {
   function decode(record: unknown): Vault {
     if (!record) throw new HttpError(503, '嘉信云端连接尚未初始化。');
     const { sealed } = record as { sealed: string | null };
@@ -62,15 +67,27 @@ export function schwabService(key: Buffer, rpc: Rpc, request = fetch) {
     const tokens = await brokerClient(credentials, request).exchange({ code });
     const prior = decode(record);
     const accounts = (prior.snapshot ?? prior.archive)?.accounts.map(({ id, history }) => ({ id, history }));
-    await save({ auth: { credentials, tokens }, archive: accounts ? { accounts } : undefined });
+    await save({ limits:prior.limits, auth: { credentials, tokens }, archive: accounts ? { accounts } : undefined });
   });
 
   function view(data: Vault): SchwabView {
     const stale = data.snapshot && Date.now() - data.snapshot.at > 12 * 60000;
     return {
+      limits:data.limits??defaults,
       status: data.auth ? 'connected' : 'login', authorized: data.auth?.tokens.authorized,
       snapshot: data.snapshot, warning: data.warning || (stale ? '云端快照已超过 12 分钟未更新。' : undefined),
     };
+  }
+  async function setLimits(input:unknown) {
+    const limits=parseLimits(input);
+    if(!limits) throw new HttpError(400,'请检查风控参数。');
+    return exclusive(async(record,save)=>{
+      const data=decode(record);
+      if(!data.auth) throw new HttpError(409,'请先连接嘉信。');
+      data.limits=limits;
+      await save(data);
+      return view(data);
+    });
   }
   async function sync(mode: Mode): Promise<SchwabView> {
     if (mode === 'disconnect') {
@@ -111,6 +128,12 @@ export function schwabService(key: Buffer, rpc: Rpc, request = fetch) {
         }
       }
       await save(data);
+      const stage=data.auth?authorizationClock(auth.tokens.authorized)?.stage:'due';
+      if(mode==='scheduled' && stage && notify) {
+        const sent=data.reminded??[];
+        const next=await notify(stage,sent).catch(()=>sent);
+        if(next.length>sent.length) {data.reminded=next; await save(data);}
+      }
       return view(data);
     });
   }
@@ -140,5 +163,11 @@ export function schwabService(key: Buffer, rpc: Rpc, request = fetch) {
     const minutes=auth?brokerClient(auth.credentials,request).markets(auth.tokens.access).minutes:null;
     return { view: view(data), prices, daily, minutes };
   }
-  return { login, sync, run, feed, markets, ready: () => rpc('ready') };
+  async function stream(signal:AbortSignal) {
+    const {auth,snapshot}=decode(await rpc('read'));
+    if(!auth || !snapshot || auth.tokens.expires<=Date.now()) throw new HttpError(409,'请同步嘉信。');
+    const held=snapshot.accounts.flatMap(a=>a.positions.map(p=>p.symbol));
+    return brokerClient(auth.credentials,request).stream(auth.tokens.access,held,signal);
+  }
+  return { stream, login, sync, run, setLimits, feed, markets, ready: () => rpc('ready') };
 }

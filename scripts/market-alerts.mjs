@@ -35,7 +35,18 @@ async function checkDeployment() {
 try {
   await client.connect();
   const command=process.argv[2]||'--status';
-  if (command==='--install' || command==='--validate') {
+  if (command==='--install-reminders') {
+    await client.query('begin');
+    await client.query(await fs.readFile(new URL('../supabase/authorization-reminders.sql',import.meta.url),'utf8'));
+    const {rows}=await client.query(`select
+      has_function_privilege('anon','public.ethan_reminder_devices(text)','execute') exposed,
+      has_function_privilege('authenticated','public.ethan_reminder_devices(text)','execute') direct,
+      has_function_privilege('service_role','public.ethan_reminder_devices(text)','execute') backend,
+      jsonb_array_length(public.ethan_reminder_devices(null)) as unrelated`);
+    if(rows[0].exposed || rows[0].direct || !rows[0].backend || rows[0].unrelated) throw Error('Reminder permissions');
+    await client.query('commit');
+    console.log('Reminder permissions verified');
+  } else if (command==='--install' || command==='--validate') {
     await client.query('begin');
     const sql=await fs.readFile(new URL('../supabase/market-alerts.sql',import.meta.url),'utf8');
     await client.query(sql);

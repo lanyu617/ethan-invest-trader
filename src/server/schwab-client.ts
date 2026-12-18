@@ -1,3 +1,5 @@
+import { relay } from './schwab-stream';
+import { accountMonitor } from './account-monitor';
 import { dayReceipts } from '../ai/broker-orders';
 import { readMarkets } from './schwab-data';
 import { createHmac } from 'node:crypto';
@@ -158,7 +160,7 @@ export function brokerClient(credentials: Credentials, request = fetch) {
       }).sort((a, b) => b.at - a.at);
       return {
         // The last four digits can coincide. Never expose account numbers or broker hashes.
-        id, history, mismatch: reconcile(history, num(b.cashBalance), positions),
+        id, history, monitor:accountMonitor(account,transactions,at), mismatch: reconcile(history, num(b.cashBalance), positions),
         suffix: number.slice(-4), type: label(account.type),
         cash: num(b.cashBalance), available: num(b.cashAvailableForTrading) ?? num(b.availableFundsNonMarginableTrade), buyingPower: num(b.buyingPower),
         liquidation: num(b.liquidationValue), positions, trades,
@@ -194,7 +196,14 @@ export function brokerClient(credentials: Credentials, request = fetch) {
       return r.json();
     });
   }
-  return { exchange, snapshot, quotes, daily, markets };
+  async function stream(access:string,held:string[],signal:AbortSignal) {
+    const res=await send(base+'/trader/v1/userPreference',{method:'GET',headers:{Authorization:'Bearer '+access}});
+    if(!res.ok) throw new BrokerError('network');
+    const info=rows(row(await res.json()).streamerInfo)[0];
+    if(!info) throw new BrokerError('data');
+    return relay(info,access,held,signal);
+  }
+  return { exchange, snapshot, quotes, daily, markets, stream };
 }
 
 const terminal = new Set(['CANCELED', 'CANCELLED', 'FILLED', 'REJECTED', 'EXPIRED', 'REPLACED']);

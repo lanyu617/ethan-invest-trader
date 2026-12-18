@@ -1,3 +1,4 @@
+import {AccountMonitor} from './risk-center';
 import { useState } from 'react';
 import type { useSchwab } from '../hooks/use-schwab';
 import { beijingTime, formatters } from '../lib/format';
@@ -33,6 +34,7 @@ export function SchwabPanel({ connection, masked }: { connection: ReturnType<typ
       <InfoRow label="现金余额">{usd(account.cash)}</InfoRow>
       <InfoRow label="可交易现金">{usd(account.available)}</InfoRow>
       {account.buyingPower !== null && <InfoRow label="购买力">{usd(account.buyingPower)}</InfoRow>}
+      <AccountMonitor account={account} masked={masked}/>
       <details open>
         <summary>当前持仓 · {account.positions.length}</summary>
         {account.positions.map((p, i) => <article key={i}>
