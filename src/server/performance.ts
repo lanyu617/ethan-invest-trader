@@ -92,7 +92,7 @@ export async function recordPerformance(owner:string,input:PaperTick,
       const next=newSession(day,prior.day);
       next.splits=prior.splits;
       if(!result) next.skippedDays++;
-      state={ledger:result?.ledger??state.ledger,frame:next};
+      state={ledger:result?.ledger??state.ledger,frame:next,lab:result?.row.point.lab?.book??state.lab};
     }
     if(!observe(state,tick,await current)) return 'stale';
     const result=settle(state);

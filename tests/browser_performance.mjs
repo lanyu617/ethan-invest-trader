@@ -1,3 +1,4 @@
+import {isTradingDay,nextDay} from '../src/ai/market-session.ts';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 
@@ -54,6 +55,15 @@ export async function checkPerformance(browser,base,login){
     await context.route('**/api/performance*',route=>{
       requests.push(route.request().method());
       if(mode==='error')return route.fulfill({status:503,json:{}});
+      if(new URL(route.request().url()).searchParams.get('series')==='lab') {
+        const rows=[];
+        for(let day='2026-12-11';rows.length<302;day=nextDay(day,-1)) {
+          if(!isTradingDay(day)) continue;
+          const n=rows.length, open=90-n*.08+5*Math.sin(n*.17);
+          rows.unshift({day,open,close:open+Math.cos(n)});
+        }
+        return route.fulfill({json:{rows}});
+      }
       const data=stats();
       const day=new URL(route.request().url()).searchParams.get('day');
       if(day && new URL(route.request().url()).searchParams.get('series')==='derivatives') {
@@ -155,6 +165,25 @@ export async function checkPerformance(browser,base,login){
     const exported=await auditFile;
     assert.equal(exported.suggestedFilename(),'ETHAN_DERIVATIVES_2026-12-10.json');
     assert.equal(JSON.parse(await readFile(await exported.path(),'utf8')).bars[0].slot,'09:32');
+    await tab('策略实验室');
+    const lab=panel.getByRole('region',{name:'策略实验室'});
+    await lab.getByText(/126 个交易日/).waitFor();
+    await lab.getByRole('button',{name:/区间突破/}).click();
+    await lab.getByText('区间突破 · 最近成交').waitFor();
+    await lab.getByLabel('回测窗口').selectOption('21');
+    await lab.getByText(/21 个交易日/).waitFor();
+    await lab.getByLabel('策略排序').selectOption('drawdown');
+    await lab.getByLabel('回测窗口').selectOption('252');
+    await lab.getByLabel('查看策略').selectOption('trend');
+    await lab.getByText('均线趋势 · 最近成交').waitFor();
+    for(const width of [320,390,1100]){
+      await page.setViewportSize({width,height:860});
+      await page.evaluate(()=>window.scrollTo(0,0));
+      assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth && document.documentElement.scrollWidth<=innerWidth));
+      await page.screenshot({path:'.local-data/test-evidence/ui/lab'+width+'.png'});
+    }
+    await lab.getByRole('button',{name:'上线后跟踪'}).click();
+    await lab.getByText('等待下一次盘中采样').waitFor();
     await tab('同期对比');
     const common=panel.getByRole('slider',{name:'五组同期收益率'});
     await common.press('Home');

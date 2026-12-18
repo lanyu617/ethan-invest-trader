@@ -293,7 +293,7 @@ export function AiAnalysis({ state, owner, active, brokerOnly, orderFeed }: { or
   };
   const run = async (free=false) => {
     if (inFlight.current) return;
-    inFlight.current = true; setBusy(true); setError(''); setNotice(free?'正在核对账本和行情…':'正在分析，请保持页面打开。');
+    inFlight.current = true; setBusy(true); setError(''); setNotice(free?'正在核对持仓和行情…':'正在分析，请保持页面打开。');
     try {
       const result = await fetch('/api/ai', { method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(235000),
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requestId: crypto.randomUUID(), mode: free?'preview':'short',
@@ -328,13 +328,13 @@ export function AiAnalysis({ state, owner, active, brokerOnly, orderFeed }: { or
   const superseded=report?.dayPlan && desk.verdictAt>Date.parse(report.dayPlan.asOf);
   const stale = current && (superseded || changed || expiredReport === current.id || current.portfolioFingerprint !== fingerprint || Date.parse(current.expiresAt) <= Date.now());
   const reserved = status ? (news ? status.reserveNews : status.reserveBasic) : 0;
-  return <section className={styles.page} aria-labelledby="ai-title">
+  return <section className={styles.page} aria-labelledby={performance?undefined:"ai-title"}>
     <header className={'page-intro '+styles.line}>
       <div className={styles.line}>
-        <h1 id="ai-title">AI 分析</h1>
+        <h1 id="ai-title">{performance?'策略表现':'AI 分析'}</h1>{performance && <span className={styles.model}>模拟</span>}
         {status?.configured && !performance && <span className={styles.model} title="请求模型">{status.model}</span>}
       </div>
-      <button type="button" className="text-button" onClick={()=>setPerformance(!performance)}>
+      <button type="button" className="text-button performance-switch" onClick={()=>{setPerformance(!performance);window.scrollTo({top:0});}}>
         <Icon name={performance?'spark':'chart'} size={17}/>{performance?'返回分析':'策略表现'}
       </button>
     </header>
@@ -344,7 +344,7 @@ export function AiAnalysis({ state, owner, active, brokerOnly, orderFeed }: { or
         <section className={'card '+styles.setup}>
           <div className={styles.line}>
             <strong>TQQQ</strong>
-            <label className={styles.news}>联网新闻<input type="checkbox" checked={news} disabled={busy} onChange={e=>setNews(e.target.checked)}/></label>
+            <label className={styles.news}>参考新闻<input type="checkbox" checked={news} disabled={busy} onChange={e=>setNews(e.target.checked)}/></label>
           </div>
           <fieldset className={styles.strategies} disabled={busy}>
             <legend className="visually-hidden">买入方式</legend>
@@ -358,7 +358,7 @@ export function AiAnalysis({ state, owner, active, brokerOnly, orderFeed }: { or
             <summary><span>策略参数</span><span className={styles.meta}>{strategies.find(s=>s.id===strategy)?.detail}</span></summary>
             {dual?<>
               <p className={styles.note}>10% 底仓长持，90% 分五档低接。上涨 16% 后启动移动止盈，从高点回落 3% 时复核卖出。</p>
-              <p className={styles.note}>成交备注可写 [底仓] 或 [1档] 至 [5档]。未标注时按最早买入的约一成持股估算底仓。</p>
+              <p className={styles.note}>{brokerOnly?'嘉信成交按买入时间分组，最早买入的约一成持股作为底仓。':'成交备注可写 [底仓] 或 [1档] 至 [5档]。未标注时按最早买入的约一成持股估算底仓。'}</p>
             </>:<p className={styles.note}>
               {strategy==='staged'?'每持有 3 批，下一批跌幅增加 1 个百分点。':''}
               每日最多一批，保留至少 {STANDARD_RULE.reserve}% 现金。次日起反弹 {STANDARD_RULE.rebound}% 时复核卖出。
@@ -380,7 +380,7 @@ export function AiAnalysis({ state, owner, active, brokerOnly, orderFeed }: { or
               <Icon name="spark" size={17}/>{busy?'计算中…':'生成分析'}
             </Button>
           </div>
-          {status?.configured && <p className={styles.priceNote}>{dual?'AI 已含试算 · ':''}预留 {compactMoney(reserved)}，按用量结算</p>}
+          {status?.configured && <p className={styles.priceNote}>{dual?'免费试算不调用 AI。':''}生成分析预留 {compactMoney(reserved)}，按实际用量结算</p>}
         </section>
         {notice && <p className={styles.status} role="status" aria-live="polite">{notice}</p>}
         <Usage status={status} dual={dual} news={news} busy={busy} refresh={refresh}/>

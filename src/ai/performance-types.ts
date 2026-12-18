@@ -4,6 +4,7 @@ export const accounts = ['hold','rules','ai'] as const;
 export type PaperAccount = (typeof accounts)[number];
 export type Balances<T> = Record<PaperAccount,T>;
 export interface PaperPoint {
+  lab?:import('./strategy-lab').LabPoint;
   day:string;
   price:number;
   equity:Balances<number>;

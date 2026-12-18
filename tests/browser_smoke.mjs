@@ -52,6 +52,9 @@ try{
  assert.equal((await page.request.get(base+'/api/state')).status(),401);
  assert.equal((await page.request.get(base+'/api/ai')).status(),401);
  await fs.mkdir('.local-data/test-evidence/auth',{recursive:true});await page.screenshot({path:'.local-data/test-evidence/auth/login.png'});
+ await page.getByLabel('显示密码').click();
+ assert.equal(await page.locator('[name=password]').getAttribute('type'),'text');
+ await page.getByLabel('隐藏密码').click();
  const login=async(p)=>{await p.locator('[name=username]').fill('test-owner');await p.locator('[name=password]').fill(password);await p.locator('#login-form [type=submit]').click();await p.waitForSelector('.bottom-nav');};
  await page.locator('[name=username]').fill('test-owner');await page.locator('[name=password]').fill('wrong');await page.locator('#login-form [type=submit]').click();await page.waitForFunction(()=>document.querySelector('#login-error')?.textContent.includes('不正确'));
  await login(page);

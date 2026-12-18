@@ -32,5 +32,5 @@ export function Performance({ state, market, quote, onSaveNote, saving }: Portfo
     <div className={`value-big num ${tone(result.annual,masked)}`}>{signed(result.annual,masked,metric==='rate')}</div>
     {!masked && <ProfitChart curve={result.curve} year={year} metric={metric}/>}</section>
     <ProfitCalendar points={result.points} entries={state.ledger ?? []} masked={state.preferences.mask}/>
-    <section className="card journal"><label className="field"><span>复盘笔记</span><textarea id="review-note" maxLength={20000} rows={4} value={note} onChange={e => setNote(e.target.value)}/></label><Button kind="secondary full" action="save-note" disabled={saving} onClick={() => onSaveNote(note)}>{saving ? '保存中…' : '保存笔记'}</Button></section></div></>;
+    <section className="card journal"><label className="field"><span>复盘笔记</span><textarea id="review-note" maxLength={20000} rows={4} placeholder="记录本次操作的原因、结果和下次要改进的地方" value={note} onChange={e => setNote(e.target.value)}/></label><Button kind="secondary full" action="save-note" disabled={saving} onClick={() => onSaveNote(note)}>{saving ? '保存中…' : '保存笔记'}</Button></section></div></>;
 }

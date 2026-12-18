@@ -265,3 +265,31 @@ test('gap exits preserve originating lots, keep the core, and release proceeds o
   assert(Math.abs(ready.frame.signals[1].available-triggered.row.detail.cash.ai)<.011);
   assert(limits(ready.frame.tickets).length>0);
 });
+
+test('new experiment uses Schwab prior days and the first full minute only, then carries an independent book',()=>{
+  const state=startPaper(first), f=state.frame;
+  const start=tick(f,'09:32',at(f,2)+3000);
+  start.tqqq.dailySource='Schwab';
+  observe(state,start,[]);
+  const pending=settle(state).row.point.lab;
+  assert.equal(pending.fill,null);
+  assert.equal(pending.book.passive.shares,0);
+  const bars=full(f);
+  bars[2]=minute(f,2,50);
+  const missing=close(state,bars.filter((_,i)=>i!==3)).row.point.lab;
+  assert.equal(missing.incomplete,true);
+  assert.equal(missing.book.passive.shares,0);
+  mergeMinutes(f,bars,Date.parse(f.end));
+  const result=settle(state);
+  const entry=result.row.point.lab;
+  assert.equal(entry.fill,100);
+  assert.equal(entry.book.passive.shares,99);
+  assert.deepEqual(entry,settle(state).row.point.lab);
+  const next={...carry(result,second),lab:entry.book};
+  const opening=tick(next.frame,'09:32',at(next.frame,2)+3000);
+  opening.tqqq.dailySource='Schwab';
+  observe(next,opening,[]);
+  const p=close(next,full(next.frame,110)).row.point.lab;
+  assert.equal(p.delta.passive,0);
+  assert.equal(p.equity.passive,10980.1);
+});

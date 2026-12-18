@@ -1,3 +1,5 @@
+import { cloudSchwab } from '@/server/schwab';
+import { closedDays } from '@/ai/strategy-lab';
 import { session } from '../../../../server/auth.mjs';
 import { config, HttpError } from '../../../../server/config.mjs';
 import { performanceDay, performanceHistory, summarizePerformance } from '@/server/performance';
@@ -15,6 +17,12 @@ export const GET=endpoint(async request=>{
   const day=params.get('day');
   if(day!==null && !isTradingDay(day)) throw new HttpError(400,'请选择交易日。');
   const offline=local && !process.env.SUPABASE_URL;
+  if(params.get('series')==='lab') {
+    if(offline) throw new HttpError(409,'请先连接嘉信账户。');
+    const rows=closedDays(await cloudSchwab().strategyBars(),Date.now()).slice(-302);
+    if(rows.length<71) throw new HttpError(503,'连续日线不足，暂时无法回测。');
+    return {rows};
+  }
   if(!day) {
     const empty={points:[],details:[]};
     const [funds,derivatives]=await Promise.all([

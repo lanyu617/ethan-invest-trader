@@ -94,6 +94,10 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage }: {
       case 'privacy': case 'strategy': case 'reset': setDialog({ kind: action }); break;
     }
   };
+  const openSettings=(anchor:string)=>{
+    setPage('settings');
+    requestAnimationFrame(()=>document.getElementById(anchor)?.scrollIntoView({block:'start'}));
+  };
   const quote = <Quote managed={managed} market={market} masked={model.state.preferences.mask} error={model.marketError} refreshing={model.refreshing} onAction={onAction}/>;
   const props = { state: displayed, market, onAction, managed };
   let modal: React.ReactNode = null;
@@ -133,17 +137,19 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage }: {
       </div>
     </div></header>
     <main id="main" className={`page page-${page}`}><div id="network-status" className={`offline-bar ${pwa.online ? 'hidden' : ''}`}>当前离线 · 恢复网络后才能保存</div>
-      {broker && page !== 'settings' && <div className={'broker-status'+(broker.reason?' warning':'')}>
-        <span>{broker.reason || '嘉信只读 · 已对账'}{schwab.view?.snapshot && ' · '+new Date(schwab.view.snapshot.at).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})}</span>
-        <button className="text-button" onClick={()=>setPage('settings')}>{broker.account?'未完成订单 '+broker.account.orders.length:'查看连接'} ›</button>
-      </div>}
-      {broker && page!=='settings' && <div className="broker-status">
-        <span>{schwab.stream.orders?'订单推送已连接':'订单定时同步'}{schwab.stream.activity && ' · '+schwab.stream.activity.label+' '+new Date(schwab.stream.activity.at).toLocaleTimeString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})}</span>
-        <button className="text-button" onClick={()=>{setPage('settings');window.scrollTo({top:0});}}>风控中心{broker.block?' · 暂停计划':''} ›</button>
+      {broker && page!=='settings' && (page==='decision'||broker.block) && <div className={'broker-status'+(broker.reason?' warning':'')}>
+        <div className="broker-health">
+          <span className="health-label">{broker.reason || '嘉信已对账'}{schwab.view?.snapshot && ' · '+new Date(schwab.view.snapshot.at).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})}</span>
+          <button className="text-button" onClick={()=>openSettings(schwab.view?.status==='setup'?'broker-account':'risk-center')}>{broker.block?'计划暂停 · 查看原因':'风控中心'} <Icon name="chevron" size={14}/></button>
+        </div>
+        {page==='decision' && <button className="broker-orders" onClick={()=>openSettings('broker-account')}>
+          <span>{schwab.stream.orders?'订单推送已连接':'订单定时同步'}{schwab.stream.activity && ' · '+schwab.stream.activity.label+' '+new Date(schwab.stream.activity.at).toLocaleTimeString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})}</span>
+          <span>{broker.account?'未完成 '+broker.account.orders.length+' 笔':'查看连接'} ›</span>
+        </button>}
       </div>}
       {page!=='settings' && auth?.stage && <p className="notice">嘉信授权{auth.hours<=0?'已到预计续期时间':'预计还剩 '+auth.hours+' 小时'}，请在电脑上重新授权。</p>}
       <div hidden={page !== 'analysis'}><AiAnalysis orderFeed={!broker?.reason?broker?.account?.orderFeed:undefined} brokerOnly={model.brokerOnly} state={displayed} owner={model.user!.username} active={page === 'analysis'}/></div>
-      {page === 'decision' && <Overview {...props} quote={quote} pending={broker?.mismatch} account={broker?.account} live={<LiveQuotes {...feed} masked={displayed.preferences.mask}/>}/>}{page === 'holdings' && (broker?.mismatch ? <p>待嘉信流水对账完成后显示交易记录。</p> : <Transactions {...props}/>)}{page === 'review' && (broker?.mismatch ? <p>待嘉信流水对账完成后显示收益。</p> : <Performance {...props} quote={quote} saving={model.saving} onSaveNote={note => run(async () => { await model.save(draft => { draft.reviewNote = note; }); notify('笔记已保存。'); })}/>)}{page === 'settings' && <Settings managed={managed} model={model} onAction={onAction} schwab={schwab}/>}
+      {page === 'decision' && <Overview {...props} quote={managed && prices.TQQQ && !feed.failed?null:quote} pending={broker?.mismatch} account={broker?.account} live={<LiveQuotes {...feed} masked={displayed.preferences.mask}/>}/>}{page === 'holdings' && (broker?.mismatch ? <p>待嘉信流水对账完成后显示交易记录。</p> : <Transactions {...props}/>)}{page === 'review' && (broker?.mismatch ? <p>待嘉信流水对账完成后显示收益。</p> : <Performance {...props} quote={quote} saving={model.saving} onSaveNote={note => run(async () => { await model.save(draft => { draft.reviewNote = note; }); notify('笔记已保存。'); })}/>)}{page === 'settings' && <Settings managed={managed} model={model} onAction={onAction} schwab={schwab}/>}
     </main>
     {modal}<div id="toast" className={`toast ${toast ? 'visible' : ''}`} role="status" aria-live="polite">{toast}</div>
     {!managed && <input type="file" id="backup-input" ref={fileInput} accept="application/json,.json" hidden onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (!file || model.saving) return; run(async () => { if (file.size > 4_000_000) throw new Error('备份超过 4 MB。'); setDialog({ kind: 'restore', state: decodeState(await file.text()) }); }); }}/>}

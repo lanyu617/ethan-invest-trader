@@ -8,11 +8,14 @@ const labels={buy:'买入',sell:'卖出',dividend:'分红',income:'分红或调�
 export function Transactions({ state, market, onAction, managed }: PortfolioProps) {
   const entries = state.ledger ?? [];
   const {usd,qty}=formatters(state.preferences.mask);
+  const [query,search]=useState('');
   const [filter,setFilter]=useState('all');
   const b=useMemo(()=>value(state.ledger??[],market??{ price:0,at:'',source:'',marks:[],splits:state.ledgerSplits??[] },
     market?{price:market.price,at:market.at}:null),[state.ledger,state.ledgerSplits,market]);
-  const rows=entries.filter(t=>filter==='all' || (filter==='cash' ? isCash(t.kind) || t.kind==='income' : !isCash(t.kind) && t.kind!=='income')).reverse();
-  return <><Intro>交易与现金</Intro><LegacyNotice state={state}/>
+  const text=query.trim().toUpperCase();
+  const rows=entries.filter(t=>!text || [isCash(t.kind)||t.kind==='income'?'USD':symbolOf(t),labels[t.kind],t.tradeDate??beijingTime(t.at)]
+    .some(value=>value.toUpperCase().includes(text))).filter(t=>filter==='all' || (filter==='cash' ? isCash(t.kind) || t.kind==='income' : !isCash(t.kind) && t.kind!=='income')).reverse();
+  return <><Intro>成交与资金</Intro><LegacyNotice state={state}/>
     <div className="ledger-grid">
       <div>
         <section className="card">
@@ -25,7 +28,11 @@ export function Transactions({ state, market, onAction, managed }: PortfolioProp
         {b.positions.some(p=>p.shares>0) && <section className="card"><h2>当前持仓</h2><Positions positions={b.positions} masked={state.preferences.mask}/></section>}
       </div>
       <section className="card activity">
-        <div className="between"><h2>交易记录</h2>{!managed && <button className="icon-button quiet" title="导出备份" aria-label="导出备份" data-action="export" onClick={()=>onAction('export')}><Icon name="download" size={18}/></button>}</div>
+        <div className="between"><h2>交易记录 <small className="result-count">{rows.length} 笔</small></h2>{!managed && <button className="icon-button quiet" title="导出备份" aria-label="导出备份" data-action="export" onClick={()=>onAction('export')}><Icon name="download" size={18}/></button>}</div>
+        {entries.length>0 && <div className="ledger-search">
+          <input type="search" aria-label="搜索交易记录" placeholder="搜索代码、交易类型或日期" value={query} onChange={e=>search(e.target.value)}/>
+          {query && <button className="icon-button" aria-label="清空搜索" onClick={()=>search('')}><Icon name="close" size={16}/></button>}
+        </div>}
         {entries.length>0 && <div className="range-picker" role="group" aria-label="筛选记录">
           {[['all','全部'],['trades','证券'],['cash',managed?'资金':'出入金']].map(([key,title])=><button key={key} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{title}</button>)}
         </div>}
@@ -45,7 +52,7 @@ export function Transactions({ state, market, onAction, managed }: PortfolioProp
             </div>}
           </div>
           {t.note && !state.preferences.mask && <p className="small">{t.note}</p>}
-        </article>) : <div className="empty"><p>{entries.length?'暂无此类记录':'还没有交易记录'}</p></div>}
+        </article>) : <div className="empty"><p>{text?'没有匹配的记录，试试其他关键词或分类。':entries.length?'暂无此类记录':'还没有交易记录'}</p></div>}
       </section>
     </div>
   </>;

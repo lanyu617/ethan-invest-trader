@@ -1,15 +1,16 @@
 'use client';
 
-import { useEffect, useState, type PointerEvent, type ReactNode } from 'react';
+import { labKeys, labNames, labRules, labStats, replay, seed, type LabDay, type LabKey } from '../ai/strategy-lab';
+import { useEffect, useMemo, useState, type PointerEvent, type ReactNode } from 'react';
 import { accounts, type PaperAccount, type PaperDetail, type PaperOrder, type Performance } from '../ai/performance-types';
 import { derivativeKeys, type DerivativeKey, type DerivativePerformance, type DerivativeState, type DerivativeTick } from '../ai/derivative-types';
 import { api } from '../lib/client-api';
 import { Icon } from './ui';
 import css from './strategy-performance.module.css';
 
-const labels={hold:'长持',rules:'纯量化',ai:'量化 + AI',option:'临期期权',future:'微型期货'};
+const labels={...labNames,hold:'长持',rules:'纯量化',ai:'量化 + AI',option:'临期期权',future:'微型期货'};
 const allAccounts=[...accounts,...derivativeKeys];
-type Account=PaperAccount|DerivativeKey;
+type Account=PaperAccount|DerivativeKey|LabKey;
 const decisions={consider:'允许新增',observe:'观察',avoid:'暂缓新增',skipped:'跳过复核',failed:'复核未完成',disabled:'复核关闭',unavailable:'无可用判断'};
 const kinds={core:'建底仓',market:'市价',limit:'限价',stop:'止盈'};
 const states={open:'待成交',expired:'已到期',filled:'已成交',canceled:'已撤销',unknown:'待核实'};
@@ -400,7 +401,7 @@ function Derivatives({data}:{data:DerivativePerformance}) {
 
 function CommonReturns({base,other}:{base:Performance;other:DerivativePerformance}) {
   const byDay=new Map(other.points.map(p=>[p.day,p]));
-  const points:ChartPoint<Account>[]=[];
+  const points:ChartPoint<PaperAccount|DerivativeKey>[]=[];
   for(const p of base.points) {
     const d=byDay.get(p.day);
     if(!p.closed || p.incomplete || !d?.closed || d.incomplete.option || d.incomplete.future) continue;
@@ -412,17 +413,120 @@ function CommonReturns({base,other}:{base:Performance;other:DerivativePerformanc
     {points.length<2?<section className={'card '+css.empty}>
       <Icon name="chart" size={32}/>
       <h2>等待共同收盘数据</h2>
-      <p>五组账户都有两个完整收盘日后显示同期收益。</p>
+      <p>原有三组 TQQQ 和两组衍生品都有两个完整收盘日后显示对比。</p>
     </section>:<section className="card">
       <ReturnChart series={allAccounts} points={points} initial={points[0].equity} title="同期收益率" label="五组同期收益率"/>
-      <p className={css.meta}>以 {points[0].day} 各组收盘净值为起点，仅比较五组数据完整的收盘日。</p>
+      <p className={css.meta}>以 {points[0].day} 各组收盘净值为起点，比较原有三组 TQQQ 和两组衍生品数据完整的收盘日。实验室单独统计。</p>
     </section>}
   </div>;
 }
 
+function StrategyLab({history,refresh}:{history:Performance['points'];refresh:number}) {
+  const live=history.flatMap(p=>p.lab?[p.lab]:[]);
+  const [forward,setForward]=useState(false);
+  const [rows,setRows]=useState<LabDay[]|null>(null);
+  const [error,setError]=useState(false);
+  const [attempt,retry]=useState(0);
+  const [length,range]=useState(126);
+  const [choice,select]=useState<LabKey>('trend');
+  const [sort,sortBy]=useState<'gain'|'drawdown'|'trades'>('gain');
+  useEffect(()=>{
+    if(forward) return;
+    let stale=false;
+    setError(false);setRows(null);
+    void api<{rows:LabDay[]}>('performance?series=lab').then(data=>{
+      if(!Array.isArray(data.rows) || data.rows.length<71) throw Error('Missing prices');
+      if(!stale) {
+        setRows(data.rows);
+        range(n=>n+50<=data.rows.length?n:21);
+      }
+    }).catch(()=>{if(!stale)setError(true);});
+    return ()=>{stale=true;};
+  },[forward,refresh,attempt]);
+  const backtest=useMemo(()=>rows?replay(rows,length):[],[length,rows]);
+  const points=forward?live:backtest;
+  const stats=labStats(points);
+  const selected=stats[choice],last=points.at(-1);
+  const delta=selected.gain-stats.passive.gain;
+  const ordered=labKeys.slice().sort((a,b)=>sort==='trades'?stats[a].trades-stats[b].trades:stats[b][sort]-stats[a][sort]);
+  const trades=points.filter(p=>p.delta[choice]).reverse();
+  const gaps=points.filter(p=>p.incomplete).length;
+  return <section aria-label="策略实验室" className={css.lab}>
+    <div className={css.mode}>
+      <div role="group" aria-label="实验数据来源" className={css.picker}>
+        <button aria-pressed={!forward} onClick={()=>setForward(false)}>历史回测</button>
+        <button aria-pressed={forward} onClick={()=>setForward(true)}>上线后跟踪</button>
+      </div>
+      {!forward && rows && <select aria-label="回测窗口" value={length} onChange={e=>range(Number(e.target.value))}>
+        {[21,63,126,252].map(n=><option key={n} disabled={rows.length<n+50} value={n}>近 {n} 日</option>)}
+      </select>}
+    </div>
+    {!forward && !rows && (error?<p className="notice" role="alert">无法读取连续的嘉信日线。<button className="text-button" onClick={()=>retry(n=>n+1)}>重新获取</button></p>:<p role="status">正在读取嘉信日线…</p>)}
+    {forward && !last && <section className={'card '+css.empty}>
+      <Icon name="chart" size={32}/><h2>等待下一次盘中采样</h2>
+      <p>跟踪从上线后首个有效交易时点开始。历史回测独立展示，不计入跟踪结果。</p>
+      <button className="text-button" onClick={()=>setForward(false)}>先看历史回测</button>
+    </section>}
+    {last && <>
+      <div className={css.period}>{points[0].day} 至 {last.day} · {points.length} 个交易日 · TQQQ</div>
+      {gaps>0 && <p role="alert" className="notice">{gaps} 天数据不完整，缺失的成交未补算。</p>}
+      <div className={css.layout}>
+        <div>
+          <section className={'card '+css.focus}>
+            <div className={css.heading}><select className={css.pickStrategy} aria-label="查看策略" value={choice} onChange={e=>select(e.target.value as LabKey)}>
+                {labKeys.map(k=><option key={k} value={k}>{labNames[k]}</option>)}
+              </select><span className={css.badge}>{forward?'跟踪收益':'回测收益'}</span></div>
+            <div className={css.gain}><strong className={tone(selected.gain)}>{pct(selected.gain,true)}</strong>
+              <small>{choice==='passive'?'基准收益':Math.abs(delta)<.005?'与长持持平':(delta>=0?'领先长持 ':'落后长持 ')+Math.abs(delta).toFixed(2)+' 个百分点'}</small></div>
+            <div className={css.stats}><span>最大回撤<b>{pct(selected.drawdown)}</b></span>
+              <span>平均仓位<b>{pct(selected.exposure)}</b></span><span>模拟成交<b>{selected.trades} 笔</b></span></div>
+            <ReturnChart key={choice+length+String(forward)} series={choice==='passive'?['passive']:[choice,'passive']}
+              points={points} initial={seed} label="实验策略收益走势" title="收益走势"/>
+            <p className={css.rule}><strong>调仓规则</strong>　{labRules[choice]}</p>
+          </section>
+          <details className={'card '+css.method}>
+            <summary>如何计算收益和回撤</summary>
+            <p>每组独立使用 $10,000 模拟资金，按整股交易，买卖各扣成交额的 0.1%。只在目标档位变化时调仓，不融资，不计分红、现金利息或税费。</p>
+            <p>信号只用上一交易日及更早的收盘价。{forward?'首次盘中信号确认后，按下一完整分钟的开盘价模拟成交。盘中结果可能变化。':'每次切换区间都从现金开始，用区间前 50 个交易日计算信号，按次日开盘价模拟成交。'}</p>
+            <p>最大回撤按每日净值相对先前高点的最大跌幅计算。平均仓位按每日持仓市值占净值的比例计算。历史模拟不能预测未来表现。</p>
+          </details>
+        </div>
+        <div>
+          <section className="card">
+            <div className={css.heading}><h2>五组对比</h2>
+              <select aria-label="策略排序" value={sort} onChange={e=>sortBy(e.target.value as typeof sort)}>
+                <option value="gain">收益从高到低</option><option value="drawdown">回撤从小到大</option><option value="trades">交易从少到多</option>
+              </select>
+            </div>
+            <p className={css.meta}>点选策略可查看走势、调仓规则和最近成交。</p>
+            <div className={css.ranks}>
+              {ordered.map(k=><button key={k} aria-pressed={k===choice} onClick={()=>{
+                select(k);
+                const top=document.querySelector<HTMLElement>('[aria-label="策略实验室"]');
+                if(top && top.getBoundingClientRect().width<880) top.scrollIntoView({block:'start'});
+              }}>
+                <span><Name account={k}/><small>{stats[k].trades} 笔 · 回撤 {pct(stats[k].drawdown)}</small></span>
+                <span><b className={tone(stats[k].gain)}>{pct(stats[k].gain,true)}</b><small>{dollars.format(stats[k].equity)}</small></span>
+              </button>)}
+            </div>
+          </section>
+          <section className="card">
+            <div className={css.heading}><h2>{labels[choice]} · 最近成交</h2><small>美东日期</small></div>
+            {!trades.length && <p className={css.meta}>区间内没有模拟成交，未交易的资金保留为现金。</p>}
+            {trades.slice(0,5).map(p=><div className={css.trade} key={p.day}>
+              <small>{p.day}</small><span>{p.delta[choice]>0?'买入':'卖出'} {Math.abs(p.delta[choice])} 股</span>
+              <b>{dollars.format(p.fill!)}</b>
+            </div>)}
+          </section>
+        </div>
+      </div>
+    </>}
+  </section>;
+}
+
 export function StrategyPerformance() {
   const [data,setData]=useState<Performance|null>(null);
-  const [group,setGroup]=useState<'tqqq'|'derivatives'|'common'>('tqqq');
+  const [group,setGroup]=useState<'tqqq'|'derivatives'|'common'|'lab'>('tqqq');
   const [busy,setBusy]=useState(true);
   const [error,setError]=useState(false);
   const [refresh,setRefresh]=useState(0);
@@ -438,20 +542,21 @@ export function StrategyPerformance() {
   const derivatives=data?.derivatives;
   return <section aria-label="策略表现" aria-busy={busy} className={css.panel}>
     <div className={css.heading}>
-      <div><h2>策略表现</h2><span className={css.badge}>模拟账户</span></div>
+      <span className={css.meta}>{group==='lab'?'嘉信日线与分钟线 · 仅模拟':'嘉信行情 · 早期模拟含 Yahoo 数据'}</span>
       <button type="button" className="text-button" onClick={()=>setRefresh(n=>n+1)} disabled={busy}>
         <Icon name="refresh" size={15}/>{error?'重试':'刷新'}
       </button>
     </div>
-    <p className={css.meta}>新增模拟记录使用嘉信分钟线及合约盘口。切换前的历史模拟含 Yahoo 行情，模拟盈亏独立于实盘。</p>
     {error && <p className="notice" role="alert">暂时无法更新策略表现。</p>}
     {!data && busy && <p role="status">正在读取模拟记录…</p>}
     {data && <div className={css.groups} role="group" aria-label="模拟账户分组">
       <button type="button" aria-pressed={group==='tqqq'} onClick={()=>setGroup('tqqq')}>TQQQ</button>
-      <button type="button" aria-pressed={group==='derivatives'} onClick={()=>setGroup('derivatives')}>纳指期权与期货</button>
+      <button type="button" aria-pressed={group==='lab'} onClick={()=>setGroup('lab')}>策略实验室</button>
+      <button type="button" aria-pressed={group==='derivatives'} onClick={()=>setGroup('derivatives')} aria-label="纳指期权与期货">期权期货</button>
       <button type="button" aria-pressed={group==='common'} onClick={()=>setGroup('common')}>同期对比</button>
     </div>}
-    {data && group!=='tqqq' && (!derivatives?<p role="alert" className="notice">暂时无法读取期权和期货账户，请刷新重试。</p>:
+    {data && group==='lab' && <StrategyLab history={data.points} refresh={refresh}/>}
+    {data && (group==='common'||group==='derivatives') && (!derivatives?<p role="alert" className="notice">暂时无法读取期权和期货账户，请刷新重试。</p>:
       group==='derivatives'?<Derivatives data={derivatives}/>:<CommonReturns base={data} other={derivatives}/>)}
     {data && group==='tqqq' && (count===0?<section className={'card '+css.empty}>
       <Icon name="chart" size={32}/>

@@ -1,3 +1,4 @@
+import { closedDays, signal, step, type LabBook, type LabSignal } from './strategy-lab';
 import { book, type Entry, type Market } from '../portfolio';
 import type { PaperBar } from '../server/paper-bars';
 import { dayOrders, type DayOrder } from './day-orders';
@@ -35,12 +36,13 @@ export interface Observation {
   qqq:number|null; qqqAt:string|null;
 }
 export interface PaperDay {
+  experiment?:LabSignal;
   day:string; start:string; end:string; version:string;
   splits:Market['splits']; snapshots:Observation[]; tickets:Ticket[];
   signals:Signal[]; decision:Decision|null;
   bars:PaperBar[]; updated:string; official:number|null; skippedDays:number;
 }
-export interface PaperState {ledger:Ledgers; frame:PaperDay}
+export interface PaperState {lab?:LabBook;ledger:Ledgers; frame:PaperDay}
 export interface PaperTick {
   day:string; slot:string; now:number; observed:number;
   tqqq?:Market; qqq?:Market; decision:Decision|null;
@@ -141,6 +143,12 @@ export function observe(state:PaperState,tick:PaperTick,bars:PaperBar[]) {
   }
   if(!frame.signals.length && tqqq && qqq && valid && index && observed<Date.parse(frame.end)) {
     prepare(state,{...tqqq,splits:frame.splits},qqq,observed);
+  }
+  if(!frame.experiment && valid && tqqq?.dailySource==='Schwab' && tqqq.bars?.length &&
+      Math.ceil(observed/minute)*minute<Date.parse(frame.end)) {
+    const history=closedDays(tqqq.bars,Date.parse(frame.start)-1);
+    const target=signal(history,frame.day,state.lab);
+    if(target) frame.experiment={...target,at:iso(Math.ceil(observed/minute)*minute)};
   }
   frame.snapshots.push({slot:tick.slot,at:iso(observed),price:valid?tqqq!.price:null,quoteAt:valid?tqqq!.at:null,
     qqq:index?qqq!.price:null,qqqAt:index?qqq!.at:null});
@@ -249,6 +257,13 @@ export function settle(state:PaperState):{ledger:Ledgers;row:StoredDay}|null {
   else if(signals[0].status==='paused') notes.push('QQQ 暂停新增');
   if(closed && !decision) notes.push('未取得定时复核');
   const point:PaperPoint={day,price,equity,closed,incomplete,impact,reviewed,deferred:canceled.length>0,utilization,trades};
+  const order=frame.experiment;
+  if(order || state.lab) {
+    const fill=order?bars.find(b=>b.at===order.at || Date.parse(b.at)===Date.parse(order.at))?.open??null:null;
+    const ratio=frame.splits.filter(s=>newYorkDay(Date.parse(s.at))===day).reduce((n,s)=>n*s.ratio,1);
+    const gap=!!skippedDays || !order || (!fill && (closed || now>=Date.parse(order.at)+minute)) || (closed && !mark);
+    point.lab=step(day,state.lab,order??null,fill,price,closed,gap,ratio);
+  }
   const detail={day,asOf:updated,version,price,closed,incomplete,note:notes.join(' · '),decision,
     impact,orders,cash,shares,equity,signals,snapshots,skippedDays,parameters:{risk,feeRate,corePct:10},splits:frame.splits};
   return {ledger,row:{day,point,detail,bars}};

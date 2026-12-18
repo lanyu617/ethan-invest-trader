@@ -49,11 +49,11 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
     <div className="overview">
       <section className="card account-summary" aria-label="账户概况">
         <div className="balance-line">
-          <div><div className="account-label">{account?'嘉信净值':'总资产'} <span>USD</span></div>
+          <div><div className="account-label">{account?'账户净值':'总资产'} <span>USD</span></div>
             <div className="value-big num">{usd(account ? account.liquidation : pending ? null : b.totalAssets)}</div>
           </div>
           {daily && <div className="daily-change">
-            <div className="account-label">{daily.key.slice(5).replace('-','/')} 日收益</div>
+            <div className="account-label">{daily.key.slice(5).replace('-','/')} 收益</div>
             <div className={`num ${tone(daily.pnl,masked)}`}>{signed(daily.pnl,masked)} {daily.rate!==null && <span>{signed(daily.rate,masked,true)}</span>}</div>
           </div>}
         </div>
@@ -73,14 +73,15 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
             {windows.map(([days,title])=><button key={days} onClick={()=>setRange(days)} aria-pressed={days===range}>{title}</button>)}
           </div>}
         </div>
-        {!masked && (curve.length ? <ProfitChart curve={visible} metric="amount" year="" label="累计收益走势" compact/> :
+        {!masked && (curve.length>1 ? <ProfitChart curve={visible} metric="amount" year="" label="累计收益走势" compact/> :
+          visible.length===1?<p className="section-note">当前区间只有一天数据，累计两天后显示收益曲线。</p>:
           <div className="empty chart-empty"><Icon name="chart" size={32}/><p>{b.bought ? '等待持仓估值' : '还没有收益记录'}</p></div>)}
         </>}
       </section>
-      <div className="card market-card">
+      <div className={'card market-card'+(!quote?' watchlist':'')}>
         {quote}
         {live}
-        <button type="button" className="analysis-link" data-action="analysis" onClick={()=>onAction('analysis')}><Icon name="spark" size={17}/>AI 分析<Icon name="chevron" size={16}/></button>
+        <button type="button" className="analysis-link" data-action="analysis" onClick={()=>onAction('analysis')}><Icon name="spark" size={17}/>查看 AI 分析<Icon name="chevron" size={16}/></button>
       </div>
       {!pending && <section className="card return-card">
         <div className="between">

@@ -58,6 +58,12 @@ export async function checkSchwab(page, base) {
   await page.locator('.broker-quotes').getByText(/63\.09/).waitFor();
   await page.locator('.broker-status').getByText(/已对账/).waitFor();
   await page.setViewportSize({ width:320, height:844 });
+  await page.screenshot({path:'.local-data/test-evidence/ui/home320.png'});
+  await page.setViewportSize({width:390,height:844});
+  await page.screenshot({path:'.local-data/test-evidence/ui/home390.png'});
+  await page.setViewportSize({width:1250,height:880});
+  await page.screenshot({path:'.local-data/test-evidence/ui/home1250.png'});
+  await page.setViewportSize({width:320,height:844});
   await page.locator('.market-card').screenshot({path:'.local-data/test-evidence/schwab-live.png'});
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
     document.querySelector('.broker-quotes').getBoundingClientRect().width > 245));
@@ -66,6 +72,10 @@ export async function checkSchwab(page, base) {
   await page.locator('.bottom-nav [data-action="nav-holdings"]').click();
   assert.equal(await page.locator('.trade-row').count(), 2);
   assert.equal(await page.locator('.trade-row button').count(), 0);
+  await page.getByLabel('搜索交易记录').fill('tqqq');
+  assert.equal(await page.locator('.trade-row').count(),1);
+  await page.getByLabel('清空搜索').click();
+  assert.equal(await page.locator('.trade-row').count(),2);
   await page.locator('.bottom-nav [data-action="nav-settings"]').click();
   assert.equal(await page.locator('[data-action="import"],[data-action="import-legacy"],[data-action="reset"]').count(), 0);
   assert.equal(await page.locator('[data-action="export"]').count(),0);

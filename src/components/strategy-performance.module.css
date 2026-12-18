@@ -13,8 +13,8 @@
 .panel .heading small,.meta,.panel .impacts small { font-size:13px; color:var(--muted); }
 .badge { color:#2154d9; background:var(--soft-blue); padding:3px 7px; border-radius:5px; font-size:12px; }
 .groups {
-  display:grid; gap:2px; grid-template-columns:1fr 1.65fr 1fr;
-  max-width:460px; margin:0 0 var(--gap); padding:4px; border-radius:12px; background:#e8edf5;
+  display:grid; gap:2px; grid-template-columns:.85fr 1.25fr 1fr 1fr;
+  max-width:600px; margin:12px 0 var(--gap); padding:4px; border-radius:12px; background:#e8edf5;
 }
 .groups button { min-height:38px; border-radius:9px; color:#4c586a; white-space:nowrap; font-size:clamp(13px,3.55cqw,14px); }
 .groups button[aria-pressed=true] { background:var(--card); color:var(--ink); box-shadow:0 1px 3px #142d551a; font-weight:600; }
@@ -118,4 +118,56 @@
   .entry summary { gap:5px; }
   .name { font-size:12px; gap:4px; }
   .stats b { font-size:13px; }
+}
+
+.lab {scroll-margin-top:74px}
+.passive {color:#71839b}
+.trend {color:#235bea}
+.breakout {color:#8945cc}
+.dip {color:#007e75}
+.volatility {color:#bf5a12}
+.mode {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.mode .picker {background:#e6edf8;margin:0;flex:1;max-width:320px;min-width:175px}
+.period {margin:14px 0;color:var(--muted);font-size:13px}
+.focus {background:linear-gradient(160deg,#eff6ff,white 36%)}
+.focus .heading .pickStrategy {font-size:17px;font-weight:650;color:var(--ink);background:transparent;border:0;padding-left:0}
+.focus .gain strong {font-size:clamp(26px,8cqw,36px)}
+.focus .gain small {color:var(--muted)}
+.focus .stats {padding:11px 0;margin:12px 0 15px;border-block:1px solid var(--line)}
+.focus .stats b {font-size:16px;font-weight:650}
+.lab .meta {margin-top:8px}
+.lab select {border:1px solid var(--line);border-radius:9px;padding:6px 8px;background:white;color:var(--muted);font-size:13px;min-height:36px}
+.lab summary {cursor:pointer}
+.lab summary+p {margin-top:12px}
+.ranks {display:grid;gap:5px;margin-top:12px}
+.ranks button {min-height:66px;display:flex;align-items:center;justify-content:space-between;gap:4px;padding:10px;border:1px solid transparent;border-radius:12px;text-align:left}
+.ranks button:hover {background:var(--surface)}
+.ranks button[aria-pressed=true] {background:#edf4ff;border-color:#b6d0fa}
+.ranks button>span:last-child {text-align:right}
+.ranks b {font-size:16px}
+.ranks small,.trade small {display:block;color:var(--muted);font-size:12px}
+.ranks .name {font-size:14px;font-weight:600}
+.trade {display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap;padding:11px 0;font-size:13px;border-bottom:1px solid var(--line)}
+.trade:last-child {border:0;padding-bottom:0}
+@container stack (max-width:300px) {
+ .ranks button {padding:7px}
+ .ranks small {font-size:11px}
+ .focus .stats b,.ranks b {font-size:14px}
+}
+.rule {font-size:13px;line-height:1.7;color:var(--muted);padding-top:14px;margin-top:14px;border-top:1px solid var(--line)}
+.rule strong {color:var(--ink)}
+.focus .legend {margin:12px 0}
+.focus .legend>div {display:flex;align-items:baseline;flex-wrap:wrap;gap:0 6px}
+.focus .legend strong {font-size:13px}
+.focus .legend .name {font-size:12px}
+.lab .mode select {padding-left:6px}
+.lab .mode {margin:0 0 12px}
+@container analysis (max-width:460px) {
+  .groups {margin:8px 0 12px;padding:3px;gap:0}
+  .groups button {font-size:clamp(12px,3.6cqw,14px);min-height:38px}
+  .panel>.heading {margin-bottom:0}
+  .mode {gap:6px}
+  .mode .picker button {min-height:32px}
+  .period {font-size:12px;margin:10px 0}
+  .lab .focus {padding-top:13px}
 }

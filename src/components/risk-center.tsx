@@ -49,9 +49,9 @@ export function RiskCenter({connection,masked}:Props) {
     !a?'等待单一授权账户':a.mismatch,...stops,a?.orderLimitReached?'委托查询不完整':null,
     a?.orders.length?'有未完成订单':null,a && available==null?'缺少可交易现金':null].filter(Boolean);
   const {usd}=formatters(masked);
-  return <section className={'card '+css.center} aria-label="风控中心">
+  return <section className={'card '+css.center} id="risk-center" aria-label="风控中心">
     <div className={css.line}><h2>风控中心</h2><strong className={blocks.length?css.warn:css.ok}>{blocks.length?'暂停计划':'账户检查通过'}</strong></div>
-    <p>实盘只读 · 只用现金。暂停影响新计划和挂单提醒，不撤销券商委托，不影响模拟账户。</p>
+    <p>实盘只读。计划只使用现金，暂停后保留已有委托，模拟账户继续运行。</p>
     {blocks.length>0 && <p className={css.alert}>{[...new Set(blocks)].join(' · ')}</p>}
     {a && <InfoRow label="扣除额外预留后可用">{usd(available)}</InfoRow>}
     {view.status==='connected' && <Controls connection={connection} masked={masked} limits={limits}/>}
