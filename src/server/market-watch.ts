@@ -159,6 +159,7 @@ export async function runWatch(deps:Watch) {
     // The one-time installation check exercises the live quote and the free
     // preview, without saving a report, logging a price or listing devices.
     await work('verified',{preview:!!reading,model:false,push:false,aiEnabled:claim.aiEnabled,
+      ...(reading?.orderFeed ? {ordersReady:reading.orderFeed.complete,minutesReady:!!reading.quote?.intraday && !!reading.qqq?.intraday}:{}),
       aiConfigured:modelConfigured(),paperReady:await deps.paperReady?.().catch(()=>false)});
     return 200;
   }

@@ -107,7 +107,7 @@ export function schwabService(key: Buffer, rpc: Rpc, request = fetch) {
           data.warning = '授权失效或权限不足，自动同步已暂停。请重新授权并核对所选账户。';
         } else {
           data.warning = kind === 'busy' ? '嘉信请求频率受限，云端会稍后重试。'
-            : kind === 'data' ? '嘉信返回的数据不完整，未更新快照。' : '嘉信同步失败，云端会稍后重试。';
+            : kind === 'data' ? '嘉信返回的数据不完整，未更新快照。' : '嘉信同步失败，云端会稍后重试。'+(error instanceof BrokerError && error.detail ? '（'+error.detail+'）' : '');
         }
       }
       await save(data);

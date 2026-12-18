@@ -11,7 +11,7 @@ export const callback = 'https://127.0.0.1:8182';
 export type Credentials = { id: string; secret: string };
 export type Tokens = { access: string; refresh: string; expires: number; authorized: number };
 export class BrokerError extends Error {
-  constructor(public kind: 'auth' | 'expired' | 'busy' | 'data' | 'network' | 'config') { super(kind); }
+  constructor(public kind: 'auth' | 'expired' | 'busy' | 'data' | 'network' | 'config', public detail?:string) { super(kind); }
 }
 
 export function authorizationUrl(id: string, state: string) {
@@ -42,10 +42,12 @@ function time(v: unknown) {
 }
 
 export function brokerClient(credentials: Credentials, request = fetch) {
-  async function send(url: string, options: RequestInit) {
+  async function send(url: string, options: RequestInit, timeout=12000) {
     try {
-      return await request(url, { ...options, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(12000) });
-    } catch { throw new BrokerError('network'); }
+      return await request(url, { ...options, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(timeout) });
+    } catch (e) {
+      throw new BrokerError('network',e instanceof Error && e.name==='TimeoutError'?'请求超时':'连接中断');
+    }
   }
   async function exchange(grant: { code: string } | { previous: Tokens }): Promise<Tokens> {
     const previous = 'previous' in grant ? grant.previous : null;
@@ -98,18 +100,30 @@ export function brokerClient(credentials: Credentials, request = fetch) {
     async function get(path: string, query?: Record<string, string>) {
       const url = base + '/trader/v1/accounts' + path + (query ? '?' + new URLSearchParams(query) : '');
       // Retry transient failures once, only on idempotent account reads.
-      const read = () => send(url, { method: 'GET', headers: { Authorization: 'Bearer ' + access } });
-      let res = await read().catch(() => null);
-      if (!res || res.status >= 500 || res.status === 408) {
-        await res?.body?.cancel().catch(() => {});
-        await new Promise(resolve => setTimeout(resolve, 450));
-        res = await read();
+      const name=path.endsWith('/orders')?'委托':path.endsWith('/transactions')?'流水':path?'账户列表':'持仓';
+      const read = async (timeout:number) => {
+        const res=await send(url, { method:'GET', headers:{Authorization:'Bearer '+access} },timeout);
+        if (res.status === 401) throw new BrokerError('expired');
+        if (res.status === 403) throw new BrokerError('auth');
+        if (res.status === 429) throw new BrokerError('busy');
+        if (!res.ok) {
+          await res.body?.cancel().catch(()=>{});
+          if(res.status<500 && res.status!==408) throw new BrokerError('data');
+          throw new BrokerError('network','HTTP '+res.status);
+        }
+        return rows(await res.json().catch(()=>{throw new BrokerError('network','响应中断');}));
+      };
+      try {return await read(12000);}
+      catch(e){
+        if(!(e instanceof BrokerError) || e.kind!=='network') throw e;
+        await new Promise(resolve=>setTimeout(resolve,450));
+        try {return await read(30000);}
+        catch(last){
+          if(last instanceof BrokerError && last.kind==='network')
+            throw new BrokerError('network',name+' · '+last.detail);
+          throw last;
+        }
       }
-      if (res.status === 401) throw new BrokerError('expired');
-      if (res.status === 403) throw new BrokerError('auth');
-      if (res.status === 429) throw new BrokerError('busy');
-      if (!res.ok) throw new BrokerError('network');
-      return rows(await res.json());
     }
     const [numbers, accounts] = await Promise.all([get('/accountNumbers'), get('', { fields: 'positions' })]);
     if (!numbers.length || numbers.length !== accounts.length ||
