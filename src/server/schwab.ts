@@ -78,12 +78,14 @@ export function schwabService(key: Buffer, rpc: Rpc, request = fetch, notify?:Re
       snapshot: data.snapshot, warning: data.warning || (stale ? '云端快照已超过 12 分钟未更新。' : undefined),
     };
   }
-  async function setLimits(input:unknown) {
-    const limits=parseLimits(input);
-    if(!limits) throw new HttpError(400,'请检查风控参数。');
+  async function setLimits(input:unknown,expected:unknown) {
+    const limits=parseLimits(input), previous=parseLimits(expected);
+    if(!limits || !previous) throw new HttpError(400,'请检查风控参数。');
     return exclusive(async(record,save)=>{
       const data=decode(record);
       if(!data.auth) throw new HttpError(409,'请先连接嘉信。');
+      if(JSON.stringify(previous)!==JSON.stringify(data.limits??defaults))
+        throw new HttpError(409,'风控参数已在其他设备更改，请重新同步后确认。');
       data.limits=limits;
       await save(data);
       return view(data);

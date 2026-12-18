@@ -248,3 +248,36 @@ test('transient order reads retry once; rate limits and token exchange never rep
   assert.equal(limited,1);
   assert.equal(posts,1);
 });
+
+test('encrypted controls survive reauthorization, reject lost updates and reset reminder stages',async t=>{
+  const db=database(),{request}=fixture(), hour=3600000;
+  const stages=[];
+  const service=schwabService(db.key,db.rpc,request,async(stage,sent)=>{
+    if(!sent.includes(stage))stages.push(stage);
+    return [...new Set([...sent,stage])];
+  });
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  await service.login(credentials,'first');
+  const {authorized,limits}=await service.sync('auto');
+  const paused={...limits,cashFloor:100,paused:true};
+  await service.setLimits(paused,limits);
+  await assert.rejects(service.setLimits(limits,limits),{status:409});
+  await assert.rejects(service.setLimits({...paused,cashFloor:-1},paused),{status:400});
+  assert.doesNotMatch(Buffer.from(db.sealed,'base64').toString(),/cashFloor/);
+  t.mock.timers.tick(145*hour);
+  await service.sync('scheduled');
+  t.mock.timers.tick(hour);
+  const after=await service.sync('scheduled');
+  assert.equal(after.authorized,authorized);
+  assert.deepEqual(after.limits,paused);
+  assert.equal(after.reminded,undefined);
+  t.mock.timers.tick(17*hour);
+  await service.sync('scheduled');
+  await service.login(credentials,'new');
+  const v=await service.sync('auto');
+  assert.deepEqual(v.limits,paused);
+  assert.ok(v.authorized>authorized);
+  t.mock.timers.tick(145*hour);
+  await service.sync('scheduled');
+  assert.deepEqual(stages,['day','soon','day']);
+});

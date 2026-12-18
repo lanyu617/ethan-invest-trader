@@ -22,7 +22,7 @@ export function accountRisk(a:BrokerAccount | undefined, limits=defaults) {
   const stops:string[]=[];
   if(limits.paused) stops.push('已手动暂停交易计划');
   if(a?.type==='MARGIN' && (!m || m.marginBalance==null || m.maintenanceCall==null || m.regTCall==null ||
-     m.closingOnly==null || m.equityPct==null)) stops.push('保证金风控字段不完整');
+     m.closingOnly==null || m.equityPct==null || m.excess==null)) stops.push('保证金风控字段不完整');
   if(m?.closingOnly) stops.push('嘉信限制仅可平仓');
   if(m && (m.inCall || [m.maintenanceCall,m.regTCall,m.dayCall,m.equityCall].some(v=>v!=null && v!==0)))
     stops.push('有保证金追缴信号，请核对嘉信账户');

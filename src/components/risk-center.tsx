@@ -12,7 +12,7 @@ function Controls({connection,masked,limits}:Props & {limits:Limits}) {
   const [message,setMessage]=useState('');
   async function save(next:Limits) {
     setMessage('');
-    const ok=await connection.sync('limits',next);
+    const ok=await connection.sync('limits',next,limits);
     setMessage(ok?'已保存到云端。':'未保存，请稍后重试。');
   }
   return <>
@@ -80,12 +80,13 @@ export function AccountMonitor({account:a,masked}:{account:BrokerAccount;masked:
       <InfoRow label="账户权益">{usd(m.equity)}</InfoRow>
       <InfoRow label="维持保证金要求">{usd(m.maintenance)}</InfoRow>
       <InfoRow label="保证金余额">{usd(m.marginBalance)}</InfoRow>
+      <InfoRow label="融资借方余额参考">{m.marginBalance==null?'—':usd(Math.max(0,-m.marginBalance))}</InfoRow>
       <InfoRow label="可用资金">{usd(m.funds)}</InfoRow>
       <InfoRow label="日内购买力">{usd(m.intraday)}</InfoRow>
       <InfoRow label="维持追缴 / Reg T">{usd(m.maintenanceCall)} / {usd(m.regTCall)}</InfoRow>
       <InfoRow label="账户应计利息">{usd(m.accrued)}</InfoRow>
       <InfoRow label="30 天已识别融资利息">{m.interest==null?'未识别':usd(m.interest)}</InfoRow>
-      <p>维持余量按权益减维持要求计算。保证金余额按嘉信原值展示，负值需核对借款。账户应计利息可能含其他利息。仅统计流水明确标记的融资扣息，未识别不代表零费用。</p>
+      <p>维持余量按权益减维持要求计算。保证金余额按嘉信原值展示，借方参考取负余额的绝对值，实际计息借款请在嘉信核对。账户应计利息可能含其他利息。仅统计流水明确标记的融资扣息，未识别不代表零费用。</p>
     </details>}
     <details>
       <summary>期权权限与敞口 · {m.options.length} 项持仓</summary>

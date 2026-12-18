@@ -7,7 +7,7 @@ export function useSchwab() {
   const [view, setView] = useState<SchwabView>();
   const [busy, setBusy] = useState(false);
   const pending = useRef<AbortController | null>(null);
-  const sync = useCallback(async (mode: 'auto' | 'refresh' | 'disconnect' | 'limits', limits?:Limits) => {
+  const sync = useCallback(async (mode: 'auto' | 'refresh' | 'disconnect' | 'limits', limits?:Limits,previous?:Limits) => {
     if (pending.current) return;
     const controller = new AbortController();
     pending.current = controller;
@@ -15,7 +15,7 @@ export function useSchwab() {
     try {
       const response = await fetch('/api/schwab', {
         method: 'POST', cache: 'no-store', credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode, limits }),
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode, limits, previous }),
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(115000)]),
       });
       const result = await response.json();

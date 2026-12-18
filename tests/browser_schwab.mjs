@@ -46,6 +46,12 @@ export async function checkSchwab(page, base) {
     await new Promise(resolve=>{tx.oncomplete=resolve;});
     db.close();
   });
+  let orderEvent=false;
+  await page.route(url+'/stream',route=>{
+    const msg=orderEvent?{type:'ping'}:{type:'activity',label:'部分成交'};
+    orderEvent=true;
+    return route.fulfill({contentType:'application/x-ndjson',body:JSON.stringify(msg)+'\n'});
+  });
   await page.route(url, single);
   await page.reload();
   await page.locator('.broker-quotes summary').click();
@@ -82,6 +88,7 @@ export async function checkSchwab(page, base) {
     return [keys,localStorage.getItem('ethan-invest-trader.local.v1'),localStorage.getItem(k),risk?.reserveCash];
   }),[['unrelated'],null,null,40]);
   const risk=page.getByRole('region',{name:'风控中心'});
+  await risk.getByText(/部分成交/).waitFor();
   await risk.getByText(/预计剩余/).waitFor();
   await risk.getByText('暂停生成交易计划').click();
   await risk.getByText('解除手动暂停').waitFor();
@@ -98,6 +105,7 @@ export async function checkSchwab(page, base) {
   await risk.screenshot({path:'.local-data/test-evidence/risk-center.png',style:'.app-header {visibility:hidden}'});
   await page.unroute(stateUrl);
   await page.unroute(url, single);
+  await page.unroute(url+'/stream');
   await page.route(url, route => route.fulfill({ json: route.request().postDataJSON().mode === 'quotes' ? {} : route.request().postDataJSON().mode === 'disconnect'
     ? { status: 'login' }
     : { status: 'connected', authorized: Date.now(), snapshot: { at: Date.now(), accounts: [
