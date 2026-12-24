@@ -174,7 +174,8 @@ export function schwabService(key: Buffer, rpc: Rpc, request = fetch, notify?:Re
   async function strategyBars() {
     const {auth}=decode(await rpc('read'));
     if(!auth) throw new HttpError(409,'请先连接嘉信账户。');
-    return brokerClient(auth.credentials,request).daily(auth.tokens.access,'TQQQ');
+    const client=brokerClient(auth.credentials,request);
+    return client.daily(auth.tokens.access,'TQQQ',10).catch(()=>client.daily(auth.tokens.access,'TQQQ',2));
   }
   return { strategyBars, stream, login, sync, run, setLimits, feed, markets, ready: () => rpc('ready') };
 }

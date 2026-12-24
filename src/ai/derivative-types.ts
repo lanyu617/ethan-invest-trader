@@ -11,7 +11,7 @@ export type FutureQuote = {
 export type InstrumentQuote = OptionQuote|FutureQuote;
 export type DerivativeTick = {
   day:string; slot:string; now:number;
-  qqq:{at:string;price:number}|null;
+  qqq:{at:string;price:number;source?:'minute'}|null;
   option:OptionQuote|null; future:FutureQuote|null;
   oppositeOption?:OptionQuote|null;
 };

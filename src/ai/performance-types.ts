@@ -11,6 +11,9 @@ export interface PaperPoint {
   closed:boolean;
   incomplete:boolean;
   impact:number|null;
+  reviewCostMicros?:number;
+  canceledFills?:{shares:number;basis:number;count:number};
+  splitRatio?:number;
   reviewed:boolean;
   deferred:boolean;
   utilization:Balances<number>;
@@ -37,6 +40,7 @@ export interface PaperDetail {
   note:string;
   decision:null|{
     at:string;
+    costMicros?:number;
     verdict:'observe'|'consider'|'avoid'|'skipped'|'failed'|'disabled'|'unavailable';
     reason:string;
     model:string;
@@ -50,6 +54,7 @@ export interface PaperDetail {
   equity:Balances<number>;
 }
 export interface Performance {
+  short?:import('./intraday-paper').ShortHistory|null;
   derivatives?:DerivativePerformance|null;
   initial:number;
   version:string;
@@ -71,5 +76,6 @@ export interface Performance {
     missedUsd:number;
     difference:number;
   };
+  evaluation?:import('../server/performance').Evaluation;
   gaps:number;
 }

@@ -1,3 +1,5 @@
+import { cloudSchwab } from './schwab';
+import { marketTime } from '../ai/market-clock.mjs';
 import { stepDerivatives } from '../ai/derivative-engine';
 import { derivativeKeys } from '../ai/derivative-types';
 import type {
@@ -13,7 +15,7 @@ import { INITIAL } from '../ai/paper-engine';
 const namespace=(owner:string)=>paperStore('derivatives-v1:'+owner);
 type Snapshot={revision:number;state:{latest:DerivativeState;ticks:DerivativeTick[];opposite?:DerivativeState}|null};
 type History={points:DerivativePoint[];details:DerivativeState[]};
-type Source={option:typeof fetchOption;future:typeof fetchFuture;now:()=>number};
+type Source={fallback?:typeof minuteReference;option:typeof fetchOption;future:typeof fetchFuture;now:()=>number};
 type Input=Pick<DerivativeTick,'day'|'slot'|'qqq'>;
 
 const balances=<T,>(fn:(key:DerivativeKey)=>T)=>({option:fn('option'),future:fn('future')});
@@ -47,6 +49,20 @@ export async function derivativeDay(owner:string,day:string,db=namespace(owner))
   return await db('detail',{day}) as {detail:DerivativeState;bars:DerivativeTick[]}|null;
 }
 
+export async function minuteReference(input:Input,now:number,
+  load=async(start:number,end:number)=>(await cloudSchwab().markets()).minutes('QQQ',start,end)){
+  if(!['09:32','10:00'].includes(input.slot)) return input.qqq;
+  const open=Date.parse(marketTime(input.day,9,30));
+  const stamp=Date.parse(input.qqq?.at??'');
+  if(input.qqq && Number.isFinite(input.qqq.price) && input.qqq.price>0 && stamp>=open && stamp<=now && now-stamp<120000) return input.qqq;
+  const end=Math.floor(now/60000)*60000;
+  const start=Math.max(open,end-120000);
+  const bars=await load(start,end).catch(()=>[]);
+  const bar=bars.find(b=>Date.parse(b.at)===end-60000);
+  if(!bar || !Number.isFinite(bar.close) || bar.close<=0 || bar.volume<=0) return null;
+  return {price:bar.close,at:new Date(end-1).toISOString(),source:'minute' as const};
+}
+
 async function sample(input:Input,state:Snapshot['state'],source:Source):Promise<DerivativeTick>{
   const {day,slot}=input, prior=state?.latest;
   const now=source.now();
@@ -70,8 +86,9 @@ async function sample(input:Input,state:Snapshot['state'],source:Source):Promise
       :other && opening && spot
         ?source.option({day,now,right:other.direction==='long'?'call':'put',spot}).catch(()=>null):null,
   ]);
-  const q=input.qqq;
-  return {day,slot,now:source.now(),qqq:q?{price:q.price,at:q.at}:null,option,future,oppositeOption};
+  const q=source.fallback?await source.fallback(input,now):input.qqq;
+  const qqq=q?{at:q.at,price:q.price,...(q.source==='minute'?{source:'minute' as const}:{})}:null;
+  return {day,slot,now:source.now(),qqq,option,future,oppositeOption};
 }
 
 // A same-day counterfactual uses the exact same initial balances and signal
@@ -95,7 +112,7 @@ function compareDay(latest:DerivativeState,tick:DerivativeTick,previous?:Derivat
 }
 
 export async function recordDerivatives(owner:string,input:Input,db=namespace(owner),
-  source:Source={option:fetchOption,future:fetchFuture,now:Date.now}){
+  source:Source={fallback:minuteReference,option:fetchOption,future:fetchFuture,now:Date.now}){
   for(let attempt=0;attempt<3;attempt++){
     const {state,revision}=await db('read') as Snapshot;
     if(!state && input.slot!=='09:32') return 'waiting';

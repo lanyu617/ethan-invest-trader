@@ -1,3 +1,4 @@
+import { isTradingDay, nextDay } from '../ai/market-session';
 import { store } from '../../server/store.mjs';
 import { fetchPaperBars, type PaperBar } from './paper-bars';
 import { openPrivate, sealPrivate } from './scheduled-review';
@@ -21,6 +22,36 @@ function readReason(owner:string,d:PaperDetail) {
   return {...d,decision:{...d.decision,reason:typeof result==='string'?result:''}};
 }
 const money=(v:number)=>Math.round(v*100)/100;
+export type Evaluation=ReturnType<typeof evaluateDecisions>;
+export function evaluateDecisions({points,details}:History,difference:number) {
+  let costs=0,known=0,missing=0,affected=0,matched=0;
+  const horizons=[1,3,5].map(days=>({days,samples:0,impact:0}));
+  const archive=new Map(details.map(d=>[d.day,d]));
+  for(const [i,p] of points.entries()) {
+    if(p.reviewCostMicros!=null) {costs+=p.reviewCostMicros; known++;}
+    else if(p.reviewed) missing++;
+    if(!p.closed || p.incomplete || !p.deferred || p.impact==null) continue;
+    const detail=archive.get(p.day);
+    const fills=p.canceledFills??detail?.orders.filter(o=>o.account==='ai' && o.status==='canceled')
+      .reduce((v,o)=>o.ifKept?{shares:v.shares+o.shares,basis:v.basis+o.ifKept.price*o.shares+o.ifKept.fee,count:v.count+1}:v,
+        {shares:0,basis:0,count:0});
+    if(!fills?.count) continue;
+    affected+=fills.count;
+    matched++;
+    let shares=fills.shares;
+    for(let j=1;j<=5;j++){
+      const mark=points[i+j];
+      let day=nextDay(points[i+j-1].day);
+      while(!isTradingDay(day)) day=nextDay(day);
+      if(!mark?.closed || mark.incomplete || mark.day!==day || !mark.splitRatio) break;
+      shares*=mark.splitRatio;
+      const h=horizons.find(x=>x.days===j);
+      if(h){h.samples++;h.impact=money(h.impact+fills.basis-shares*mark.price);}
+    }
+  }
+  return {known,missing,cost:costs/1e6,net:difference-costs/1e6,affected,matched,horizons};
+}
+
 export function summarizePerformance({points,details}:History):Performance {
   const metrics=byAccount(key=>{
     let peak=INITIAL,drawdownPct=0,trades=0,utilization=0;
@@ -48,7 +79,7 @@ export function summarizePerformance({points,details}:History):Performance {
   }
   attribution.avoidedUsd=money(attribution.avoidedUsd);
   attribution.missedUsd=money(attribution.missedUsd);
-  return {points,details,metrics,attribution,gaps,version:VERSION,initial:INITIAL};
+  return {points,details,metrics,attribution,evaluation:evaluateDecisions({points,details},attribution.difference),gaps,version:VERSION,initial:INITIAL};
 }
 
 export async function performanceHistory(owner:string,db=paperStore(owner)) {

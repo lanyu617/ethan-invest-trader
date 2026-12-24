@@ -1,3 +1,4 @@
+import { shortHistory } from '@/server/short-performance';
 import { cloudSchwab } from '@/server/schwab';
 import { closedDays } from '@/ai/strategy-lab';
 import { session } from '../../../../server/auth.mjs';
@@ -19,17 +20,18 @@ export const GET=endpoint(async request=>{
   const offline=local && !process.env.SUPABASE_URL;
   if(params.get('series')==='lab') {
     if(offline) throw new HttpError(409,'请先连接嘉信账户。');
-    const rows=closedDays(await cloudSchwab().strategyBars(),Date.now()).slice(-302);
+    const rows=closedDays(await cloudSchwab().strategyBars(),Date.now()).slice(-2570);
     if(rows.length<71) throw new HttpError(503,'连续日线不足，暂时无法回测。');
     return {rows};
   }
   if(!day) {
     const empty={points:[],details:[]};
-    const [funds,derivatives]=await Promise.all([
+    const [funds,derivatives,short]=await Promise.all([
       offline?summarizePerformance(empty):performanceHistory(accountKey),
       offline?summarizeDerivatives(empty):derivativeHistory(accountKey).catch(()=>null),
+      offline?empty:shortHistory(accountKey).catch(()=>null),
     ]);
-    return {...funds,derivatives};
+    return {...funds,derivatives,short};
   }
   const data=offline?null:params.get('series')==='derivatives'
     ?await derivativeDay(accountKey,day):await performanceDay(accountKey,day);

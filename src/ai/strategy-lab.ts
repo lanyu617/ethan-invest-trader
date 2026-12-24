@@ -2,10 +2,11 @@ import { newYorkDay } from './market-clock.mjs';
 import { isTradingDay, nextDay } from './market-session';
 import type { Bar } from '../portfolio';
 
-export const labKeys=['passive','trend','breakout','dip','volatility'] as const;
+export const labKeys=['passive','trend','breakout','dip','volatility','recovery'] as const;
 export type LabKey=typeof labKeys[number];
-export const labNames={passive:'长持基准',trend:'均线趋势',breakout:'区间突破',dip:'回撤分批',volatility:'波动控仓'};
+export const labNames={passive:'长持基准',trend:'均线趋势',breakout:'区间突破',dip:'回撤分批',volatility:'波动控仓',recovery:'分段回补'};
 export const labRules:Record<LabKey,string>={
+  recovery:'按近 20 日平均绝对涨跌幅设 30%、60%、90% 上限。跌破 30 日线时保留 10%、20%、30% 底仓。站回 5 日线且单日涨幅达到 3% 时提前回补至上限的三分之二。恢复到 30 日线上方后，每天最多增加 30 个百分点。',
   passive:'首次用可用资金买入 TQQQ，之后持有，作为同一起点的比较基准。',
   trend:'10 日均价高于 50 日均价时持有 TQQQ，否则持有现金。',
   breakout:'收盘价突破此前 20 日最高收盘价时买入，跌破此前 10 日最低收盘价时退出。区间内维持原仓位。',
@@ -56,10 +57,16 @@ export function signal(history:LabDay[],day:string,previous?:LabBook):LabSignal|
   const move=average(closes.slice(-20).map((p,i)=>Math.abs(p/closes[29+i]-1)));
   const breakout=last>Math.max(...closes.slice(-21,-1))?100:
     last<Math.min(...closes.slice(-11,-1))?0:previous?.breakout.target??0;
+  const cap=move>=.04?30:move>=.02?60:90;
+  const rebound=last>=average(closes.slice(-5)) && last>=closes[48]*1.03;
+  const prior=previous?.recovery?.target;
+  // Existing checkpoints have no recovery sleeve. Seed it on the first valid signal.
+  const recovery=last<average(closes.slice(-30)) ? cap/3*(rebound?2:1)
+    : Math.min(cap,prior==null || prior<0?cap:prior+30);
   return {prior:window[49].day,at:'',targets:{
     passive:100,trend:average(closes.slice(-10))>average(closes)?100:0,breakout,
     dip:drawdown>=.15-1e-9?90:drawdown>=.10-1e-9?60:drawdown>=.05-1e-9?30:0,
-    volatility:move>=.04?30:move>=.02?60:90,
+    volatility:cap,recovery,
   }};
 }
 
@@ -70,7 +77,7 @@ export function step(day:string,previous:LabBook|undefined,order:LabSignal|null,
   const book=map(k=>{
     const before=previous?.[k]??{cash:seed,shares:0,target:-1};
     const shares=before.shares*ratio;
-    if(!order || !fill || order.targets[k]===before.target) return {...before,shares};
+    if(!order || !fill || !Number.isFinite(order.targets[k]) || order.targets[k]===before.target) return {...before,shares};
     const target=order.targets[k];
     const desired=Math.floor((before.cash+shares*fill)*target/(100*fill));
     const change=Math.min(desired-shares,Math.floor(before.cash/(fill*(1+feeRate))));
@@ -94,17 +101,39 @@ export function replay(rows:LabDay[],sessions:number) {
   return points;
 }
 
+// Ex-post labels only. Each return uses the previous block's ending balance.
+// No regime result feeds the allocation signal.
+export function marketPeriods(points:LabPoint[],key:LabKey) {
+  const rows=['急跌反弹','上涨','下跌','震荡'].map(name=>({name,n:0,base:0,strategy:0,wins:0}));
+  for(let end=points.length;end>=21;end-=21){
+    const before=points[end-22]?.equity;
+    const block=points.slice(end-21,end);
+    if(block.some(p=>p.incomplete || !p.closed || p.equity[key]==null)) continue;
+    const start=before?.passive??seed;
+    const equity=block.at(-1)!.equity;
+    const base=100*(equity.passive/start-1);
+    const strategy=100*(equity[key]/(before?.[key]??seed)-1);
+    const low=Math.min(...block.map(p=>p.equity.passive));
+    const row=rows[low<=start*.90 && equity.passive>=low*1.1?0:base>=5?1:base<=-5?2:3];
+    row.n++; row.base+=base; row.strategy+=strategy;
+    if(strategy>base) row.wins++;
+  }
+  return rows.map(r=>({...r,base:r.base/Math.max(1,r.n),strategy:r.strategy/Math.max(1,r.n)}));
+}
+
 export function labStats(points:LabPoint[]) {
   return map(k=>{
     let peak=seed,drawdown=0,trades=0,exposure=0;
     for(const p of points) {
       const equity=p.equity[k];
+      if(equity==null) continue;
       peak=Math.max(peak,equity);
       drawdown=Math.min(drawdown,100*(equity/peak-1));
       if(p.delta[k]) trades++;
       if(equity>0) exposure+=100*p.book[k].shares*p.price/equity;
     }
     const equity=points.at(-1)?.equity[k]??seed;
-    return {equity,trades,drawdown,exposure:exposure/Math.max(1,points.length),gain:100*(equity/seed-1)};
+    const samples=points.filter(p=>p.equity[k]!=null).length;
+    return {equity,trades,drawdown,exposure:exposure/Math.max(1,samples),gain:100*(equity/seed-1)};
   });
 }

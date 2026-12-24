@@ -257,10 +257,15 @@ export function settle(state:PaperState):{ledger:Ledgers;row:StoredDay}|null {
   else if(signals[0].status==='paused') notes.push('QQQ 暂停新增');
   if(closed && !decision) notes.push('未取得定时复核');
   const point:PaperPoint={day,price,equity,closed,incomplete,impact,reviewed,deferred:canceled.length>0,utilization,trades};
+  if(decision?.costMicros!=null) point.reviewCostMicros=decision.costMicros;
+  point.splitRatio=frame.splits.filter(s=>newYorkDay(Date.parse(s.at))===day).reduce((n,s)=>n*s.ratio,1);
+  if(impact!==null) point.canceledFills=canceled.reduce((v,o)=>o.ifKept?{
+    shares:v.shares+o.shares,basis:v.basis+o.ifKept.price*o.shares+o.ifKept.fee,count:v.count+1
+  }:v,{shares:0,basis:0,count:0});
   const order=frame.experiment;
   if(order || state.lab) {
     const fill=order?bars.find(b=>b.at===order.at || Date.parse(b.at)===Date.parse(order.at))?.open??null:null;
-    const ratio=frame.splits.filter(s=>newYorkDay(Date.parse(s.at))===day).reduce((n,s)=>n*s.ratio,1);
+    const ratio=point.splitRatio;
     const gap=!!skippedDays || !order || (!fill && (closed || now>=Date.parse(order.at)+minute)) || (closed && !mark);
     point.lab=step(day,state.lab,order??null,fill,price,closed,gap,ratio);
   }

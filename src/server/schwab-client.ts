@@ -169,9 +169,9 @@ export function brokerClient(credentials: Credentials, request = fetch) {
     }));
     return { at, accounts: results };
   }
-  async function daily(access: string, symbol: string) {
+  async function daily(access: string, symbol: string, years:2|5|10=2) {
     if (!validSymbol(symbol)) throw new BrokerError('data');
-    const query = new URLSearchParams({ symbol, periodType: 'year', period: '2', frequencyType: 'daily', frequency: '1', needExtendedHoursData: 'false' });
+    const query = new URLSearchParams({ symbol, periodType: 'year', period: String(years), frequencyType: 'daily', frequency: '1', needExtendedHoursData: 'false' });
     const res = await send(base + '/marketdata/v1/pricehistory?' + query, {
       method: 'GET', headers: { Authorization: 'Bearer ' + access },
     });

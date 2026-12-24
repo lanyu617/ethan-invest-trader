@@ -30,7 +30,11 @@ function stats(){
     future:account(9880,[])};
   const measure=equity=>({equity,returnPct:(equity/initial-1)*100,drawdownPct:-1,trades:6,gaps:0});
   const derivatives={initial,points:history,details:[record],metrics:{option:measure(10220),future:measure(9880)}};
-  return {initial,version,points,details,metrics,attribution,gaps:1,derivatives};
+  return {initial,version,points,details,metrics,attribution,gaps:1,derivatives,short:{
+    points:[{day:'2026-12-11',equity:{stock:10100,option:9920},closed:true,gaps:{stock:false,option:true}}],
+    details:[{day:'2026-12-11',slot:'16:00',stock:{note:'止盈',equity:10100,fills:[]},
+      option:{note:'止损',equity:9920,gap:true,fills:[{at:Date.parse('2026-12-11T16:00:00Z'),side:'sell',
+        symbol:'QQQ261214C00675000',units:1,price:2,fee:.65,pnl:-80}]}}]}};
 }
 
 export async function checkPerformance(browser,base,login){
@@ -165,15 +169,30 @@ export async function checkPerformance(browser,base,login){
     const exported=await auditFile;
     assert.equal(exported.suggestedFilename(),'ETHAN_DERIVATIVES_2026-12-10.json');
     assert.equal(JSON.parse(await readFile(await exported.path(),'utf8')).bars[0].slot,'09:32');
+    await tab('短线');
+    await panel.getByText('指数期权动量',{exact:true}).waitFor();
+    await panel.getByText('强势股接力',{exact:true}).waitFor();
+    await panel.getByRole('slider',{name:'短线累计收益率'}).waitFor();
+    await panel.getByText(/16:00.*1 笔成交/).click();
+    await panel.getByText(/QQQ261214C00675000.*净盈亏/).waitFor();
+    for(const width of [320,390,1100]){
+      await page.setViewportSize({width,height:860});
+      assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth && document.documentElement.scrollWidth<=innerWidth));
+      await page.screenshot({path:'.local-data/test-evidence/ui/short'+width+'.png',fullPage:true});
+    }
     await tab('策略实验室');
     const lab=panel.getByRole('region',{name:'策略实验室'});
     await lab.getByText(/126 个交易日/).waitFor();
     await lab.getByRole('button',{name:/区间突破/}).click();
     await lab.getByText('区间突破 · 最近成交').waitFor();
     await lab.getByLabel('回测窗口').selectOption('21');
-    await lab.getByText(/21 个交易日/).waitFor();
+    await lab.getByText(/· 21 个交易日 · TQQQ/).waitFor();
     await lab.getByLabel('策略排序').selectOption('drawdown');
     await lab.getByLabel('回测窗口').selectOption('252');
+    await lab.getByLabel('查看策略').selectOption('recovery');
+    await lab.getByText('分段回补 · 最近成交').waitFor();
+    await lab.getByText('不同市况下的表现').waitFor();
+    await lab.getByLabel('回测窗口').selectOption('-1');
     await lab.getByLabel('查看策略').selectOption('trend');
     await lab.getByText('均线趋势 · 最近成交').waitFor();
     for(const width of [320,390,1100]){

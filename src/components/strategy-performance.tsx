@@ -1,6 +1,7 @@
 'use client';
 
-import { labKeys, labNames, labRules, labStats, replay, seed, type LabDay, type LabKey } from '../ai/strategy-lab';
+import { legs, type Leg } from '../ai/intraday-paper';
+import { labKeys, labNames, labRules, labStats, marketPeriods, replay, seed, type LabDay, type LabKey } from '../ai/strategy-lab';
 import { useEffect, useMemo, useState, type PointerEvent, type ReactNode } from 'react';
 import { accounts, type PaperAccount, type PaperDetail, type PaperOrder, type Performance } from '../ai/performance-types';
 import { derivativeKeys, type DerivativeKey, type DerivativePerformance, type DerivativeState, type DerivativeTick } from '../ai/derivative-types';
@@ -8,9 +9,9 @@ import { api } from '../lib/client-api';
 import { Icon } from './ui';
 import css from './strategy-performance.module.css';
 
-const labels={...labNames,hold:'长持',rules:'纯量化',ai:'量化 + AI',option:'临期期权',future:'微型期货'};
+const labels={stock:'强势股',...labNames,hold:'长持',rules:'纯量化',ai:'量化 + AI',option:'临期期权',future:'微型期货'};
 const allAccounts=[...accounts,...derivativeKeys];
-type Account=PaperAccount|DerivativeKey|LabKey;
+type Account=PaperAccount|DerivativeKey|LabKey|Leg;
 const decisions={consider:'允许新增',observe:'观察',avoid:'暂缓新增',skipped:'跳过复核',failed:'复核未完成',disabled:'复核关闭',unavailable:'无可用判断'};
 const kinds={core:'建底仓',market:'市价',limit:'限价',stop:'止盈'};
 const states={open:'待成交',expired:'已到期',filled:'已成交',canceled:'已撤销',unknown:'待核实'};
@@ -110,7 +111,7 @@ function Compare({metrics}:Performance) {
   </section>;
 }
 
-function Attribution({attribution:a}: Performance) {
+function Attribution({attribution:a,evaluation:v}: Performance) {
   return <section className="card" aria-label="AI 决策效果">
     <div className={css.heading}><h2>AI 决策效果</h2><small>对比纯量化</small></div>
     <div className={css.gain}>
@@ -122,6 +123,13 @@ function Attribution({attribution:a}: Performance) {
       <div><small>避免亏损 · {a.avoided} 次</small><strong>{dollars.format(a.avoidedUsd)}</strong></div>
       <div><small>错过盈利 · {a.missed} 次</small><strong>{dollars.format(a.missedUsd)}</strong></div>
     </div>
+    {v && <>
+      <p>实际改变成交 {v.affected} 笔 · 涉及 {v.matched} 天</p>
+      <p className={css.meta}>已记录 {v.known} 次费用，共 ${v.cost.toFixed(4)}。{v.missing>0 && `另有 ${v.missing} 次复核缺少成本记录。`}</p>
+      <p>扣除已知费用后的资产差　{v.known?signed.format(v.net):'暂无费用数据'}</p>
+      <div className={css.stats}>{v.horizons.map(h=><span key={h.days}>后 {h.days} 日 · {h.samples} 天<b>{h.samples?signed.format(h.impact):'—'}</b></span>)}</div>
+      <p className={css.meta}>仅对本会成交的撤单，假设持有到后续收盘，正数表示避免的损失。缺少连续收盘价或拆股记录时跳过。样本可能重叠，不能相加。</p>
+    </>}
     <p className={css.meta}>按暂缓当天的收盘价，比较撤单和保留买单的盈亏。仅统计行情完整的收盘日。</p>
   </section>;
 }
@@ -421,14 +429,67 @@ function CommonReturns({base,other}:{base:Performance;other:DerivativePerformanc
   </div>;
 }
 
+function ShortStrategies({data}:{data:Performance['short']}) {
+  if(!data) return <p role="alert">短线账户读取失败，请刷新重试。</p>;
+  const {points,details}=data;
+  const latest=details[0];
+  return <section className={css.lab} aria-label="短线模拟">
+    <div className={css.period}>独立模拟资金各 $10,000 · 美东时间 · 不发出券商订单</div>
+    <div className={css.layout}>
+      {legs.map(k=>{
+        const account=latest?.[k];
+        let peak=10000,drawdown=0;
+        for(const p of points){
+          peak=Math.max(peak,p.equity[k]);
+          drawdown=Math.min(drawdown,100*(p.equity[k]/peak-1));
+        }
+        const closes=details.flatMap(d=>d[k].fills.filter(f=>f.side==='sell'));
+        const gaps=points.filter(p=>p.gaps[k] || !p.closed && p!==points.at(-1)).length;
+        return <div key={k}><section className="card">
+          <div className={css.heading}><h2>{k==='stock'?'强势股接力':'指数期权动量'}</h2>
+            <span className={css.badge}>{account?.holding?'持仓中':account?'空仓':'待启动'}</span></div>
+          {account && <>
+            <div className={css.gain}><strong className={tone(account.equity-seed)}>{pct(rates(account.equity,seed),true)}</strong>
+              <small>{dollars.format(account.equity)}</small></div>
+            <div className={css.stats}><span>最大回撤<b>{pct(drawdown)}</b></span><span>近期平仓<b>{closes.length} 次</b></span>
+              <span>盈利次数<b>{closes.filter(f=>(f.pnl??0)>0).length}</b></span></div>
+            <p className={css.meta}>{latest.day} {latest.slot} · {account.note}</p>
+            {account.holding && <p>{account.holding.signal.symbol} × {account.holding.units} · 成本 {dollars.format(account.holding.cost)}</p>}
+          </>}
+          {!!gaps && <p className="notice">{gaps} 日行情或采样不全，估值可能滞后。</p>}
+          <p className={css.rule}>{k==='stock'?
+            '从 NVDA、AMD、TSLA、META、AAPL、MSFT、AMZN、AVGO 选涨幅第一名。要求涨幅 ≥ 1.5%，领先 QQQ 至少 1 个百分点且 QQQ 不跌。使用 80% 现金，止损 2%，止盈 4%，单边费用 0.1%。':
+            'QQQ 与 SPY 同向时选绝对涨幅或跌幅更大的一个，至少 0.45%。涨买看涨，跌买看跌。次交易日到期，最近整数行权价，1 张，含费限现金 8%。止损 30%，止盈 50%，单边 $0.65。'}</p>
+        </section></div>;
+      })}
+    </div>
+    <section className="card">
+      {points.length?<ReturnChart series={legs} points={points.map(p=>({...p,incomplete:p.gaps}))} initial={seed} label="短线累计收益率"/>:
+        <p className={css.meta}>等待首轮巡检。09:32 记录起点，10:00 排名，10:30 确认后才会模拟入场。</p>}
+      <p className={css.meta}>美东 09:32 至 10:00 计算动量，10:30 保留至少 75% 才入场。按卖一买、买一卖。平仓与盈利次数统计最近 30 个交易日。股票和期权的点差上限分别为 0.2%、8%。每半小时检查，12:00 起尝试平仓。跳空和缺报可能导致超出止损或隔夜。</p>
+    </section>
+    {details.length>0 && <section className="card"><h2>最近 30 个交易日</h2>
+      {details.map(d=><details className={css.entry} key={d.day}>
+        <summary>{d.day} · {d.slot}　{d.stock.fills.length+d.option.fills.length} 笔成交</summary>
+        {legs.map(k=><div key={k}><p>{labels[k]} · {d[k].note}</p>
+          {d[k].signal && <p className={css.meta}>{d[k].signal.symbol} · 早盘 {pct(d[k].signal.move,true)}</p>}
+          {d[k].fills.map(f=><p key={f.at} className={css.meta}>{time(new Date(f.at).toISOString())} {f.symbol} {f.side==='buy'?'买':'卖'} {f.units} × {dollars.format(f.price)} · 费用 {dollars.format(f.fee)} {f.pnl!=null?' · 净盈亏 '+signed.format(f.pnl):''}</p>)}
+        </div>)}
+      </details>)}
+    </section>}
+  </section>;
+}
+
 function StrategyLab({history,refresh}:{history:Performance['points'];refresh:number}) {
-  const live=history.flatMap(p=>p.lab?[p.lab]:[]);
+  const all=history.flatMap(p=>p.lab?[p.lab]:[]);
+  const start=all.findIndex(p=>p.equity.recovery!=null);
   const [forward,setForward]=useState(false);
   const [rows,setRows]=useState<LabDay[]|null>(null);
   const [error,setError]=useState(false);
   const [attempt,retry]=useState(0);
   const [length,range]=useState(126);
-  const [choice,select]=useState<LabKey>('trend');
+  const [preferred,select]=useState<LabKey>('trend');
+  const choice=forward && preferred==='recovery' && start<0?'volatility':preferred;
   const [sort,sortBy]=useState<'gain'|'drawdown'|'trades'>('gain');
   useEffect(()=>{
     if(forward) return;
@@ -443,12 +504,16 @@ function StrategyLab({history,refresh}:{history:Performance['points'];refresh:nu
     }).catch(()=>{if(!stale)setError(true);});
     return ()=>{stale=true;};
   },[forward,refresh,attempt]);
-  const backtest=useMemo(()=>rows?replay(rows,length):[],[length,rows]);
-  const points=forward?live:backtest;
+  const backtest=useMemo(()=>rows?replay(rows,length===-1?rows.length-50:length):[],[length,rows]);
+  const available=labKeys.filter(k=>!forward || k!=='recovery' || start>=0);
+  const points=forward?all:backtest;
   const stats=labStats(points);
   const selected=stats[choice],last=points.at(-1);
-  const delta=selected.gain-stats.passive.gain;
-  const ordered=labKeys.slice().sort((a,b)=>sort==='trades'?stats[a].trades-stats[b].trades:stats[b][sort]-stats[a][sort]);
+  const series=forward && choice==='recovery' && start>0?points.slice(start):points;
+  const baseline=series===points?seed:all[start-1].equity.passive;
+  const benchmark=last?rates(last.equity.passive,baseline):0;
+  const delta=selected.gain-benchmark;
+  const ordered=available.slice().sort((a,b)=>sort==='trades'?stats[a].trades-stats[b].trades:stats[b][sort]-stats[a][sort]);
   const trades=points.filter(p=>p.delta[choice]).reverse();
   const gaps=points.filter(p=>p.incomplete).length;
   return <section aria-label="策略实验室" className={css.lab}>
@@ -458,7 +523,8 @@ function StrategyLab({history,refresh}:{history:Performance['points'];refresh:nu
         <button aria-pressed={forward} onClick={()=>setForward(true)}>上线后跟踪</button>
       </div>
       {!forward && rows && <select aria-label="回测窗口" value={length} onChange={e=>range(Number(e.target.value))}>
-        {[21,63,126,252].map(n=><option key={n} disabled={rows.length<n+50} value={n}>近 {n} 日</option>)}
+        {[21,63,126,252,504,756,1260].map(n=><option key={n} disabled={rows.length<n+50} value={n}>近 {n} 日</option>)}
+        <option value={-1}>全部可用日线</option>
       </select>}
     </div>
     {!forward && !rows && (error?<p className="notice" role="alert">无法读取连续的嘉信日线。<button className="text-button" onClick={()=>retry(n=>n+1)}>重新获取</button></p>:<p role="status">正在读取嘉信日线…</p>)}
@@ -468,22 +534,33 @@ function StrategyLab({history,refresh}:{history:Performance['points'];refresh:nu
       <button className="text-button" onClick={()=>setForward(false)}>先看历史回测</button>
     </section>}
     {last && <>
-      <div className={css.period}>{points[0].day} 至 {last.day} · {points.length} 个交易日 · TQQQ</div>
+      <div className={css.period}>{series[0].day} 至 {last.day} · {series.length} 个交易日 · TQQQ</div>
+      {forward && start>0 && <p className={css.meta}>分段回补自 {all[start].day} 起独立跟踪，排名按各自起点计算。选中它时，图中长持收益从同日起算。</p>}
       {gaps>0 && <p role="alert" className="notice">{gaps} 天数据不完整，缺失的成交未补算。</p>}
       <div className={css.layout}>
         <div>
           <section className={'card '+css.focus}>
             <div className={css.heading}><select className={css.pickStrategy} aria-label="查看策略" value={choice} onChange={e=>select(e.target.value as LabKey)}>
-                {labKeys.map(k=><option key={k} value={k}>{labNames[k]}</option>)}
+                {available.map(k=><option key={k} value={k}>{labNames[k]}</option>)}
               </select><span className={css.badge}>{forward?'跟踪收益':'回测收益'}</span></div>
             <div className={css.gain}><strong className={tone(selected.gain)}>{pct(selected.gain,true)}</strong>
               <small>{choice==='passive'?'基准收益':Math.abs(delta)<.005?'与长持持平':(delta>=0?'领先长持 ':'落后长持 ')+Math.abs(delta).toFixed(2)+' 个百分点'}</small></div>
             <div className={css.stats}><span>最大回撤<b>{pct(selected.drawdown)}</b></span>
               <span>平均仓位<b>{pct(selected.exposure)}</b></span><span>模拟成交<b>{selected.trades} 笔</b></span></div>
             <ReturnChart key={choice+length+String(forward)} series={choice==='passive'?['passive']:[choice,'passive']}
-              points={points} initial={seed} label="实验策略收益走势" title="收益走势"/>
+              points={series} initial={{...last.equity,[choice]:seed,passive:baseline}} label="实验策略收益走势" title="收益走势"/>
             <p className={css.rule}><strong>调仓规则</strong>　{labRules[choice]}</p>
           </section>
+          {!forward && <section className="card">
+            <div className={css.heading}><h2>不同市况下的表现</h2><small>每段 21 个交易日</small></div>
+            <div className={css.regime}><small>市况</small><small>样本</small><small>{labels[choice]}</small><small>长持</small></div>
+            {marketPeriods(points,choice).map(r=><div className={css.regime} key={r.name}>
+              <span>{r.name}</span><span>{r.n} 段</span>
+              <b className={tone(r.strategy)}>{r.n?pct(r.strategy,true):'—'}</b>
+              <span>{r.n?pct(r.base,true):'—'}</span>
+            </div>)}
+            <p className={css.meta}>从末日往前分段，不重叠。以长持收益分组，涨跌达到 5% 记为上涨或下跌，其余归入震荡。段内先跌至少 10% 再从低点回升至少 10% 至期末，优先归入急跌反弹。表中为各段平均收益，分类仅用于回顾。</p>
+          </section>}
           <details className={'card '+css.method}>
             <summary>如何计算收益和回撤</summary>
             <p>每组独立使用 $10,000 模拟资金，按整股交易，买卖各扣成交额的 0.1%。只在目标档位变化时调仓，不融资，不计分红、现金利息或税费。</p>
@@ -493,7 +570,7 @@ function StrategyLab({history,refresh}:{history:Performance['points'];refresh:nu
         </div>
         <div>
           <section className="card">
-            <div className={css.heading}><h2>五组对比</h2>
+            <div className={css.heading}><h2>策略对比</h2>
               <select aria-label="策略排序" value={sort} onChange={e=>sortBy(e.target.value as typeof sort)}>
                 <option value="gain">收益从高到低</option><option value="drawdown">回撤从小到大</option><option value="trades">交易从少到多</option>
               </select>
@@ -526,7 +603,7 @@ function StrategyLab({history,refresh}:{history:Performance['points'];refresh:nu
 
 export function StrategyPerformance() {
   const [data,setData]=useState<Performance|null>(null);
-  const [group,setGroup]=useState<'tqqq'|'derivatives'|'common'|'lab'>('tqqq');
+  const [group,setGroup]=useState<'tqqq'|'derivatives'|'common'|'lab'|'short'>('tqqq');
   const [busy,setBusy]=useState(true);
   const [error,setError]=useState(false);
   const [refresh,setRefresh]=useState(0);
@@ -542,7 +619,7 @@ export function StrategyPerformance() {
   const derivatives=data?.derivatives;
   return <section aria-label="策略表现" aria-busy={busy} className={css.panel}>
     <div className={css.heading}>
-      <span className={css.meta}>{group==='lab'?'嘉信日线与分钟线 · 仅模拟':'嘉信行情 · 早期模拟含 Yahoo 数据'}</span>
+      <span className={css.meta}>{group==='short'?'嘉信实时盘口 · 仅模拟':group==='lab'?'嘉信日线与分钟线 · 仅模拟':'嘉信行情 · 早期模拟含 Yahoo 数据'}</span>
       <button type="button" className="text-button" onClick={()=>setRefresh(n=>n+1)} disabled={busy}>
         <Icon name="refresh" size={15}/>{error?'重试':'刷新'}
       </button>
@@ -553,8 +630,10 @@ export function StrategyPerformance() {
       <button type="button" aria-pressed={group==='tqqq'} onClick={()=>setGroup('tqqq')}>TQQQ</button>
       <button type="button" aria-pressed={group==='lab'} onClick={()=>setGroup('lab')}>策略实验室</button>
       <button type="button" aria-pressed={group==='derivatives'} onClick={()=>setGroup('derivatives')} aria-label="纳指期权与期货">期权期货</button>
+      <button type="button" aria-pressed={group==='short'} onClick={()=>setGroup('short')}>短线</button>
       <button type="button" aria-pressed={group==='common'} onClick={()=>setGroup('common')}>同期对比</button>
     </div>}
+    {data && group==='short' && <ShortStrategies data={data.short}/>}
     {data && group==='lab' && <StrategyLab history={data.points} refresh={refresh}/>}
     {data && (group==='common'||group==='derivatives') && (!derivatives?<p role="alert" className="notice">暂时无法读取期权和期货账户，请刷新重试。</p>:
       group==='derivatives'?<Derivatives data={derivatives}/>:<CommonReturns base={data} other={derivatives}/>)}

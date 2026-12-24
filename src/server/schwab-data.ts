@@ -1,3 +1,4 @@
+import { universe, type Book } from '../ai/intraday-paper';
 import { newYorkDay } from '../ai/market-clock.mjs';
 import { isTradingDay } from '../ai/market-session';
 import { regularHours } from '../ai/intraday';
@@ -30,10 +31,23 @@ export function readMarkets(get:Get) {
     }
     return [...byTime.values()].filter((v):v is Bar=>!!v).sort((a,b)=>a.at.localeCompare(b.at));
   }
+  async function screen(){
+    const rows=await get('quotes',{symbols:universe.join(','),fields:'quote'}) as Record<string,{
+      symbol:string;realtime:boolean;assetMainType:string;quote?:Record<string,number>
+    }>;
+    const result:Record<string,Book>={};
+    for(const symbol of universe){
+      const row=rows[symbol];
+      if(row?.realtime!==true || row.symbol!==symbol || row.assetMainType!=='EQUITY' || !row.quote) continue;
+      const {bidPrice:bid,askPrice:ask,quoteTime:at}=row.quote;
+      if(Number.isSafeInteger(at) && Number.isFinite(ask) && bid>0 && ask>=bid) result[symbol]={bid,ask,at};
+    }
+    return result;
+  }
   async function contract(symbol:string,expiry:string) {
-    const option=/^QQQ\d{6}[CP]\d{8}$/.test(symbol);
+    const option=/^(QQQ|SPY)\d{6}[CP]\d{8}$/.test(symbol);
     if(!option && !/^MNQ[HMUZ]\d{2}\.CME$/.test(symbol)) return null;
-    const key=option?symbol.replace('QQQ','QQQ   '):'/'+symbol.slice(0,-4);
+    const key=option?symbol.slice(0,3)+'   '+symbol.slice(3):'/'+symbol.slice(0,-4);
     type Item={symbol:string;assetMainType:string;realtime:boolean;quote:Record<string,number>;reference:Record<string,unknown>};
     const result=await get('quotes',{symbols:key}) as Record<string,Item>;
     const item=result[key];
@@ -47,5 +61,5 @@ export function readMarkets(get:Get) {
     if(!option && (![bid,ask,price].every(p=>p>0&&Number.isSafeInteger(p*4))||!Number.isSafeInteger(tradeTime)||Math.abs(t-tradeTime)>120000)) return null;
     return {at:new Date(t).toISOString(),bid,ask,price};
   }
-  return {minutes,contract};
+  return {minutes,contract,screen};
 }

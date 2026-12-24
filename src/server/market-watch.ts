@@ -16,6 +16,7 @@ import { dailyRequestId, sealReview } from './scheduled-review';
 import { paperStore, recordPerformance } from './performance';
 import { recordDerivatives } from './derivative-performance';
 import type { Decision, PaperTick } from '../ai/paper-engine';
+import { recordShort } from './short-performance';
 import { sendMarketPush } from './web-push';
 import type { PushSubscription } from 'web-push';
 
@@ -75,7 +76,7 @@ export async function scanMarket(settings:Preferences|null, inputs?: Source & { 
     const updated = source.broker ? brokerPortfolio(state,await cloudSchwab().sync('auto')).state : state;
     return {masked:!!state.preferences.mask,changed:portfolioFingerprint(updated)!==data.portfolioFingerprint};
   }
-  const decision:{model?:string;reason?:string}={};
+  const decision:{model?:string;reason?:string;costMicros?:number}={};
   const orderFeed=source.broker?.snapshot?.accounts[0]?.orderFeed;
   return {data,masked,orderFeed,quote:quotes.TQQQ,qqq:quotes.QQQ,review,recheck,decision};
 }
@@ -100,6 +101,7 @@ export function summarize(slot:Slot,claim:Claim,scan:Awaited<ReturnType<typeof s
 interface Watch {
   now:()=>number;work:Work;scan:typeof scanMarket;
   track?:(tick:PaperTick)=>Promise<string>;
+  short?:(tick:{day:string;slot:string})=>Promise<string>;
   derivatives?:(tick:Parameters<typeof recordDerivatives>[1])=>Promise<string>;
   streamCheck?:()=>Promise<object>;
   paperReady?:()=>Promise<boolean>;
@@ -118,6 +120,7 @@ async function scheduledReview(slot:Slot,claim:Claim,reading:Awaited<ReturnType<
   const observations=(claim.observations??[]).filter(({at,price})=>Number.isFinite(price) && price>0 &&
     Date.parse(at)>=start && Date.parse(at)<Date.parse(reading.quote.at)).slice(0,2);
   const report=await reading.review(slot.day,observations).catch(()=>null);
+  if(report && Number.isSafeInteger(report.cost) && report.cost>=0) reading.decision.costMicros=report.cost;
   // Someone may have changed the ledger or enabled privacy while the model was running.
   const latest=await reading.recheck().catch(()=>({masked:true,changed:true}));
   reading.masked ||= latest.masked;
@@ -171,6 +174,7 @@ export async function runWatch(deps:Watch) {
   // Start the separate experiment on the claimed slot before a news review
   // can delay sampling. Only the public index ETF snapshot is shared.
   const q=reading?.qqq;
+  const shortTask=deps.short?.({day:slot.day,slot:slot.key}).catch(()=>'failed');
   const experiment=deps.derivatives?.({day:slot.day,slot:slot.key,qqq:q?{at:q.at,price:q.price}:null})
     .catch(()=>'failed');
   const scheduled=claim.aiEnabled && isReviewSlot(slot);
@@ -183,6 +187,7 @@ export async function runWatch(deps:Watch) {
     outcome==='changed'||outcome==='expired'?'unavailable':outcome;
   const decision:Decision|null=isReviewSlot(slot)?{
     at:new Date(now()).toISOString(),verdict,reason:reading?.decision?.reason??'',
+    costMicros:reading?.decision?.costMicros,
     model:reading?.decision?.model??'',canceled:0,
     applied:eligible && (verdict==='avoid'||verdict==='observe'||verdict==='consider')
   }:null;
@@ -195,7 +200,7 @@ export async function runWatch(deps:Watch) {
   const quoteAt=reading?.quote?.at;
   const observation=price!==null && quoteAt?{quoteAt}:{};
   const devices=await work('record',{...message,price,at:slot.at,...observation}) as PushSubscription[]|null;
-  if(!devices) { await experiment; return 200; }
+  if(!devices) { await Promise.all([experiment,shortTask]); return 200; }
   // Run on the same deduplicated ticket, even without a subscribed device.
   // Neither the price provider nor a simulation failure can block push delivery.
   const tracking=deps.track?.({day:slot.day,slot:slot.key,observed,now:now(),
@@ -206,9 +211,9 @@ export async function runWatch(deps:Watch) {
     return outcome;
   }));
   const count=(type:string)=>outcomes.filter(x=>x===type).length;
-  const [paper,derivatives]=await Promise.all([tracking,experiment]);
+  const [paper,derivatives,short]=await Promise.all([tracking,experiment,shortTask]);
   await work('done',{preview:!!reading,quote:price!==null,...(outcome?{review:outcome}:{}),...(paper?{paper}:{}),
-    ...(derivatives?{derivatives}:{}),
+    ...(short?{short}:{}),...(derivatives?{derivatives}:{}),
     sent:count('sent'),failed:count('failed'),expired:count('expired')});
   return 200;
 }
@@ -219,6 +224,7 @@ export async function marketWatch(token:string) {
     now:Date.now,work:marketWork(owner,token),scan:scanMarket,send:sendMarketPush,
     seal:report=>sealReview(owner,report),
     track:tick=>recordPerformance(owner,tick),
+    short:tick=>recordShort(owner,tick),
     derivatives:tick=>recordDerivatives(owner,tick),
     async streamCheck(){
       const stream=await cloudSchwab().stream(AbortSignal.timeout(18000));

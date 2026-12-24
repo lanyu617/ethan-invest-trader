@@ -82,12 +82,15 @@ async function lastTrade({day,now}:Sample,symbol:string,kind:'OPTION'|'FUTURE') 
 
 async function book(input:Sample,contract:Contract) {
   const api=await cloudSchwab().markets();
-  const q=await api.contract(contract.symbol,contract.expiry);
-  if(!q) return null;
-  const stamp=Date.parse(q.at),now=Date.now();
-  if(stamp<Date.parse(marketTime(input.day,9,30)) || stamp>Date.parse(marketTime(input.day,earlyClose(input.day)?13:16))
-    ||stamp>now||now-stamp>120000) return null;
-  return q;
+  for(let i=0;i<2;i++){
+    if(i) await new Promise(resolve=>setTimeout(resolve,350));
+    const q=await api.contract(contract.symbol,contract.expiry).catch(()=>null);
+    if(!q) continue;
+    const stamp=Date.parse(q.at),now=Date.now();
+    if(stamp>=Date.parse(marketTime(input.day,9,30)) && stamp<=Date.parse(marketTime(input.day,earlyClose(input.day)?13:16))
+      &&stamp<=now && now-stamp<=120000) return q;
+  }
+  return null;
 }
 
 export async function fetchOption(input:OptionInput):Promise<OptionQuote|null> {
