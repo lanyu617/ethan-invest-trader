@@ -3,7 +3,27 @@ import type { DerivativePerformance } from './derivative-types';
 export const accounts = ['hold','rules','ai'] as const;
 export type PaperAccount = (typeof accounts)[number];
 export type Balances<T> = Record<PaperAccount,T>;
+export interface PaperHolding {symbol:string;shares:number;price:number;at:string}
+export type PaperSatellite={positions:PaperHolding[];value:number};
+export interface PaperOrigin {
+  other:PaperHolding[];
+  at:string;
+  snapshotAt:string;
+  quoteAt:string;
+  price:number;
+  cash:number;
+  shares:number;
+  initial:number;
+}
+export interface MinuteStatus {
+  enabled:boolean;
+  at:string|null;
+  status:'ok'|'partial'|'failed'|null;
+}
+
 export interface PaperPoint {
+  satellite?:PaperSatellite;
+  initial?:number;
   lab?:import('./strategy-lab').LabPoint;
   day:string;
   price:number;
@@ -31,6 +51,7 @@ export interface PaperOrder {
   ifKept?:{at:string;price:number;fee:number;impact:number}|null;
 }
 export interface PaperDetail {
+  satellite?:PaperSatellite;
   day:string;
   asOf:string;
   version:string;
@@ -54,6 +75,8 @@ export interface PaperDetail {
   equity:Balances<number>;
 }
 export interface Performance {
+  origin?:PaperOrigin;
+  minute?:MinuteStatus|null;
   short?:import('./intraday-paper').ShortHistory|null;
   derivatives?:DerivativePerformance|null;
   initial:number;

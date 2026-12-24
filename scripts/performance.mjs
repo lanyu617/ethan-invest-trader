@@ -2,24 +2,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { Client } from 'pg';
-import { loadDatabaseEnvironment } from './lib/database-environment.mjs';
+import { databaseClient } from './lib/database-client.mjs';
 
 const migration=new URL('../supabase/performance.sql',import.meta.url);
-
-async function connection() {
-  loadDatabaseEnvironment();
-  const project=new URL(process.env.SUPABASE_URL).hostname.split('.')[0];
-  const host=process.env.SUPABASE_DB_HOST || 'db.'+project+'.supabase.co';
-  const pooler=/^aws-[a-z0-9-]+\.pooler\.supabase\.com$/.test(host);
-  if(!/^[a-z0-9]+$/.test(project) || (!pooler && host!=='db.'+project+'.supabase.co')) throw Error('Unrecognized Supabase database host');
-  const ca=process.env.SUPABASE_DB_CA_FILE ? await fs.readFile(process.env.SUPABASE_DB_CA_FILE,'utf8') : undefined;
-  return new Client({
-    host, port:Number(process.env.SUPABASE_DB_PORT || 5432), database:'postgres',
-    user:pooler?'postgres.'+project:'postgres', password:process.env.SUPABASE_DATABASE_PASSWORD,
-    ssl:{rejectUnauthorized:true,...(ca?{ca}:{})}, connectionTimeoutMillis:15000
-  });
-}
 
 // The caller holds the migration transaction. No sample rows survive either mode.
 export async function verifyPerformance(client,sql) {
@@ -80,7 +65,7 @@ async function status(client) {
 
 async function main(command) {
   if(!['--validate','--install','--status'].includes(command)) throw Error('Unexpected mode');
-  const client=await connection();
+  const client=await databaseClient();
   try {
     await client.connect();
     if(command==='--status') return console.log(await status(client));

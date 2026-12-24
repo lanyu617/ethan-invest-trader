@@ -88,7 +88,8 @@ export function brokerClient(credentials: Credentials, request = fetch) {
       const q = row(item.quote), price = num(q.lastPrice), stamp = num(q.tradeTime);
       if (!price || price < 0 || !stamp || stamp < 1e12 || stamp > Date.now() + 60000) continue;
       prices[symbol] = {
-        price, at: new Date(stamp).toISOString(), realtime: item.realtime === true,
+        price, at: new Date(stamp).toISOString(), realtime: item.realtime === true &&
+          (q.securityStatus===undefined || /^normal$/i.test(String(q.securityStatus))),
         bid: num(q.bidPrice), ask: num(q.askPrice), close: num(q.closePrice), volume: num(q.totalVolume),
       };
     }

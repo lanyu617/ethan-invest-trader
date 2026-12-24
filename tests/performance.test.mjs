@@ -111,3 +111,60 @@ test('one delayed or missing feed does not erase a known stock split',async()=>{
   assert.equal(state.state.frame.splits.length,1);
   assert.equal(sessions.get('2026-12-16').detail.shares.hold,198);
 });
+
+test('snapshot and original accounts coexist, never reseed, and carry the last mark across a split and a missing feed',async()=>{
+  const original=fakeStorage(),snapshot=fakeStorage();
+  const firstTick=tick(first,'10:00');
+  firstTick.tqqq.dailySource='Schwab';
+  firstTick.slot='m-10:00';
+  const at=new Date(firstTick.observed).toISOString();
+  const seed={at,price:100,shares:10,cash:250,entries:[
+    {kind:'buy',at:marketTime('2026-12-11',11),id:'sensitive',shares:10,price:95,fee:1,note:''},
+  ]};
+  const satellite={positions:[{symbol:'OTHER',price:75,shares:2,at}],value:150};
+  const bars=async d=>series(d);
+  const read=()=>performanceHistory('snapshot',snapshot.db);
+  const save=(input,getSeed=async()=>assert.fail('snapshot requested twice'))=>
+    recordPerformance('snapshot',input,snapshot.db,bars,getSeed);
+  assert.equal(await save(firstTick,async()=>null),'waiting');
+  assert.equal(await save(firstTick,async()=>({...seed,at:marketTime(first,11)})),'waiting');
+  assert.equal(snapshot.state.revision,0);
+  await recordPerformance(owner,firstTick,original.db,bars);
+  assert.equal(await save({...firstTick,satellite},async()=>seed),'saved');
+  assert.equal((await performanceHistory(owner,original.db)).initial,10000);
+  assert.equal((await read()).initial,1250);
+  assert.equal((await read()).metrics.hold.returnPct,0);
+  assert.equal((await read()).metrics.rules.trades,0);
+  assert.equal((await read()).details[0].cash.hold,250);
+  assert.equal((await read()).details[0].shares.hold,10);
+  assert.deepEqual((await read()).points[0].satellite,satellite);
+  assert.ok(!JSON.stringify(snapshot.state).includes('sensitive'));
+  assert.equal(await save(firstTick),'duplicate');
+  await save({...tick(first,'10:03'),slot:'m-10:03'});
+  assert.match((await read()).details[0].note,/其他持仓报价过期/);
+  assert.equal((await read()).points[0].lab.incomplete,true);
+  const split=tick(second,'09:32');
+  split.tqqq={...split.tqqq,dailySource:'Schwab',price:50,splits:[{ratio:2,at:marketTime(second,0)}]};
+  await save(split);
+  const history=await read();
+  assert.equal(history.initial,1250);
+  assert.equal(history.points.length,2);
+  assert.equal(history.metrics.hold.returnPct,0);
+  assert.equal(history.metrics.hold.trades,0);
+  assert.equal(history.details[0].shares.hold,20);
+  assert.equal(history.points[1].lab.book.passive.shares,20);
+  assert.equal(history.points[1].lab.initial,1250);
+  assert.deepEqual(history.points[1].satellite,satellite);
+  assert.equal(history.points[1].incomplete,true);
+  const recovered=tick(second,'09:33');
+  recovered.tqqq={...split.tqqq,at:recovered.tqqq.at,price:49};
+  recovered.satellite={value:160,positions:[{...satellite.positions[0],price:80,at:recovered.tqqq.at}]};
+  assert.equal(await save(recovered),'saved');
+  const current=await read();
+  assert.equal(current.details[0].incomplete,false);
+  assert.equal(current.points[1].lab.incomplete,false);
+  assert.equal(current.metrics.hold.returnPct,100*(1230/1250-1));
+  assert.equal(current.metrics.hold.drawdownPct,current.metrics.hold.returnPct);
+  assert.equal(summarizePerformance(current,1400).metrics.hold.returnPct,100*(1230/1400-1));
+  assert.equal(original.state.revision,1);
+});

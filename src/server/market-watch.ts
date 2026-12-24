@@ -13,10 +13,10 @@ import { decodeState, freshState } from '../core';
 import type { Market } from '../portfolio';
 import { modelConfigured, runAnalysis } from './ai';
 import { dailyRequestId, sealReview } from './scheduled-review';
-import { paperStore, recordPerformance } from './performance';
+import { paperStore } from './performance';
+import { scheduledPaper } from './paper-minute';
 import { recordDerivatives } from './derivative-performance';
 import type { Decision, PaperTick } from '../ai/paper-engine';
-import { recordShort } from './short-performance';
 import { sendMarketPush } from './web-push';
 import type { PushSubscription } from 'web-push';
 
@@ -223,9 +223,7 @@ export async function marketWatch(token:string) {
   return runWatch({
     now:Date.now,work:marketWork(owner,token),scan:scanMarket,send:sendMarketPush,
     seal:report=>sealReview(owner,report),
-    track:tick=>recordPerformance(owner,tick),
-    short:tick=>recordShort(owner,tick),
-    derivatives:tick=>recordDerivatives(owner,tick),
+    ...scheduledPaper(owner),
     async streamCheck(){
       const stream=await cloudSchwab().stream(AbortSignal.timeout(18000));
       const reader=stream.getReader();

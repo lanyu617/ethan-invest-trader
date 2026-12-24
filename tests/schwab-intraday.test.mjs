@@ -69,9 +69,28 @@ test('derivative quotes bind exact contracts and reject delayed or crossed marke
   });
   const option=()=>api.contract('QQQ251215C00600000','2025-12-15');
   assert.equal((await option()).bid,1.9);
+  price.securityStatus='Halted';assert.equal(await option(),null);
+  price.securityStatus='Normal';assert.equal((await option()).bid,1.9);
+  price.bidPrice='1.9';assert.equal(await option(),null);
+  price.bidPrice=1.9;
   realtime=false;assert.equal(await option(),null);
   realtime=true;price.askPrice=1;assert.equal(await option(),null);
   assert.equal(await api.contract('MNQ=F','2026-03-20'),null);
+});
+
+test('stock monitoring requests the held name only and ignores halted quotes',async()=>{
+  const quote={quoteTime:now,askPrice:100,bidPrice:99,securityStatus:'Normal'};
+  let calls=0;
+  const api=readMarkets(async(path,{symbols})=>{
+    calls++;
+    assert.equal(symbols,'NVDA');
+    return {NVDA:{symbol:'NVDA',assetMainType:'EQUITY',realtime:true,quote}};
+  });
+  assert.equal((await api.screen('NVDA')).NVDA.ask,100);
+  quote.securityStatus='Halted';
+  assert.deepEqual(await api.screen('NVDA'),{});
+  assert.deepEqual(await api.screen('unknown'),{});
+  assert.equal(calls,2);
 });
 
 test('MNQ quotes must refer to the exact listed month, tradable tick and expiry',async()=>{

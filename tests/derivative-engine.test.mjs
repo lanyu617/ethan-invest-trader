@@ -14,6 +14,31 @@ function tick(slot,changes={},d=day){
 const signal=(change=3)=>step(step(null,tick('09:32')),
   tick('10:00',{qqq:{at:marketTime(day,10),price:600+change}}));
 const open=()=>step(signal(),tick('10:30'));
+test('minute checks do not enter, ignore old books and retry the noon exit on the next minute',()=>{
+  const watch=slot=>tick(slot,{minute:true,qqq:null});
+  const reserved=step(signal(),watch('10:30'));
+  assert.equal(reserved.option.position,null);
+  assert.equal(reserved.future.position,null);
+  const stale=watch('10:35');
+  Object.assign(stale.option,{at:marketTime(day,10,32),bid:1});
+  const pending=step(open(),stale);
+  assert(pending.option.position && pending.option.incomplete);
+  let current=open();
+  for(let n=10*60+31;n<12*60;n++){
+    const slot=Math.floor(n/60)+':'+String(n%60).padStart(2,'0');
+    current=step(current,watch(slot));
+  }
+  assert(!current.option.incomplete && !current.future.incomplete);
+  const noon=step(current,{...watch('12:00'),option:null});
+  assert.equal(noon.future.fills[1].reason,'定时平仓');
+  assert.equal(noon.future.incomplete,false);
+  assert(noon.option.position);
+  assert.equal(step(noon,tick('12:00')),noon);
+  const retry=step(noon,watch('12:01'));
+  assert.equal(retry.option.fills[1].reason,'定时平仓');
+  assert.equal(retry.future.fills.length,2);
+  assert(retry.option.incomplete);
+});
 function put(slot,bid,ask,price){
   const t=tick(slot);
   t.option={...t.option,right:'put',symbol:'QQQ261216P00597000',strike:597,bid,ask};

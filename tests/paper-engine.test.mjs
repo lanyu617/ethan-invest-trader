@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { earlyClose, marketTime } from '../src/ai/market-clock.mjs';
 import { isTradingDay, nextDay } from '../src/ai/market-session.ts';
-import { markClose, mergeMinutes, newSession, observe, settle, startPaper } from '../src/ai/paper-engine.ts';
+import { compactSeed, markClose, mergeMinutes, newSession, observe, settle, startPaper, validateSeed } from '../src/ai/paper-engine.ts';
+import { labKeys,labStats } from '../src/ai/strategy-lab.ts';
 
 const first='2026-12-14', second='2026-12-15';
 const iso=t=>new Date(t).toISOString();
@@ -292,4 +293,130 @@ test('new experiment uses Schwab prior days and the first full minute only, then
   const p=close(next,full(next.frame,110)).row.point.lab;
   assert.equal(p.delta.passive,0);
   assert.equal(p.equity.passive,10980.1);
+});
+
+const entry=(kind,id,day,shares,price,note='')=>({
+  kind,id,at:marketTime(day,10),symbol:'TQQQ',shares,price,fee:0,note
+});
+const seed=()=>({at:marketTime(first,10,15),cash:237.97,shares:10,price:100,entries:[
+  entry('buy','private-old','2026-12-07',3,50,'private note'),
+  entry('sell','private-sale','2026-12-08',3,51),
+  entry('buy','private-held','2026-12-09',10,80),
+]});
+
+test('reconciled seed stores only open sleeves, preserving the historical basis and applying a split once',()=>{
+  const raw=seed();
+  raw.entries.at(-1).shares=5;
+  raw.entries.at(-1).price=160;
+  raw.splits=[{at:marketTime(first,0),ratio:2}];
+  assert.ok(validateSeed(raw));
+  const compact=compactSeed(raw);
+  assert.ok(!JSON.stringify(compact).includes('private'));
+  assert.ok(compact.entries.every(e=>e.kind==='buy' && e.tradeDate==='2026-12-09'));
+  assert.equal(compact.entries.find(e=>e.note==='[底仓]').shares,.5);
+  assert.equal(compact.entries.reduce((n,e)=>n+e.amount,0),800);
+  assert.deepEqual(compactSeed(compact),compact);
+  for(const change of [{cash:-1},{price:NaN},{shares:11},{entries:[]},{splits:[]},{at:'invalid'},
+      {entries:raw.entries.map(e=>({...e,id:'duplicate'}))}]){
+    assert.equal(validateSeed({...raw,...change}),false);
+    assert.throws(()=>startPaper(first,{...raw,...change}));
+  }
+  const state=startPaper(first,compact),f=state.frame;
+  const t=tick(f,'m-10:15',Date.parse(raw.at),100,{},raw.splits);
+  t.tqqq.dailySource='Schwab';
+  assert.ok(observe(state,t,full(f)));
+  const {point,detail}=settle(state).row;
+  assert.deepEqual(detail.shares,{hold:10,rules:10,ai:10});
+  assert.deepEqual(detail.cash,{hold:237.97,rules:237.97,ai:237.97});
+  assert.equal(point.splitRatio,1);
+  assert.equal(point.lab.book.passive.shares,10);
+  assert.equal(point.lab.initial,1237.97);
+  assert.equal(point.equity.rules,1237.97);
+});
+
+test('midday seed ignores pre-seed dips and partial candles, sells just the rolling shares on a new stop',()=>{
+  const raw={...seed(),at:iso(Date.parse(marketTime(first,10,15))+20000)};
+  const state=startPaper(first,raw),f=state.frame,bars=full(f);
+  bars[40].low=bars[45].low=60;
+  bars[47]=minute(f,47,97);
+  const before=tick(f,'10:00',at(f,30));
+  assert.equal(observe(state,before,bars),false);
+  const update=(i,price=100)=>{
+    const t=tick(f,'m-10:'+(i-30),at(f,i)+20000,price);
+    t.tqqq.dailySource='Schwab';
+    assert.ok(observe(state,t,bars));
+    return settle(state).row;
+  };
+  const start=update(45);
+  assert.equal(start.bars.length,0);
+  assert.equal(start.point.incomplete,false);
+  assert.ok(labKeys.every(k=>start.point.lab.book[k].shares===10 && start.point.lab.book[k].cash===237.97));
+  assert.equal(start.detail.orders.some(o=>o.account==='hold' || o.kind==='core'),false);
+  const orders=structuredClone(f.tickets);
+  const pending=update(47);
+  assert.equal(pending.bars.length,1);
+  assert.equal(pending.point.lab.fill,100);
+  assert.deepEqual(pending.detail.shares,{hold:10,rules:10,ai:10});
+  const sold=update(48,97);
+  assert.deepEqual(f.tickets,orders);
+  assert.deepEqual(sold.detail.shares,{hold:10,rules:1,ai:1});
+  assert.deepEqual(sold.point.trades,{hold:0,rules:1,ai:1});
+  assert.equal(sold.detail.orders.find(o=>o.side==='sell').fill.at,bars[47].at);
+  assert.equal(sold.detail.cash.ai,cents(237.97+97*9*.999));
+  assert.equal(sold.point.lab.equity.passive,sold.point.equity.hold);
+  const stats=labStats([sold.point.lab]);
+  assert.equal(stats.passive.trades,0);
+  assert.equal(stats.passive.gain,100*(1207.97/1237.97-1));
+  assert.equal(stats.passive.drawdown,stats.passive.gain);
+  assert.equal(stats.trend.trades,1);
+  const again=update(49,97);
+  assert.deepEqual(again.detail.shares,sold.detail.shares);
+  assert.deepEqual(again.detail.cash,sold.detail.cash);
+});
+
+test('cash-only snapshots keep the hold benchmark in cash and exclude unsettled proceeds',()=>{
+  const raw={...seed(),shares:0,cash:1000,entries:[
+    entry('buy','b','2026-12-11',10,80),entry('sell','s',first,10,100)
+  ]};
+  const compact=compactSeed(raw);
+  assert.equal(compact.entries.length,0);
+  assert.equal(compact.pending,1000);
+  const state=startPaper(first,compact),f=state.frame;
+  const t=tick(f,'m-10:15',Date.parse(raw.at));
+  t.tqqq.dailySource='Schwab';
+  observe(state,t,[]);
+  const result=close(state,full(f,90));
+  const {point,detail}=result.row;
+  assert.equal(detail.orders.length,0);
+  assert.equal(detail.signals[0].available,0);
+  assert.ok(labKeys.every(k=>point.lab.book[k].shares===0));
+  assert.equal(point.equity.hold,1000);
+  const next={...carry(result,second),origin:state.origin,lab:point.lab.book};
+  const nextTick=tick(next.frame,'m-09:32',at(next.frame,2));
+  nextTick.tqqq.dailySource='Schwab';
+  observe(next,nextTick,[]);
+  const tomorrow=close(next,full(next.frame,90)).row;
+  assert.equal(tomorrow.point.equity.hold,1000);
+  assert.equal(tomorrow.detail.signals[0].available,900);
+  assert.ok(tomorrow.detail.shares.rules>0);
+  assert.ok(tomorrow.point.lab.book.volatility.shares>0);
+});
+
+test('minute sampling that wins a race with the AI review cannot erase the verdict or rewrite settled orders',()=>{
+  const state=startPaper(first),f=state.frame,bars=full(f);
+  open(state);
+  bars[59].low=93.12;
+  bars[62].low=90;
+  assert.ok(observe(state,tick(f,'m-10:30',at(f,60)+5000),bars));
+  const review=tick(f,'10:30',at(f,60)+1000,2);
+  review.now=at(f,60)+15000;
+  review.decision={at:iso(review.now),verdict:'avoid',reason:'',model:'mock',applied:true,canceled:0};
+  assert.ok(observe(state,review,bars));
+  assert.equal(observe(state,review,bars),false);
+  assert.equal(settle(state).row.point.price,100);
+  const {point,detail}=close(state,bars).row;
+  assert.ok(point.reviewed && point.deferred);
+  assert.ok(limits(detail.orders).some(o=>o.fill?.at===bars[59].at));
+  assert.equal(limits(detail.orders).some(o=>o.fill?.at===bars[62].at),false);
+  assert.ok(limits(detail.orders,'rules').some(o=>o.fill?.at===bars[62].at));
 });

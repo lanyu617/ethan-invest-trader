@@ -1,3 +1,8 @@
+import { store } from '../../../../server/store.mjs';
+import { readOrigin, money } from '@/server/paper-origin';
+import { snapshotOwner } from '@/server/paper-storage';
+import { portfolioDetail, portfolioReport, derivativeDetail } from '@/server/paper-report';
+import type { MinuteStatus } from '@/ai/performance-types';
 import { shortHistory } from '@/server/short-performance';
 import { cloudSchwab } from '@/server/schwab';
 import { closedDays } from '@/ai/strategy-lab';
@@ -16,25 +21,46 @@ export const GET=endpoint(async request=>{
   const {accountKey,local}=config();
   const params=new URL(request.url).searchParams;
   const day=params.get('day');
+  const snapshot=params.get('origin')==='schwab';
+  if(params.has('origin') && !snapshot) throw new HttpError(400,'未知的模拟起点。');
+  const owner=snapshot?snapshotOwner(accountKey):accountKey;
   if(day!==null && !isTradingDay(day)) throw new HttpError(400,'请选择交易日。');
   const offline=local && !process.env.SUPABASE_URL;
   if(params.get('series')==='lab') {
+    if(snapshot) throw new HttpError(400,'持仓起点只提供创建后的跟踪记录。');
     if(offline) throw new HttpError(409,'请先连接嘉信账户。');
     const rows=closedDays(await cloudSchwab().strategyBars(),Date.now()).slice(-2570);
     if(rows.length<71) throw new HttpError(503,'连续日线不足，暂时无法回测。');
     return {rows};
   }
+  const origin=snapshot && !offline?(await readOrigin(accountKey))?.origin:null;
   if(!day) {
+    const minute=offline?null:await store('paper_minute',{op:'status',owner:accountKey,token:null,payload:{}})
+      .then(({enabled,at,status}:MinuteStatus)=>({enabled,at,status})).catch(()=>null);
+    if(snapshot && !origin) return {pending:true,minute};
     const empty={points:[],details:[]};
     const [funds,derivatives,short]=await Promise.all([
-      offline?summarizePerformance(empty):performanceHistory(accountKey),
-      offline?summarizeDerivatives(empty):derivativeHistory(accountKey).catch(()=>null),
-      offline?empty:shortHistory(accountKey).catch(()=>null),
+      offline?summarizePerformance(empty):performanceHistory(owner),
+      offline?summarizeDerivatives(empty):derivativeHistory(owner).catch(()=>null),
+      offline?empty:shortHistory(owner).catch(()=>null),
     ]);
-    return {...funds,derivatives,short};
+    const base={...funds,derivatives,short};
+    return {...(origin?portfolioReport(base,origin):base),minute};
   }
-  const data=offline?null:params.get('series')==='derivatives'
-    ?await derivativeDay(accountKey,day):await performanceDay(accountKey,day);
-  if(!data) throw new HttpError(404,'该交易日暂无模拟记录。');
-  return data;
+  if(!offline && (!snapshot || origin)){
+    if(params.get('series')==='derivatives'){
+      const item=await derivativeDay(owner,day);
+      if(item && !origin) return item;
+      if(item && origin){
+        const base=await performanceDay(owner,day);
+        if(!base) throw new HttpError(409,'该日持仓估值尚不可用。');
+        const stocks=money(portfolioDetail(base.detail,origin).equity.hold-origin.cash);
+        return {...item,origin,detail:derivativeDetail(item.detail,stocks)};
+      }
+    } else {
+      const item=await performanceDay(owner,day);
+      if(item) return origin?{...item,origin,detail:portfolioDetail(item.detail,origin)}:item;
+    }
+  }
+  throw new HttpError(404,'该交易日暂无模拟记录。');
 });

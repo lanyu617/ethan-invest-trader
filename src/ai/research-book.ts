@@ -113,11 +113,10 @@ function highWater(quote: Market, splits: Map<string, number>, oldest: string, t
 
 // Only simulated exits have an exact originating lot. User-entered sales
 // retain their existing matching rules even when no tax lot was specified.
-export function researchBook(entries: Entry[], quote: Market, now: number, exitDays?:ReadonlyMap<string,string>) {
+export function researchInventory(entries: Entry[], quote: Pick<Market,'splits'>, now: number, exitDays?:ReadonlyMap<string,string>) {
   const today = ny.format(now), issues = new Set<string>(), notes = new Set<string>();
   const flows = five(), trades: Entry[] = [], splits = new Map<string, number>();
   let lots: Batch[] = [], cashFlow = 0, funded = false, pending = 0, estimated = false, boughtToday = false;
-  if (!quote.bars?.length || !Number.isFinite(quote.price) || quote.price <= 0) issues.add('TQQQ 行情或日线缺失');
   const day = (e: Entry) => e.tradeDate ?? ny.format(Date.parse(e.at));
   for (const e of entries) {
     const time = Date.parse(e.at);
@@ -195,6 +194,13 @@ export function researchBook(entries: Entry[], quote: Market, now: number, exitD
     lots = lots.filter(l=>l.shares>eps);
   }
   lots = assignLegacy(lots);
+  return {today,issues,notes,flows,trades,splits,lots,cashFlow,funded,pending,estimated,boughtToday};
+}
+
+export function researchBook(entries: Entry[], quote: Market, now: number, exitDays?:ReadonlyMap<string,string>) {
+  const {today,issues,notes,flows,trades,splits,lots,cashFlow,funded,pending,estimated,boughtToday} =
+    researchInventory(entries,quote,now,exitDays);
+  if (!quote.bars?.length || !Number.isFinite(quote.price) || quote.price <= 0) issues.add('TQQQ 行情或日线缺失');
   const core = units(lots.filter(l=>l.sleeve===0)), held = units(lots);
   const rolling = lots.filter(l=>l.sleeve>0).sort((a,b)=>a.day.localeCompare(b.day)||a.sleeve-b.sleeve);
   const highs = highWater(quote,splits,rolling[0]?.day??today,today,now,issues);

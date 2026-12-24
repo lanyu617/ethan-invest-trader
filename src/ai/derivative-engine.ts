@@ -1,4 +1,4 @@
-import { alertSlot } from './market-alert';
+import { availableCash, missedCheck, observationSlot, waitingForOpen } from './derivative-clock';
 import { earlyClose, marketTime, newYorkDay } from './market-clock.mjs';
 import { isTradingDay, nextDay } from './market-session';
 import { INITIAL } from './paper-engine';
@@ -15,8 +15,8 @@ const minute=60000;
 const cents=(n:number)=>Math.round((n+1e-9)*100)/100;
 const sign=(d:Direction)=>d==='long'?1:-1;
 
-function account(prior?:DerivativeAccount):DerivativeAccount {
-  return {cash:prior?.cash??INITIAL,equity:prior?.equity??INITIAL,position:prior?.position??null,
+function account(prior?:DerivativeAccount,initial=INITIAL):DerivativeAccount {
+  return {cash:prior?.cash??initial,equity:prior?.equity??initial,position:prior?.position??null,
     fills:[],note:'',incomplete:!!prior?.position};
 }
 function gap(a:DerivativeAccount,note:string) {
@@ -70,6 +70,7 @@ function mark(a:DerivativeAccount,p:DerivativePosition) {
 }
 
 function enter(a:DerivativeAccount,q:InstrumentQuote,direction:Direction,t:DerivativeTick,at:string) {
+  const available=availableCash(a.cash,t);
   let price:number,fee:number;
   if(q.kind==='option'){
     if(q.right!==(direction==='long'?'call':'put') || q.expiry<=t.day || q.expiry>nextDay(t.day,4))
@@ -80,12 +81,12 @@ function enter(a:DerivativeAccount,q:InstrumentQuote,direction:Direction,t:Deriv
     price=buy;
     fee=optionFee;
     const cost=cents(price*optionSize+fee);
-    if(cost>Math.min(optionBudget,a.cash)) { a.note='权利金和费用超出预算'; return; }
+    if(cost>Math.min(optionBudget,available)) { a.note='权利金和费用超出预算'; return; }
     a.cash=cents(a.cash-cost);
   } else {
     price=(direction==='long'?q.ask:q.bid) ?? q.price+sign(direction)*tickSize;
     fee=futureFee;
-    if(a.cash-fee<paperMargin) { a.note='模拟保证金不足'; return; }
+    if(available-fee<paperMargin) { a.note='模拟保证金不足'; return; }
     a.cash=cents(a.cash-fee);
   }
   const reason=direction==='long'?'早盘上涨':'早盘下跌';
@@ -124,32 +125,31 @@ function checkExit(a:DerivativeAccount,p:DerivativePosition,q:InstrumentQuote,t:
   a.note=reason;
 }
 
-function advance(k:DerivativeKey,s:DerivativeState,t:DerivativeTick,previousSlot?:string) {
+function advance(k:DerivativeKey,s:DerivativeState,t:DerivativeTick,previous:DerivativeState|null) {
   const a=s[k], p=a.position, q=t[k];
   if(p){
     // Missing an observation invalidates the path even if a later exit fills.
-    const required=({'11:00':'10:30','11:30':'11:00','12:00':'11:30'} as Record<string,string>)[s.slot];
-    if(!required || previousSlot!==required) a.incomplete=true;
+    if(!previous || missedCheck(Date.parse(previous.asOf),t,previous.monitoring)) a.incomplete=true;
     if(p.quote.expiry<s.day || (k==='future' && p.quote.expiry===s.day))
       return gap(a,'合约已到期，结算待核对');
     if(!q || q.kind!==k || !validContract(q,s.day) || q.symbol!==p.quote.symbol ||
-      q.expiry!==p.quote.expiry || !fresh(t,q.at,20) || Date.parse(q.at)<=Date.parse(p.quote.at) ||
+      q.expiry!==p.quote.expiry || !fresh(t,q.at,t.minute || q.bid!==undefined?2:20) || Date.parse(q.at)<=Date.parse(p.quote.at) ||
       Date.parse(q.at)<=Date.parse(p.openedAt))
       return gap(a,'持仓报价缺失，平仓待核对');
     return checkExit(a,p,q,t,s.asOf);
   }
   // Closing a carried contract consumes this account's trading day.
-  if(a.fills.length) return;
+  if(t.minute || a.fills.length) return;
   if(!s.anchor) return gap(a,'缺少 09:32 QQQ 报价');
   if(s.slot==='09:32') { a.note='等待 10:00 信号'; return; }
   if(!s.signalAt) return gap(a,'缺少 10:00 QQQ 报价');
   if(!s.direction) { a.note='涨跌幅未达 0.35%'; return; }
   if(s.slot==='10:00') { a.note='等待 10:30 入场'; return; }
   if(s.slot!=='10:30'){
-    if(!previousSlot || previousSlot<'10:30') gap(a,'缺少 10:30 入场记录');
+    if(!previous || previous.slot<'10:30') gap(a,'缺少 10:30 入场记录');
     return;
   }
-  if(!q || q.kind!==k || !validContract(q,s.day) || !fresh(t,q.at,20) || Date.parse(q.at)<=Date.parse(s.signalAt))
+  if(!q || q.kind!==k || !validContract(q,s.day) || !fresh(t,q.at,q.bid!==undefined?2:20) || Date.parse(q.at)<=Date.parse(s.signalAt))
     return gap(a,k==='option'?'缺少有效期权报价':'缺少有效期货报价');
   enter(a,q,s.direction,t,s.asOf);
 }
@@ -157,8 +157,8 @@ function advance(k:DerivativeKey,s:DerivativeState,t:DerivativeTick,previousSlot
 // Replayable from the previous checkpoint and this observation alone. Each
 // scheduled observation can contribute at most once, including failed quotes.
 export function stepDerivatives(previous:DerivativeState|null,t:DerivativeTick):DerivativeState {
-  const slot=alertSlot(t.now);
-  if(!slot || slot.day!==t.day || slot.key!==t.slot){
+  const slot=observationSlot(t);
+  if(!slot){
     if(previous) return previous;
     throw Error('Invalid derivative observation');
   }
@@ -168,11 +168,17 @@ export function stepDerivatives(previous:DerivativeState|null,t:DerivativeTick):
   const s:DerivativeState={
     day:t.day,slot:t.slot,asOf:new Date(t.now).toISOString(),closed:slot.close,
     anchor:same?.anchor??null,changePct:same?.changePct??null,direction:same?.direction??null,signalAt:same?.signalAt??null,
-    option:same?{...same.option,fills:[...same.option.fills]}:account(previous?.option),
-    future:same?{...same.future,fills:[...same.future.fills]}:account(previous?.future),
+    option:same?{...same.option,fills:[...same.option.fills]}:account(previous?.option,t.initialCash),
+    future:same?{...same.future,fills:[...same.future.fills]}:account(previous?.future,t.initialCash),
   };
+  if(waitingForOpen(t,previous)){
+    s.waitingForOpen=true;
+    s.option.note=s.future.note='已记录起始资金，等待下一交易日';
+    return s;
+  }
+  if(t.minute || same?.monitoring) s.monitoring=true;
   const q=t.qqq;
-  if(q && q.price>0 && Number.isFinite(q.price) && fresh(t,q.at,5)){
+  if(!t.minute && q && q.price>0 && Number.isFinite(q.price) && fresh(t,q.at,5)){
     if(s.slot==='09:32') s.anchor={at:q.at,price:q.price};
     if(s.slot==='10:00' && s.anchor && Date.parse(q.at)>Date.parse(s.anchor.at)){
       s.signalAt=s.asOf;
@@ -180,7 +186,7 @@ export function stepDerivatives(previous:DerivativeState|null,t:DerivativeTick):
       if(Math.abs(s.changePct)>=.35-1e-9) s.direction=s.changePct>0?'long':'short';
     }
   }
-  advance('option',s,t,same?.slot);
-  advance('future',s,t,same?.slot);
+  advance('option',s,t,same);
+  advance('future',s,t,same);
   return s;
 }

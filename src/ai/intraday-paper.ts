@@ -1,6 +1,7 @@
-import { alertSlot } from './market-alert';
+import { availableCash, missedCheck, observationSlot, waitingForOpen, type PaperObservation } from './derivative-clock';
 import { marketTime } from './market-clock.mjs';
 import { nextDay,isTradingDay } from './market-session';
+import { INITIAL } from './paper-engine';
 
 export const universe=['NVDA','AMD','TSLA','META','AAPL','MSFT','AMZN','AVGO','QQQ','SPY'] as const;
 export const legs=['stock','option'] as const;
@@ -8,27 +9,28 @@ export type Leg=typeof legs[number];
 export type Book={bid:number;ask:number;at:number};
 type Quotes=Record<string,Book>;
 type Signal={symbol:string;move:number;expiry?:string;underlying:string;at:number};
-type Position={signal:Signal;units:number;cost:number;opened:number};
+type Position={signal:Signal;units:number;cost:number;opened:number;marked?:number};
 type Account={cash:number;equity:number;signal?:Signal;holding?:Position;note:string;gap:boolean;
   fills:{symbol:string;at:number;price:number;fee:number;units:number;side:'buy'|'sell';pnl?:number}[]};
-export type Session={day:string;slot:string;now:number;anchor:Quotes;stock:Account;option:Account};
-export type Tick={day:string;slot:string;now:number;quotes:Quotes};
+export type Session={day:string;slot:string;now:number;anchor:Quotes;stock:Account;option:Account;
+  waitingForOpen?:boolean;monitoring?:boolean};
+export type Tick=PaperObservation & {quotes:Quotes};
 export type ShortPoint={day:string;equity:Record<Leg,number>;gaps:Record<Leg,boolean>;closed:boolean};
 export type ShortHistory={points:ShortPoint[];details:Session[]};
 const cents=(n:number)=>Math.round(n*100)/100;
 const mid=(q:Book)=>(q.bid+q.ask)/2;
-function usable(t:Tick,symbol:string,option=false) {
+function usable(t:Tick,symbol:string,option=false,exit=false) {
   const q=t.quotes[symbol];
-  const slot=alertSlot(t.now);
-  if(!q || !slot || !(q.bid>0 && q.ask>=q.bid) || !Number.isFinite(q.ask) ||
+  const slot=observationSlot(t);
+  if(!q || !slot || !(q.bid>0 && q.ask>=q.bid) || !Number.isFinite(q.bid) || !Number.isFinite(q.ask) ||
     !Number.isSafeInteger(q.at) || q.at>t.now || t.now-q.at>90000 ||
     q.at<Date.parse(marketTime(t.day,9,30)) || q.at>Date.parse(slot.end) ||
-    (q.ask-q.bid)/mid(q)>(option ? .08 : .002)) return;
+    (!exit && (q.ask-q.bid)/mid(q)>(option ? .08 : .002))) return;
   return q;
 }
-function freshAccount(prior?:Account):Account {
+function freshAccount(prior?:Account,initial=INITIAL):Account {
   const pending=prior?.holding;
-  return {cash:prior?.cash??10000,equity:prior?.equity??10000,holding:pending,
+  return {cash:prior?.cash??initial,equity:prior?.equity??initial,holding:pending,
     note:pending?'隔夜未平仓，暂停开仓':'等待早盘信号',gap:!!pending,fills:[]};
 }
 function propose(s:Session,k:Leg,t:Tick) {
@@ -62,7 +64,7 @@ function propose(s:Session,k:Leg,t:Tick) {
 function execute(s:Session,k:Leg,t:Tick) {
   const a=s[k],p=a.holding,op=k==='option',multiplier=op?100:1;
   const fee=(value:number)=>op ? .65 : cents(value*.001);
-  if(!p && a.fills.length) return;
+  if(!p && (t.minute || a.fills.length)) return;
   if(!p && t.slot==='10:00') return propose(s,k,t);
   const signal=p?.signal??a.signal;
   if(!signal) return;
@@ -72,15 +74,16 @@ function execute(s:Session,k:Leg,t:Tick) {
     return;
   }
   if(signal.expiry && t.day>signal.expiry) return gap('合约已过期，待核对结算，账户冻结');
-  const q=usable(t,signal.symbol,op);
-  if(!q || q.at<=(p?.opened??signal.at)) return gap(p?'缺少有效退出盘口，保留上次估值':'入场盘口缺失或点差过宽');
+  const q=usable(t,signal.symbol,op,!!p);
+  if(!q || q.at<=(p?.marked??p?.opened??signal.at)) return gap(p?'缺少有效退出盘口，保留上次估值':'入场盘口缺失或点差过宽');
   if(!p){
     const confirm=usable(t,signal.underlying),base=s.anchor[signal.underlying];
     if(!confirm || !base || confirm.at<=signal.at) return gap('缺少确认行情');
     if(100*(mid(confirm)/mid(base)-1)/signal.move<.75){a.note='动量回落，取消入场';return;}
-    const units=op?1:Math.floor(a.cash*.8/q.ask);
+    const available=availableCash(a.cash,t);
+    const units=op?1:Math.floor(available*.8/q.ask);
     const value=q.ask*units*multiplier,cost=cents(value+fee(value));
-    if(!units || cost>a.cash*(op ? .08 : 1)){a.note='超出可用额度';return;}
+    if(!units || cost>available*(op ? .08 : 1)){a.note='超出可用额度';return;}
     a.cash=cents(a.cash-cost);
     a.holding={signal,units,cost,opened:t.now};
     a.fills.push({symbol:signal.symbol,side:'buy',units,at:t.now,price:q.ask,fee:fee(value)});
@@ -91,29 +94,34 @@ function execute(s:Session,k:Leg,t:Tick) {
   a.equity=cents(a.cash+value);
   const exit=gain<=(op?-.30:-.02)?'止损':gain>=(op ? .50 : .04)?'止盈':
     t.slot>='12:00' || p.opened<Date.parse(marketTime(t.day,9,30))?'定时退出':'';
-  if(!exit){a.note='持仓观察';return;}
+  if(!exit){p.marked=q.at;a.note='持仓观察';return;}
   a.equity=a.cash=cents(a.cash+net);
   a.note=exit;
   a.fills.push({symbol:signal.symbol,side:'sell',units:p.units,at:t.now,price:q.bid,fee:fee(value),pnl:cents(net-p.cost)});
   delete a.holding;
 }
 export function stepShort(previous:Session|null,t:Tick):Session|null{
-  const slot=alertSlot(t.now);
-  if(slot?.key!==t.slot || slot.day!==t.day || (previous && (previous.now>=t.now ||
+  if(!observationSlot(t) || (previous && (previous.now>=t.now ||
     previous.day>t.day || previous.day===t.day && previous.slot>=t.slot))) return null;
   const same=previous?.day===t.day;
   const s:Session=same?structuredClone(previous!):{day:t.day,slot:t.slot,now:t.now,
-    anchor:{},stock:freshAccount(previous?.stock),option:freshAccount(previous?.option)};
+    anchor:{},stock:freshAccount(previous?.stock,t.initialCash),option:freshAccount(previous?.option,t.initialCash)};
   s.slot=t.slot;s.now=t.now;
-  if(t.slot==='09:32') for(const key of universe){
+  if(waitingForOpen(t,previous)){
+    s.waitingForOpen=true;
+    s.stock.note=s.option.note='已记录起始资金，等待下一交易日';
+    return s;
+  }
+  if(t.minute) s.monitoring=true;
+  if(!t.minute && t.slot==='09:32') for(const key of universe){
     const q=usable(t,key);
     if(q) s.anchor[key]=q;
   }
   for(const k of legs){
-    if(t.slot>'10:00' && (!same || previous!.slot<'10:00')){
+    if(!t.minute && t.slot>'10:00' && (!same || previous!.slot<'10:00')){
       s[k].gap=true;s[k].note='缺少 10:00 信号';
     }
-    if(s[k].holding && same && previous!.slot<'12:00' && t.now-previous!.now>35*60000) s[k].gap=true;
+    if(s[k].holding && same && missedCheck(previous!.now,t,previous!.monitoring)) s[k].gap=true;
     execute(s,k,t);
   }
   return s;

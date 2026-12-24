@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {marketTime} from '../src/ai/market-clock.mjs';
+import {minuteSlot} from '../src/ai/derivative-clock.ts';
 import {stepShort,universe} from '../src/ai/intraday-paper.ts';
 import {recordShort} from '../src/server/short-performance.ts';
 import {minuteReference} from '../src/server/derivative-performance.ts';
@@ -17,6 +18,118 @@ function tick(slot,stock=102,index=100.6,option=2){
 const open=()=>stepShort(null,tick('09:32',100,100));
 const chosen=()=>stepShort(open(),tick('10:00'));
 const entered=()=>stepShort(chosen(),tick('10:30'));
+test('minute checks cover the real trading minute, including alert retries, half days and DST',()=>{
+  const at=(day,h,m)=>minuteSlot(Date.parse(marketTime(day,h,m))+59999);
+  assert.equal(at(day,9,29),null);
+  assert.equal(at(day,9,30).key,'09:30');
+  assert.equal(at(day,10,31).key,'10:31');
+  assert(at(day,16,0).close);
+  assert.equal(at(day,16,1),null);
+  assert(at('2026-11-27',13,0).close);
+  assert.equal(at('2026-11-27',13,1),null);
+  assert.equal(at('2026-12-25',10,31),null);
+  assert.equal(minuteSlot(Date.parse('2026-06-10T14:31:00Z')).key,'10:31');
+});
+test('minute exits use current bids despite wide spreads, reject stale books and never open positions',()=>{
+  assert.equal(stepShort(chosen(),{...tick('10:30'),minute:true}).stock.fills.length,0);
+  const t={...tick('10:31',107,102,1.1),minute:true};
+  t.quotes.NVDA.ask=112;
+  t.quotes.QQQ261222C00101000.ask=2.1;
+  assert.equal(stepShort(entered(),{...t,slot:'10:32'}),null);
+  const closed=stepShort(entered(),t);
+  assert.equal(closed.stock.fills[1].price,106.99);
+  assert.equal(closed.stock.note,'止盈');
+  assert.equal(closed.option.note,'止损');
+  assert.equal(closed.option.fills[1].price,1.09);
+  assert(!closed.stock.gap && !closed.option.gap);
+  assert.equal(stepShort(closed,t),null);
+  const noon={...tick('12:00'),minute:true};
+  noon.quotes.NVDA.at-=100000;
+  delete noon.quotes.QQQ261222C00101000;
+  const pending=stepShort(entered(),noon);
+  assert(pending.stock.holding && pending.option.holding);
+  const late=stepShort(pending,{...tick('12:01'),minute:true});
+  assert.equal(late.stock.note,'定时退出');
+  assert.equal(late.option.note,'定时退出');
+  assert(late.stock.gap && late.option.gap);
+});
+test('cash seed limits size, tolerates a midday start and cannot reset an existing account',()=>{
+  const start=stepShort(null,{...tick('09:32',100,100),initialCash:237.97});
+  const bought=stepShort(stepShort(start,tick('10:00')),{...tick('10:30'),initialCash:10000});
+  assert.equal(bought.stock.holding.units,1);
+  assert.equal(bought.option.fills.length,0);
+  assert.equal(bought.option.equity,237.97);
+  assert.equal(entered().stock.holding.units,78);
+  const midday=stepShort(null,{...tick('12:00'),initialCash:0});
+  assert(midday.waitingForOpen && !midday.stock.gap);
+  assert.equal(midday.option.equity,0);
+  const close=stepShort(midday,tick('16:00'));
+  assert.match(close.option.note,/下一交易日/);
+  assert.equal(stepShort(null,{...tick('09:32'),initialCash:-1}),null);
+});
+test('unsettled proceeds stay in both balances but cannot finance new stock or option exposure',async()=>{
+  let state={latest:chosen(),ticks:[]};
+  const db=async(op,p)=>{
+    if(op==='read')return {revision:1,state};
+    state=p.state;return true;
+  };
+  const entry=tick('10:30');
+  assert.equal(await recordShort('snapshot',{day,slot:entry.slot,reserve:9762.03},db,
+    {now:()=>entry.now,sample:async()=>entry.quotes}),'saved');
+  assert.equal(state.latest.stock.holding.units,1);
+  assert.equal(state.latest.stock.cash,9897.89);
+  assert.equal(state.latest.option.fills.length,0);
+  assert.equal(state.latest.option.equity,10000);
+  const blocked=stepShort(chosen(),{...entry,reserve:11000});
+  assert.equal(blocked.stock.fills.length,0);
+  assert.equal(blocked.stock.cash,10000);
+  assert.equal(stepShort(chosen(),{...entry,reserve:-1}),null);
+});
+test('minute runner stays idle while flat and retries a revision race without duplicating a sale',async()=>{
+  let state={latest:chosen(),ticks:[]},revision=1,fetches=0;
+  const db=async(op,v)=>{
+    if(op==='read')return {state,revision};
+    assert.equal(v.revision,revision++);
+    state=v.state;
+    return false; // Simulate an identical concurrent save winning the race.
+  };
+  const check=t=>recordShort('fixture',{day,slot:t.slot,minute:true},db,
+    {now:()=>t.now,sample:async()=>{fetches++;return t.quotes;}});
+  assert.equal(await check(tick('10:30')),'idle');
+  state.latest=entered();
+  assert.equal(await check(tick('10:31',107,101,1.2)),'duplicate');
+  assert.equal(await check(tick('10:32')),'idle');
+  assert.equal(fetches,1);
+  assert.equal(state.latest.stock.fills.length,2);
+  assert.equal(state.ticks.length,1);
+});
+test('first afternoon minute persists a snapshot once, without probing for an entry',async()=>{
+  let state=null,revision=0,reads=0;
+  const db=async(op,v)=>{
+    if(op==='read')return {state,revision};
+    assert.equal(v.revision,revision++);
+    state=v.state; return true;
+  };
+  const check=slot=>recordShort('fixture',{day,slot,minute:true,initialCash:237.97},db,
+    {now:()=>tick(slot).now,sample:async()=>{reads++;return {};}});
+  assert.equal(await check('09:35'),'idle');
+  assert.equal(await check('11:59'),'saved');
+  assert.equal(await check('12:00'),'idle');
+  assert.equal(reads,0);
+  assert.equal(state.latest.stock.equity,237.97);
+  assert.equal(state.latest.option.cash,237.97);
+  assert.equal(state.ticks.length,1);
+  for(const slot of ['12:00','16:00']){
+    const run=()=>recordShort('fixture',{day,slot,initialCash:10000},db,
+      {now:()=>tick(slot).now,sample:async()=>{reads++;return {};}});
+    assert.equal(await run(),'saved');
+    assert.equal(await check(slot),'duplicate');
+    assert.equal(await run(),'duplicate');
+  }
+  assert.equal(state.latest.stock.equity,237.97);
+  assert.equal(state.ticks.length,3);
+  assert.equal(reads,0);
+});
 test('separate cash accounts lock the signal and trade on the next snapshot at ask, exit at bid net of costs',()=>{
   const s=chosen();
   assert.equal(s.stock.signal.symbol,'NVDA');

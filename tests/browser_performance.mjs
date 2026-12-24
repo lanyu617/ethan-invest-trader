@@ -42,7 +42,7 @@ export async function checkPerformance(browser,base,login){
   try {
     const page=await context.newPage();
     await page.clock.setFixedTime(new Date('2026-12-13T13:00:00Z'));
-    const requests=[],errors=[],model=[],days=[];
+    const requests=[],errors=[],model=[],days=[],imports=[];
     let mode='empty';
     page.on('pageerror',e=>errors.push(e.message));
     await context.route('**/api/market',route=>route.fulfill({status:503,json:{}}));
@@ -69,7 +69,22 @@ export async function checkPerformance(browser,base,login){
         return route.fulfill({json:{rows}});
       }
       const data=stats();
-      const day=new URL(route.request().url()).searchParams.get('day');
+      const params=new URL(route.request().url()).searchParams;
+      const day=params.get('day');
+      if(params.get('origin')==='schwab'){
+        imports.push(day);
+        if(mode==='pending') return route.fulfill({json:{pending:true}});
+        data.initial=2000;
+        for(const p of data.points)for(const key in p.equity)p.equity[key]/=5;
+        for(const key in data.metrics)data.metrics[key].equity/=5;
+        data.attribution.difference=20;
+        data.origin={at:'2026-12-10T16:02:12Z',cash:200,shares:30,price:50,initial:2000,
+          other:[{symbol:'GOOGL',shares:1,price:300}]};
+        data.minute={enabled:true,status:'ok',at:'2026-12-11T20:35:05Z'};
+        data.details[0].note='独立持仓模拟';
+        data.short.details[0].stock.equity=2020;
+        data.short.points[0].equity.stock=2020;
+      }
       if(day && new URL(route.request().url()).searchParams.get('series')==='derivatives') {
         return route.fulfill({json:{detail:{...data.derivatives.details[0],day},bars:[{day,slot:'09:32'}]}});
       }
@@ -210,7 +225,41 @@ export async function checkPerformance(browser,base,login){
     await common.press('End');
     assert.match(await common.getAttribute('aria-valuetext'),/2026-12-11.*1\.09%/);
     await tab('TQQQ');
+    const cash=panel.getByRole('tab',{name:'$10,000 起点'});
+    const copy=panel.getByRole('tab',{name:'嘉信持仓起点'});
+    assert.equal(await cash.getAttribute('aria-selected'),'true');
+    mode='pending';
+    await copy.click();
+    await panel.getByText('等待嘉信持仓快照').waitFor();
+    assert.equal(await chart.count(),0);
+    mode='loaded';
+    await panel.getByRole('button',{name:'刷新',exact:true}).click();
+    await panel.getByText('起始净值 $2,000.00').waitFor();
+    await panel.getByText(/最近 12\/11 15:35 美东/).waitFor();
+    await log.getByText('2026-12-11',{exact:true}).click();
+    await log.getByText('独立持仓模拟').waitFor();
+    const imported=page.waitForEvent('download');
+    await log.getByRole('button',{name:'审计 JSON'}).click();
+    assert.equal((await imported).suggestedFilename(),'ETHAN_TQQQ_SCHWAB_2026-12-11.json');
+    assert.equal(imports.at(-1),'2026-12-11');
+    await tab('短线');
+    await panel.getByText('+1.00%',{exact:true}).first().waitFor();
+    await tab('策略实验室');
+    await lab.getByText('等待下一次盘中采样').waitFor();
+    assert.equal(await lab.getByRole('button',{name:'历史回测'}).count(),0);
+    await tab('TQQQ');
+    for(const width of [320,390,1100]){
+      await page.setViewportSize({width,height:880});
+      assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth && document.documentElement.scrollWidth<=innerWidth));
+      await page.screenshot({path:'.local-data/test-evidence/ui/snapshot'+width+'.png',fullPage:true});
+    }
+    await copy.press('ArrowLeft');
+    await chart.waitFor();
+    assert.equal(await panel.getByText('起始净值 $2,000.00').count(),0);
+    await copy.click();
+    await panel.getByText('起始净值 $2,000.00').waitFor();
     await page.getByRole('button',{name:'隐藏金额'}).click();
+    assert.equal(await panel.getByText('起始净值 $2,000.00').count(),0);
     await page.getByText('策略表现已随隐私模式隐藏。').waitFor();
     assert.equal(await chart.count(),0);
     assert.equal(await page.getByText('测试复核依据').count(),0);

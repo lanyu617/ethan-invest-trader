@@ -7,7 +7,7 @@ export type LabKey=typeof labKeys[number];
 export const labNames={passive:'长持基准',trend:'均线趋势',breakout:'区间突破',dip:'回撤分批',volatility:'波动控仓',recovery:'分段回补'};
 export const labRules:Record<LabKey,string>={
   recovery:'按近 20 日平均绝对涨跌幅设 30%、60%、90% 上限。跌破 30 日线时保留 10%、20%、30% 底仓。站回 5 日线且单日涨幅达到 3% 时提前回补至上限的三分之二。恢复到 30 日线上方后，每天最多增加 30 个百分点。',
-  passive:'首次用可用资金买入 TQQQ，之后持有，作为同一起点的比较基准。',
+  passive:'从现金起步时，首次用可用资金买入 TQQQ。从持仓快照起步时，保留原有股数和现金。此后一直持有。',
   trend:'10 日均价高于 50 日均价时持有 TQQQ，否则持有现金。',
   breakout:'收盘价突破此前 20 日最高收盘价时买入，跌破此前 10 日最低收盘价时退出。区间内维持原仓位。',
   dip:'相对近 20 日最高收盘价，回撤达到 5%、10%、15% 时分别持有 30%、60%、90%。回升时按同一档位减仓，回撤不足 5% 时清仓。',
@@ -25,9 +25,18 @@ export type LabBook=Group<Allocation>;
 export type LabDay={day:string;open:number;close:number};
 export type LabSignal={targets:Group<number>;at:string;prior:string};
 export type LabPoint={
+  initial?:number;
+  otherValue?:number;
   day:string;closed:boolean;incomplete:boolean;equity:Group<number>;book:LabBook;
   delta:Group<number>;fill:number|null;at:string|null;price:number;
 };
+
+// Passive holds the imported shares and cash. Until a breakout actually
+// occurs, the range strategy also retains the imported allocation.
+export function startLab(cash:number,shares:number,price:number):LabBook {
+  const exposure=100*shares*price/(cash+shares*price);
+  return map(k=>({cash,shares,target:k==='passive'?100:k==='breakout'?exposure:-1}));
+}
 
 function priorDay(day:string) {
   let d=nextDay(day,-1);
@@ -72,7 +81,7 @@ export function signal(history:LabDay[],day:string,previous?:LabBook):LabSignal|
 
 // Rebalance only when the target changes. All accounts are cash-only and use whole shares.
 export function step(day:string,previous:LabBook|undefined,order:LabSignal|null,fill:number|null,
-  price:number,closed:boolean,incomplete:boolean,ratio=1):LabPoint {
+  price:number,closed:boolean,incomplete:boolean,ratio=1,pending=0):LabPoint {
   const delta=map(()=>0);
   const book=map(k=>{
     const before=previous?.[k]??{cash:seed,shares:0,target:-1};
@@ -80,10 +89,12 @@ export function step(day:string,previous:LabBook|undefined,order:LabSignal|null,
     if(!order || !fill || !Number.isFinite(order.targets[k]) || order.targets[k]===before.target) return {...before,shares};
     const target=order.targets[k];
     const desired=Math.floor((before.cash+shares*fill)*target/(100*fill));
-    const change=Math.min(desired-shares,Math.floor(before.cash/(fill*(1+feeRate))));
+    const requested=Math.min(Math.trunc(desired-shares),Math.floor(before.cash/(fill*(1+feeRate))));
+    const change=Math.min(requested,Math.floor(Math.max(0,before.cash-pending)/(fill*(1+feeRate))));
     const cash=cents(before.cash-change*fill-Math.abs(change)*fill*feeRate);
     delta[k]=change;
-    return {shares:shares+change,cash,target};
+    // A settlement hold can block the first rebalance. Retry after release.
+    return {shares:shares+change,cash,target:change<requested?before.target:target};
   });
   return {day,book,closed,incomplete,price,delta,fill,at:order?.at??null,
     equity:map(k=>cents(book[k].cash+book[k].shares*price))};
@@ -104,15 +115,16 @@ export function replay(rows:LabDay[],sessions:number) {
 // Ex-post labels only. Each return uses the previous block's ending balance.
 // No regime result feeds the allocation signal.
 export function marketPeriods(points:LabPoint[],key:LabKey) {
+  const initial=points[0]?.initial??seed;
   const rows=['急跌反弹','上涨','下跌','震荡'].map(name=>({name,n:0,base:0,strategy:0,wins:0}));
   for(let end=points.length;end>=21;end-=21){
     const before=points[end-22]?.equity;
     const block=points.slice(end-21,end);
     if(block.some(p=>p.incomplete || !p.closed || p.equity[key]==null)) continue;
-    const start=before?.passive??seed;
+    const start=before?.passive??initial;
     const equity=block.at(-1)!.equity;
     const base=100*(equity.passive/start-1);
-    const strategy=100*(equity[key]/(before?.[key]??seed)-1);
+    const strategy=100*(equity[key]/(before?.[key]??initial)-1);
     const low=Math.min(...block.map(p=>p.equity.passive));
     const row=rows[low<=start*.90 && equity.passive>=low*1.1?0:base>=5?1:base<=-5?2:3];
     row.n++; row.base+=base; row.strategy+=strategy;
@@ -122,18 +134,19 @@ export function marketPeriods(points:LabPoint[],key:LabKey) {
 }
 
 export function labStats(points:LabPoint[]) {
+  const initial=points[0]?.initial??seed;
   return map(k=>{
-    let peak=seed,drawdown=0,trades=0,exposure=0;
+    let peak=initial,drawdown=0,trades=0,exposure=0;
     for(const p of points) {
       const equity=p.equity[k];
       if(equity==null) continue;
       peak=Math.max(peak,equity);
       drawdown=Math.min(drawdown,100*(equity/peak-1));
       if(p.delta[k]) trades++;
-      if(equity>0) exposure+=100*p.book[k].shares*p.price/equity;
+      if(equity>0) exposure+=100*(p.book[k].shares*p.price+(p.otherValue??0))/equity;
     }
-    const equity=points.at(-1)?.equity[k]??seed;
+    const equity=points.at(-1)?.equity[k]??initial;
     const samples=points.filter(p=>p.equity[k]!=null).length;
-    return {equity,trades,drawdown,exposure:exposure/Math.max(1,samples),gain:100*(equity/seed-1)};
+    return {equity,trades,drawdown,exposure:exposure/Math.max(1,samples),gain:100*(equity/initial-1)};
   });
 }

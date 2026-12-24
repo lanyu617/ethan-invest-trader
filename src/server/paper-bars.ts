@@ -3,7 +3,7 @@ import { earlyClose, marketTime, newYorkDay } from '../ai/market-clock.mjs';
 import { isTradingDay } from '../ai/market-session';
 
 /** Start of a completed regular-session minute, UTC. Gaps are never filled. */
-export interface PaperBar { at:string; open:number; high:number; low:number; close:number }
+export interface PaperBar { at:string; open:number; high:number; low:number; close:number; volume?:number }
 
 interface Chart {
   chart?: { error?:unknown; result?:{

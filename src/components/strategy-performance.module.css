@@ -9,7 +9,15 @@
   gap:8px;
 }
 .heading,.row { flex-wrap:wrap; justify-content:space-between; }
-.panel>.heading { margin:0 2px 12px; }
+.panel [role=tabpanel]>.heading { margin:0 2px 8px; }
+.origins { display:flex; gap:20px; border-bottom:1px solid var(--line); margin-bottom:12px; }
+.origins button { flex:1; min-height:44px; color:var(--muted); font-weight:600; border-bottom:3px solid transparent; }
+.origins button[aria-selected=true] { border-color:#2154d9; color:#2154d9; }
+.panel .origin { margin:12px 0; padding:var(--pad); }
+.origin h2 { font-size:16px; }
+.origin p { margin:8px 0 0; line-height:1.55; }
+.holdings { display:flex; flex-wrap:wrap; gap:6px 16px; margin-top:10px; font-size:13px; }
+.holdings span { white-space:nowrap; }
 .panel .heading small,.meta,.panel .impacts small { font-size:13px; color:var(--muted); }
 .badge { color:#2154d9; background:var(--soft-blue); padding:3px 7px; border-radius:5px; font-size:12px; }
 .groups {

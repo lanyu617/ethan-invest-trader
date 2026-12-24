@@ -151,14 +151,14 @@ export function schwabService(key: Buffer, rpc: Rpc, request = fetch, notify?:Re
     if(!auth) throw new HttpError(409,'请重新授权嘉信');
     return brokerClient(auth.credentials,request).markets(auth.tokens.access);
   }
-  async function feed() {
+  async function feed(paperSymbols?:string[]) {
     const data = decode(await rpc('read'));
     const symbols = data.snapshot?.accounts.flatMap(a => [
       ...a.positions.map(p => p.symbol),
       ...(a.history?.entries.flatMap(e => e.symbol ? [e.symbol] : []) ?? []),
     ]) ?? [];
     const prices = data.auth && data.snapshot
-      ? await brokerClient(data.auth.credentials, request).quotes(data.auth.tokens.access, symbols).catch(() => ({}))
+      ? await brokerClient(data.auth.credentials, request).quotes(data.auth.tokens.access, paperSymbols??symbols).catch(() => ({}))
       : {};
     const auth = data.auth;
     const daily = auth ? (symbol: string) => brokerClient(auth.credentials, request).daily(auth.tokens.access, symbol) : null;

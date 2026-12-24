@@ -2,13 +2,16 @@
 
 import { legs, type Leg } from '../ai/intraday-paper';
 import { labKeys, labNames, labRules, labStats, marketPeriods, replay, seed, type LabDay, type LabKey } from '../ai/strategy-lab';
-import { useEffect, useMemo, useState, type PointerEvent, type ReactNode } from 'react';
-import { accounts, type PaperAccount, type PaperDetail, type PaperOrder, type Performance } from '../ai/performance-types';
+import { minuteSlot } from '../ai/derivative-clock';
+import { newYorkDay } from '../ai/market-clock.mjs';
+import { createContext, useContext, useEffect, useMemo, useState, type PointerEvent, type ReactNode } from 'react';
+import { accounts, type PaperAccount, type PaperDetail, type PaperOrder, type PaperOrigin, type MinuteStatus, type Performance } from '../ai/performance-types';
 import { derivativeKeys, type DerivativeKey, type DerivativePerformance, type DerivativeState, type DerivativeTick } from '../ai/derivative-types';
 import { api } from '../lib/client-api';
 import { Icon } from './ui';
 import css from './strategy-performance.module.css';
 
+const Snapshot=createContext(false);
 const labels={stock:'强势股',...labNames,hold:'长持',rules:'纯量化',ai:'量化 + AI',option:'临期期权',future:'微型期货'};
 const allAccounts=[...accounts,...derivativeKeys];
 type Account=PaperAccount|DerivativeKey|LabKey|Leg;
@@ -149,8 +152,8 @@ function Fill({order:o}:{order:PaperOrder}) {
 
 type Audit={detail:PaperDetail;bars:unknown[]};
 
-async function loadDay(day:string) {
-  const audit=await api<Audit>('performance?day='+encodeURIComponent(day));
+async function loadDay(day:string,snapshot=false) {
+  const audit=await api<Audit>('performance?day='+encodeURIComponent(day)+(snapshot?'&origin=schwab':''));
   if(audit.detail?.day!==day || !Array.isArray(audit.bars)) throw Error('Missing trading day');
   return audit;
 }
@@ -175,14 +178,17 @@ function AuditDownload({name,load}:{name:string; load:()=>unknown}) {
   </button>;
 }
 
+const loadSnapshotDay=(day:string)=>loadDay(day,true);
+
 function Day({detail:d,audit}:{detail:PaperDetail;audit?:Audit}) {
+  const snapshot=useContext(Snapshot);
   const [selected,setSelected]=useState<PaperAccount>('ai');
   const orders=d.orders.filter(o=>o.account===selected);
   const decision=d.decision;
   return <div className={css.day}>
     <div className={css.heading}>
       <p className={css.meta}>美东 {time(d.asOf)} · TQQQ {dollars.format(d.price)} · {dayStatus(d)}</p>
-      <AuditDownload name={'ETHAN_TQQQ_'+d.day+'.json'} load={()=>audit??loadDay(d.day)}/>
+      <AuditDownload name={'ETHAN_TQQQ_'+(snapshot?'SCHWAB_':'')+d.day+'.json'} load={()=>audit??loadDay(d.day,snapshot)}/>
     </div>
     {d.note && <p className={css.meta}>{d.note}</p>}
     {decision && <div className={css.decision}>
@@ -202,8 +208,9 @@ function Day({detail:d,audit}:{detail:PaperDetail;audit?:Audit}) {
     <div className={css.stats}>
       <span>净值 <b>{dollars.format(d.equity[selected])}</b></span>
       <span>现金 <b>{dollars.format(d.cash[selected])}</b></span>
-      <span>持仓 <b>{d.shares[selected]} 股</b></span>
+      <span>TQQQ <b>{d.shares[selected]} 股</b></span>
     </div>
+    {!!d.satellite?.positions.length && <p className={css.meta}>其他持仓 {dollars.format(d.satellite.value)} · {d.satellite.positions.map(p=>p.symbol+' × '+p.shares).join('，')}</p>}
     {orders.length?<ul aria-label={labels[selected]+'委托'}>{orders.map((order,i)=><Fill key={i} order={order}/>)}</ul>
       :<p className={css.meta}>当日无委托</p>}
   </div>;
@@ -225,7 +232,7 @@ function Archive<T>({day,load,children}:{day:string;load:(day:string)=>Promise<T
   </div>:<p role="status">正在读取记录…</p>;
 }
 
-function DailyLog({details,points}:Performance) {
+function DailyLog({details,points,origin}:Performance) {
   const [day,setDay]=useState('');
   const [archive,setArchive]=useState('');
   const recent=new Set(details.map(d=>d.day));
@@ -237,7 +244,7 @@ function DailyLog({details,points}:Performance) {
       <option value="">最近 {details.length} 个交易日</option>
       <optgroup label="更早的记录">{older.map(p=><option key={p.day} value={p.day}>{p.day}</option>)}</optgroup>
     </select>}
-    {archive?<Archive key={archive} day={archive} load={loadDay}>
+    {archive?<Archive key={archive} day={archive} load={origin?loadSnapshotDay:loadDay}>
       {audit=><Day detail={audit.detail} audit={audit}/>}
     </Archive>:details.map(d=><details key={d.day} className={css.entry} open={day===d.day}>
       <summary onClick={e=>{e.preventDefault();setDay(day===d.day?'':d.day);}}>
@@ -250,11 +257,11 @@ function DailyLog({details,points}:Performance) {
   </section>;
 }
 
-function Assumptions({initial,version}:Performance) {
+function Assumptions({initial,version,origin}:Performance) {
   return <details className={'card '+css.method}>
     <summary>模拟规则</summary>
     <p>三组各从 {dollars.format(initial)} 起步。每日按持仓市值占净值的比例计算资金利用率，再取均值。</p>
-    <p>长持组首次尽量买入整股。两组量化各留一成建底仓，余款按五档策略滚动。</p>
+    <p>{origin?'长持组保留起始仓位和现金。两组量化按导入的 TQQQ 持仓批次和现金滚动交易，其他股票按市价计入净值。':'长持组首次尽量买入整股。两组量化各留一成建底仓，余款按五档策略滚动。'}</p>
     <p>AI 组复用实际账户的定时复核。仅在 AI 主动建议暂缓新增时撤销未成交的低接单。未取得有效判断时沿用量化规则。</p>
     <p>挂单和撤单从下一个完整分钟生效。触价按整单成交估算，单边费用 0.1%。不含分红、税费和 AI 调用费。</p>
     <small>{version}</small>
@@ -300,17 +307,19 @@ function DerivativeAccounts({metrics,points,details,initial}:DerivativePerforman
 }
 
 type DerivativeAudit={detail:DerivativeState;bars:DerivativeTick[]};
-async function loadDerivativeDay(day:string) {
-  const audit=await api<DerivativeAudit>('performance?series=derivatives&day='+encodeURIComponent(day));
+async function loadDerivativeDay(day:string,snapshot=false) {
+  const audit=await api<DerivativeAudit>('performance?series=derivatives&day='+encodeURIComponent(day)+(snapshot?'&origin=schwab':''));
   if(audit.detail?.day!==day || !Array.isArray(audit.bars)) throw Error('Missing derivatives day');
   return audit;
 }
 
+const loadSnapshotDerivativeDay=(day:string)=>loadDerivativeDay(day,true);
 function DerivativeDay({detail:d,audit,historical}:{detail:DerivativeState;audit?:DerivativeAudit;historical:boolean}) {
+  const snapshot=useContext(Snapshot);
   return <>
     <div className={css.heading}>
       <small>美东 {time(d.asOf)} · {d.closed?'已收盘':'盘中'}</small>
-      <AuditDownload name={'ETHAN_DERIVATIVES_'+d.day+'.json'} load={()=>audit??loadDerivativeDay(d.day)}/>
+      <AuditDownload name={'ETHAN_DERIVATIVES_'+(snapshot?'SCHWAB_':'')+d.day+'.json'} load={()=>audit??loadDerivativeDay(d.day,snapshot)}/>
     </div>
     <div className={css.signal}>
       <span>QQQ 早盘 {d.changePct===null?'—':pct(d.changePct,true)}</span>
@@ -353,6 +362,7 @@ function DerivativeDay({detail:d,audit,historical}:{detail:DerivativeState;audit
 }
 
 function DerivativeLog({points,details}:DerivativePerformance) {
+  const snapshot=useContext(Snapshot);
   const [selected,setSelected]=useState('');
   const day=selected||points.at(-1)!.day;
   const detail=details.find(d=>d.day===day);
@@ -363,7 +373,7 @@ function DerivativeLog({points,details}:DerivativePerformance) {
         {p.day} · {p.trades.option+p.trades.future} 笔成交{p.incomplete.option||p.incomplete.future?' · 数据不全':''}
       </option>)}
     </select>
-    {detail?<DerivativeDay key={day} detail={detail} historical={!!selected}/>:<Archive key={day} day={day} load={loadDerivativeDay}>
+    {detail?<DerivativeDay key={day} detail={detail} historical={!!selected}/>:<Archive key={day} day={day} load={snapshot?loadSnapshotDerivativeDay:loadDerivativeDay}>
       {audit=><DerivativeDay detail={audit.detail} audit={audit} historical={!!selected}/>}
     </Archive>}
   </section>;
@@ -397,7 +407,7 @@ function Derivatives({data}:{data:DerivativePerformance}) {
       <details className={'card '+css.method}>
         <summary>模拟规则</summary>
         <p>两组各从 {dollars.format(data.initial)} 起步。按美东时间采样，报价可能延迟。</p>
-        <p>QQQ 在 09:32 至 10:00 涨跌达到 0.35% 时顺势交易。10:30 进场，11:00 和 11:30 检查止盈止损，12:00 平仓。</p>
+        <p>QQQ 在 09:32 至 10:00 涨跌达到 0.35% 时顺势交易。10:30 进场，持仓期间每分钟检查止盈止损，12:00 起尝试平仓。</p>
         <p>期权组买入 1 张下一交易日到期的 QQQ 看涨或看跌期权，行权价取最接近 10:00 信号价的整数。含费不超过 $800，亏损 30% 或盈利 50% 退出。</p>
         <p>期权每张 100 股，单边费用 $0.65。嘉信盘口按卖一买入、买一卖出，价差超过中间价 10% 时不开仓。</p>
         <p>期货组做多或做空 1 手 MNQ，每点 $2，模拟开仓门槛 $5,000。亏损 100 点或盈利 150 点退出，单边费用 $1.50，按嘉信买一卖一模拟成交。</p>
@@ -429,16 +439,16 @@ function CommonReturns({base,other}:{base:Performance;other:DerivativePerformanc
   </div>;
 }
 
-function ShortStrategies({data}:{data:Performance['short']}) {
+function ShortStrategies({data,initial}:{data:Performance['short'];initial:number}) {
   if(!data) return <p role="alert">短线账户读取失败，请刷新重试。</p>;
   const {points,details}=data;
   const latest=details[0];
   return <section className={css.lab} aria-label="短线模拟">
-    <div className={css.period}>独立模拟资金各 $10,000 · 美东时间 · 不发出券商订单</div>
+    <div className={css.period}>各组起点 {dollars.format(initial)} · 美东时间 · 不发出券商订单</div>
     <div className={css.layout}>
       {legs.map(k=>{
         const account=latest?.[k];
-        let peak=10000,drawdown=0;
+        let peak=initial,drawdown=0;
         for(const p of points){
           peak=Math.max(peak,p.equity[k]);
           drawdown=Math.min(drawdown,100*(p.equity[k]/peak-1));
@@ -449,7 +459,7 @@ function ShortStrategies({data}:{data:Performance['short']}) {
           <div className={css.heading}><h2>{k==='stock'?'强势股接力':'指数期权动量'}</h2>
             <span className={css.badge}>{account?.holding?'持仓中':account?'空仓':'待启动'}</span></div>
           {account && <>
-            <div className={css.gain}><strong className={tone(account.equity-seed)}>{pct(rates(account.equity,seed),true)}</strong>
+            <div className={css.gain}><strong className={tone(account.equity-initial)}>{pct(rates(account.equity,initial),true)}</strong>
               <small>{dollars.format(account.equity)}</small></div>
             <div className={css.stats}><span>最大回撤<b>{pct(drawdown)}</b></span><span>近期平仓<b>{closes.length} 次</b></span>
               <span>盈利次数<b>{closes.filter(f=>(f.pnl??0)>0).length}</b></span></div>
@@ -464,9 +474,9 @@ function ShortStrategies({data}:{data:Performance['short']}) {
       })}
     </div>
     <section className="card">
-      {points.length?<ReturnChart series={legs} points={points.map(p=>({...p,incomplete:p.gaps}))} initial={seed} label="短线累计收益率"/>:
+      {points.length?<ReturnChart series={legs} points={points.map(p=>({...p,incomplete:p.gaps}))} initial={initial} label="短线累计收益率"/>:
         <p className={css.meta}>等待首轮巡检。09:32 记录起点，10:00 排名，10:30 确认后才会模拟入场。</p>}
-      <p className={css.meta}>美东 09:32 至 10:00 计算动量，10:30 保留至少 75% 才入场。按卖一买、买一卖。平仓与盈利次数统计最近 30 个交易日。股票和期权的点差上限分别为 0.2%、8%。每半小时检查，12:00 起尝试平仓。跳空和缺报可能导致超出止损或隔夜。</p>
+      <p className={css.meta}>美东 09:32 至 10:00 计算动量，10:30 保留至少 75% 才入场。按卖一买、买一卖。平仓与盈利次数统计最近 30 个交易日。股票和期权的点差上限分别为 0.2%、8%。持仓期间每分钟检查，12:00 起尝试平仓。跳空和缺报可能导致超出止损或隔夜。</p>
     </section>
     {details.length>0 && <section className="card"><h2>最近 30 个交易日</h2>
       {details.map(d=><details className={css.entry} key={d.day}>
@@ -483,7 +493,8 @@ function ShortStrategies({data}:{data:Performance['short']}) {
 function StrategyLab({history,refresh}:{history:Performance['points'];refresh:number}) {
   const all=history.flatMap(p=>p.lab?[p.lab]:[]);
   const start=all.findIndex(p=>p.equity.recovery!=null);
-  const [forward,setForward]=useState(false);
+  const snapshot=useContext(Snapshot);
+  const [forward,setForward]=useState(snapshot);
   const [rows,setRows]=useState<LabDay[]|null>(null);
   const [error,setError]=useState(false);
   const [attempt,retry]=useState(0);
@@ -510,14 +521,15 @@ function StrategyLab({history,refresh}:{history:Performance['points'];refresh:nu
   const stats=labStats(points);
   const selected=stats[choice],last=points.at(-1);
   const series=forward && choice==='recovery' && start>0?points.slice(start):points;
-  const baseline=series===points?seed:all[start-1].equity.passive;
+  const initial=points[0]?.initial??seed;
+  const baseline=series===points?initial:all[start-1].equity.passive;
   const benchmark=last?rates(last.equity.passive,baseline):0;
   const delta=selected.gain-benchmark;
   const ordered=available.slice().sort((a,b)=>sort==='trades'?stats[a].trades-stats[b].trades:stats[b][sort]-stats[a][sort]);
   const trades=points.filter(p=>p.delta[choice]).reverse();
   const gaps=points.filter(p=>p.incomplete).length;
   return <section aria-label="策略实验室" className={css.lab}>
-    <div className={css.mode}>
+    {snapshot?<p className={css.meta}>从嘉信持仓起点开始跟踪。历史回测可在 $10,000 模拟盘查看。</p>:<div className={css.mode}>
       <div role="group" aria-label="实验数据来源" className={css.picker}>
         <button aria-pressed={!forward} onClick={()=>setForward(false)}>历史回测</button>
         <button aria-pressed={forward} onClick={()=>setForward(true)}>上线后跟踪</button>
@@ -526,12 +538,12 @@ function StrategyLab({history,refresh}:{history:Performance['points'];refresh:nu
         {[21,63,126,252,504,756,1260].map(n=><option key={n} disabled={rows.length<n+50} value={n}>近 {n} 日</option>)}
         <option value={-1}>全部可用日线</option>
       </select>}
-    </div>
+    </div>}
     {!forward && !rows && (error?<p className="notice" role="alert">无法读取连续的嘉信日线。<button className="text-button" onClick={()=>retry(n=>n+1)}>重新获取</button></p>:<p role="status">正在读取嘉信日线…</p>)}
     {forward && !last && <section className={'card '+css.empty}>
       <Icon name="chart" size={32}/><h2>等待下一次盘中采样</h2>
       <p>跟踪从上线后首个有效交易时点开始。历史回测独立展示，不计入跟踪结果。</p>
-      <button className="text-button" onClick={()=>setForward(false)}>先看历史回测</button>
+      {!snapshot && <button className="text-button" onClick={()=>setForward(false)}>先看历史回测</button>}
     </section>}
     {last && <>
       <div className={css.period}>{series[0].day} 至 {last.day} · {series.length} 个交易日 · TQQQ</div>
@@ -548,7 +560,7 @@ function StrategyLab({history,refresh}:{history:Performance['points'];refresh:nu
             <div className={css.stats}><span>最大回撤<b>{pct(selected.drawdown)}</b></span>
               <span>平均仓位<b>{pct(selected.exposure)}</b></span><span>模拟成交<b>{selected.trades} 笔</b></span></div>
             <ReturnChart key={choice+length+String(forward)} series={choice==='passive'?['passive']:[choice,'passive']}
-              points={series} initial={{...last.equity,[choice]:seed,passive:baseline}} label="实验策略收益走势" title="收益走势"/>
+              points={series} initial={{...last.equity,[choice]:initial,passive:baseline}} label="实验策略收益走势" title="收益走势"/>
             <p className={css.rule}><strong>调仓规则</strong>　{labRules[choice]}</p>
           </section>
           {!forward && <section className="card">
@@ -563,7 +575,7 @@ function StrategyLab({history,refresh}:{history:Performance['points'];refresh:nu
           </section>}
           <details className={'card '+css.method}>
             <summary>如何计算收益和回撤</summary>
-            <p>每组独立使用 $10,000 模拟资金，按整股交易，买卖各扣成交额的 0.1%。只在目标档位变化时调仓，不融资，不计分红、现金利息或税费。</p>
+            <p>各组独立从 {dollars.format(initial)} 起步，按整股交易，买卖各扣成交额的 0.1%。只在目标档位变化时调仓，不融资，不计分红、现金利息或税费。</p>
             <p>信号只用上一交易日及更早的收盘价。{forward?'首次盘中信号确认后，按下一完整分钟的开盘价模拟成交。盘中结果可能变化。':'每次切换区间都从现金开始，用区间前 50 个交易日计算信号，按次日开盘价模拟成交。'}</p>
             <p>最大回撤按每日净值相对先前高点的最大跌幅计算。平均仓位按每日持仓市值占净值的比例计算。历史模拟不能预测未来表现。</p>
           </details>
@@ -601,31 +613,108 @@ function StrategyLab({history,refresh}:{history:Performance['points'];refresh:nu
   </section>;
 }
 
+type Group='tqqq'|'derivatives'|'common'|'lab'|'short';
+type Pending={pending:true;minute?:MinuteStatus|null};
+
+function OriginSummary({origin:o,group}:{origin:PaperOrigin;group:Group}){
+  const holdings=[{symbol:'TQQQ',shares:o.shares,price:o.price},...o.other].filter(p=>p.shares>0);
+  const cashOnly=group==='derivatives' || group==='short';
+  return <section className={'card '+css.origin} aria-label="嘉信起点明细">
+    <div className={css.heading}><h2>起始净值 {dollars.format(o.initial)}</h2>
+      <small>{newYorkDay(Date.parse(o.at))} {time(o.at)} 美东</small></div>
+    <div className={css.holdings}>
+      <span>现金 <b>{dollars.format(o.cash)}</b></span>
+      {holdings.map(p=><span key={p.symbol}>{p.symbol} <b>{p.shares} 股</b> × {dollars.format(p.price)}</span>)}
+    </div>
+    <p className={css.meta}>仅在起点导入一次，之后各组独立模拟，不跟随实盘变动。{cashOnly
+      ?'原持仓按市价计入净值，仅用现金开仓。资金不足时跳过交易。'
+      :'TQQQ 策略使用原有持仓和现金，其他股票保留并按市价估值。'}</p>
+  </section>;
+}
+
+function CheckStatus({minute}:{minute?:MinuteStatus|null}){
+  if(!minute) return null;
+  const late=!!minute.at && !!minuteSlot(Date.now()) && Date.now()-Date.parse(minute.at)>180000;
+  const note=!minute.enabled?'分钟检查未启用':late?'检查已延迟':minute.status==='failed'?'本次检查失败':
+    minute.status==='partial'?'部分数据不全':'';
+  return <p className={note?css.warning:css.meta} aria-label="模拟检查状态">
+    {minute.enabled && '交易时段每分钟检查'}
+    {minute.at && ' · 最近 '+shortDate(newYorkDay(Date.parse(minute.at)))+' '+time(minute.at)+' 美东'}
+    {note && (minute.enabled?' · ':'')+note}
+  </p>;
+}
+
 export function StrategyPerformance() {
-  const [data,setData]=useState<Performance|null>(null);
-  const [group,setGroup]=useState<'tqqq'|'derivatives'|'common'|'lab'|'short'>('tqqq');
+  const [snapshot,change]=useState(false);
+  const [group,setGroup]=useState<Group>('tqqq');
+  return <section aria-label="策略表现" className={css.panel}>
+    <div className={css.origins} role="tablist" aria-label="模拟盘起点">
+      {['$10,000 起点','嘉信持仓起点'].map((name,i)=>{
+        const selected=snapshot===!!i;
+        return <button key={name} role="tab" id={'origin-'+i} aria-controls="simulation"
+          aria-selected={selected} tabIndex={selected?0:-1} type="button" onClick={()=>change(!!i)}
+          onKeyDown={e=>{
+            if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
+            e.preventDefault();
+            const next=e.key==='Home'?0:e.key==='End'?1:1-i;
+            change(!!next);
+            document.getElementById('origin-'+next)?.focus();
+          }}>{name}</button>;
+      })}
+    </div>
+    <Snapshot.Provider value={snapshot}>
+      <Simulation key={String(snapshot)} group={group} setGroup={setGroup}/>
+    </Snapshot.Provider>
+  </section>;
+}
+
+function Simulation({group,setGroup}:{group:Group;setGroup:(group:Group)=>void}) {
+  const snapshot=useContext(Snapshot);
+  const [result,setData]=useState<Performance|Pending|null>(null);
+  const pending=result && 'pending' in result;
+  const data=pending?null:result;
   const [busy,setBusy]=useState(true);
   const [error,setError]=useState(false);
   const [refresh,setRefresh]=useState(0);
   useEffect(()=>{
     let stop=false;
     setBusy(true);setError(false);
-    void api<Performance>('performance').then(result=>{
-      if(!stop)setData(result);
-    }).catch(()=>{if(!stop)setError(true);}).finally(()=>{if(!stop)setBusy(false);});
-    return ()=>{stop=true;};
-  },[refresh]);
+    let reading=false;
+    const read=async()=>{
+      if(reading) return;
+      reading=true;
+      try {
+        const value=await api<Performance|Pending>(snapshot?'performance?origin=schwab':'performance');
+        if(snapshot && !('pending' in value) && !value.origin) throw Error('Unknown simulation');
+        if(!stop){setData(value);setError(false);}
+      } catch {if(!stop)setError(true);}
+      finally {reading=false;if(!stop)setBusy(false);}
+    };
+    void read();
+    const timer=setInterval(()=>{
+      if(!document.hidden && minuteSlot(Date.now()-60000)) void read();
+    },60000);
+    const show=()=>{if(!document.hidden) void read();};
+    document.addEventListener('visibilitychange',show);
+    return ()=>{stop=true;clearInterval(timer);document.removeEventListener('visibilitychange',show);};
+  },[snapshot,refresh]);
   const count=data?.points.length??0;
   const derivatives=data?.derivatives;
-  return <section aria-label="策略表现" aria-busy={busy} className={css.panel}>
+  return <div id="simulation" role="tabpanel" aria-labelledby={'origin-'+Number(snapshot)} aria-busy={busy}>
     <div className={css.heading}>
-      <span className={css.meta}>{group==='short'?'嘉信实时盘口 · 仅模拟':group==='lab'?'嘉信日线与分钟线 · 仅模拟':'嘉信行情 · 早期模拟含 Yahoo 数据'}</span>
+      <span className={css.meta}>{snapshot?'嘉信行情 · 仅模拟':group==='short'?'嘉信实时盘口 · 仅模拟':group==='lab'?'嘉信日线与分钟线 · 仅模拟':'嘉信行情 · 早期模拟含 Yahoo 数据'}</span>
       <button type="button" className="text-button" onClick={()=>setRefresh(n=>n+1)} disabled={busy}>
         <Icon name="refresh" size={15}/>{error?'重试':'刷新'}
       </button>
     </div>
     {error && <p className="notice" role="alert">暂时无法更新策略表现。</p>}
-    {!data && busy && <p role="status">正在读取模拟记录…</p>}
+    {!result && busy && <p role="status">正在读取模拟记录…</p>}
+    <CheckStatus minute={result?.minute}/>
+    {pending && <section className={'card '+css.empty}>
+      <h2>等待嘉信持仓快照</h2>
+      <p>常规交易时段内，账户同步、流水对账和持仓报价齐全后自动建立。请确认嘉信授权仍有效。</p>
+    </section>}
+    {data?.origin && <OriginSummary origin={data.origin} group={group}/>}
     {data && <div className={css.groups} role="group" aria-label="模拟账户分组">
       <button type="button" aria-pressed={group==='tqqq'} onClick={()=>setGroup('tqqq')}>TQQQ</button>
       <button type="button" aria-pressed={group==='lab'} onClick={()=>setGroup('lab')}>策略实验室</button>
@@ -633,7 +722,7 @@ export function StrategyPerformance() {
       <button type="button" aria-pressed={group==='short'} onClick={()=>setGroup('short')}>短线</button>
       <button type="button" aria-pressed={group==='common'} onClick={()=>setGroup('common')}>同期对比</button>
     </div>}
-    {data && group==='short' && <ShortStrategies data={data.short}/>}
+    {data && group==='short' && <ShortStrategies data={data.short} initial={data.initial}/>}
     {data && group==='lab' && <StrategyLab history={data.points} refresh={refresh}/>}
     {data && (group==='common'||group==='derivatives') && (!derivatives?<p role="alert" className="notice">暂时无法读取期权和期货账户，请刷新重试。</p>:
       group==='derivatives'?<Derivatives data={derivatives}/>:<CommonReturns base={data} other={derivatives}/>)}
@@ -656,5 +745,5 @@ export function StrategyPerformance() {
         </div>
       </div>
     </>)}
-  </section>;
+  </div>;
 }

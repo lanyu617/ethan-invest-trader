@@ -13,20 +13,20 @@ export async function brokerMarket(): Promise<Source> {
 }
 
 // A missing Schwab quote stays missing. The independent paper accounts have their own feeds.
-export function schwabSource({ view, prices, daily, minutes }: Awaited<ReturnType<ReturnType<typeof cloudSchwab>['feed']>>): Source {
+export function schwabSource({ view, prices, daily, minutes }: Awaited<ReturnType<ReturnType<typeof cloudSchwab>['feed']>>, clock=Date.now): Source {
   const quotes: Prices = prices;
   return {
     broker: view,
     async market({ symbol, intraday }) {
       const live = quotes[symbol];
       if (!live || !daily) throw Error('嘉信报价暂不可用');
-      const now=Date.now();
+      const now=clock();
       const [bars,summary]=await Promise.all([daily(symbol).catch(()=>[]),
         intraday && minutes && ['TQQQ','QQQ'].includes(symbol) && live.realtime
           ? minutes(symbol,now-10*86400000,now).then(rows=>minuteSummary(rows,now)).catch(()=>null):null]);
       const spreadBps=live.bid && live.ask && live.ask>=live.bid ? Math.round((live.ask-live.bid)*200000/(live.ask+live.bid))/10:null;
       const marks = bars.map(({at, close}) => ({at, price:close}));
-      return { ...withQuote(null, live)!, marks, bars, dailySource:'Schwab', ...(summary?{intraday:summary,spreadBps}:{}) };
+      return { ...withQuote(null, live, now)!, marks, bars, dailySource:'Schwab', ...(summary?{intraday:summary,spreadBps}:{}) };
     },
   };
 }

@@ -1,3 +1,5 @@
+import type { PaperObservation } from './derivative-clock';
+
 export const derivativeKeys = ['option','future'] as const;
 export type DerivativeKey = (typeof derivativeKeys)[number];
 export type Direction = 'long'|'short';
@@ -9,8 +11,7 @@ export type FutureQuote = {
   kind:'future'; symbol:string; expiry:string; at:string; price:number; bid?:number; ask?:number;
 };
 export type InstrumentQuote = OptionQuote|FutureQuote;
-export type DerivativeTick = {
-  day:string; slot:string; now:number;
+export type DerivativeTick = PaperObservation & {
   qqq:{at:string;price:number;source?:'minute'}|null;
   option:OptionQuote|null; future:FutureQuote|null;
   oppositeOption?:OptionQuote|null;
@@ -29,6 +30,7 @@ export type DerivativeAccount = {
 export type PairedResults = Partial<Record<DerivativeKey,{trend:number;reversal:number}>>;
 export type DerivativeState = {
   day:string; slot:string; asOf:string; closed:boolean;
+  waitingForOpen?:boolean; monitoring?:boolean;
   anchor:{at:string;price:number}|null; changePct:number|null;
   direction:Direction|null; signalAt:string|null;
   option:DerivativeAccount; future:DerivativeAccount;

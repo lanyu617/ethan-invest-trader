@@ -1,5 +1,6 @@
 import { cloudSchwab } from './schwab';
 import { marketTime } from '../ai/market-clock.mjs';
+import { idleMinute, observationSlot, waitingForOpen } from '../ai/derivative-clock';
 import { stepDerivatives } from '../ai/derivative-engine';
 import { derivativeKeys } from '../ai/derivative-types';
 import type {
@@ -16,7 +17,7 @@ const namespace=(owner:string)=>paperStore('derivatives-v1:'+owner);
 type Snapshot={revision:number;state:{latest:DerivativeState;ticks:DerivativeTick[];opposite?:DerivativeState}|null};
 type History={points:DerivativePoint[];details:DerivativeState[]};
 type Source={fallback?:typeof minuteReference;option:typeof fetchOption;future:typeof fetchFuture;now:()=>number};
-type Input=Pick<DerivativeTick,'day'|'slot'|'qqq'>;
+type Input=Pick<DerivativeTick,'day'|'slot'|'qqq'|'minute'|'initialCash'|'reserve'>;
 
 const balances=<T,>(fn:(key:DerivativeKey)=>T)=>({option:fn('option'),future:fn('future')});
 function stored(detail:DerivativeState,bars:DerivativeTick[]) {
@@ -27,23 +28,23 @@ function stored(detail:DerivativeState,bars:DerivativeTick[]) {
   return {day,detail,point,bars};
 }
 
-export function summarizeDerivatives({points,details}:History):DerivativePerformance {
+export function summarizeDerivatives({points,details}:History,initial=INITIAL):DerivativePerformance {
   const metrics=balances(key=>{
-    let peak=INITIAL,equity=INITIAL,drawdownPct=0,trades=0,gaps=0;
+    let peak=initial,equity=initial,drawdownPct=0,trades=0,gaps=0;
     for(const p of points){
       if(p.incomplete[key]) gaps++;
       equity=p.equity[key];
       peak=Math.max(peak,equity);
-      drawdownPct=Math.min(drawdownPct,100*(equity/peak-1));
+      if(peak>0) drawdownPct=Math.min(drawdownPct,100*(equity/peak-1));
       trades+=p.trades[key];
     }
-    return {equity,returnPct:100*(equity/INITIAL-1),drawdownPct,trades,gaps};
+    return {equity,returnPct:initial>0?100*(equity/initial-1):0,drawdownPct,trades,gaps};
   });
-  return {initial:INITIAL,points,details,metrics};
+  return {initial,points,details,metrics};
 }
 
-export async function derivativeHistory(owner:string,db=namespace(owner)) {
-  return summarizeDerivatives(await db('history') as History);
+export async function derivativeHistory(owner:string,db=namespace(owner),initial=INITIAL) {
+  return summarizeDerivatives(await db('history') as History,initial);
 }
 export async function derivativeDay(owner:string,day:string,db=namespace(owner)){
   return await db('detail',{day}) as {detail:DerivativeState;bars:DerivativeTick[]}|null;
@@ -64,9 +65,12 @@ export async function minuteReference(input:Input,now:number,
 }
 
 async function sample(input:Input,state:Snapshot['state'],source:Source):Promise<DerivativeTick>{
-  const {day,slot}=input, prior=state?.latest;
+  const {day,slot,minute,initialCash,reserve}=input, prior=state?.latest;
   const now=source.now();
-  const opening=prior?.day===day && slot==='10:30' && prior.direction && prior.signalAt;
+  const seed=!prior && initialCash!==undefined?{initialCash}:{};
+  if(waitingForOpen(input,prior))
+    return {day,slot,now,qqq:null,option:null,future:null,...(minute?{minute}:{}),...seed};
+  const opening=!minute && prior?.day===day && slot==='10:30' && prior.direction && prior.signalAt;
   // Freeze contract selection at the direction signal. A delayed derivative
   // quote must not be selected using a newer underlying price.
   const spot=state?.ticks.find(t=>t.slot==='10:00')?.qqq?.price;
@@ -86,15 +90,16 @@ async function sample(input:Input,state:Snapshot['state'],source:Source):Promise
       :other && opening && spot
         ?source.option({day,now,right:other.direction==='long'?'call':'put',spot}).catch(()=>null):null,
   ]);
-  const q=source.fallback?await source.fallback(input,now):input.qqq;
+  const q=minute?null:source.fallback?await source.fallback(input,now):input.qqq;
   const qqq=q?{at:q.at,price:q.price,...(q.source==='minute'?{source:'minute' as const}:{})}:null;
-  return {day,slot,now:source.now(),qqq,option,future,oppositeOption};
+  return {day,slot,now:source.now(),qqq,option,future,oppositeOption,...(minute?{minute}:{}),...seed,
+    ...(!minute && slot==='10:30' && reserve!==undefined?{reserve}:{})};
 }
 
 // A same-day counterfactual uses the exact same initial balances and signal
 // time. It never rolls into tomorrow or changes either account's equity.
 function compareDay(latest:DerivativeState,tick:DerivativeTick,previous?:DerivativeState){
-  if(latest.slot==='10:00' && latest.direction &&
+  if(!tick.minute && latest.slot==='10:00' && latest.direction &&
     derivativeKeys.every(k=>!latest[k].position && !latest[k].fills.length)){
     return {...latest,direction:latest.direction==='long'?'short' as const:'long' as const};
   }
@@ -115,10 +120,16 @@ export async function recordDerivatives(owner:string,input:Input,db=namespace(ow
   source:Source={fallback:minuteReference,option:fetchOption,future:fetchFuture,now:Date.now}){
   for(let attempt=0;attempt<3;attempt++){
     const {state,revision}=await db('read') as Snapshot;
-    if(!state && input.slot!=='09:32') return 'waiting';
+    if(!state && !input.minute && input.initialCash===undefined && input.slot!=='09:32') return 'waiting';
     const prior=state?.latest;
     if(prior && (prior.day>input.day || prior.day===input.day && prior.slot>=input.slot)) return 'duplicate';
+    if(input.minute){
+      const opposite=state?.opposite?.day===input.day?state.opposite:undefined;
+      const held=derivativeKeys.some(k=>prior?.[k].position || opposite?.[k].position);
+      if(idleMinute({...input,now:source.now()},prior,held)) return 'idle';
+    }
     const tick=await sample(input,state,source);
+    if(!observationSlot(tick)) return 'stale';
     const latest=stepDerivatives(prior??null,tick);
     if(latest.day!==input.day || latest.slot!==input.slot) return 'stale';
     const opposite=compareDay(latest,tick,state?.opposite);
@@ -129,7 +140,8 @@ export async function recordDerivatives(owner:string,input:Input,db=namespace(ow
       const missed=(a:DerivativeAccount)=>({...a,incomplete:true,note:'收盘记录缺失'});
       days.unshift(stored({...prior,paired:{},option:missed(prior.option),future:missed(prior.future)},state.ticks));
     }
-    if(await db('save',{revision,state:{latest,ticks,opposite},days})===true) return 'saved';
+    if(await db('save',{revision,state:{latest,ticks,opposite},days})===true)
+      return input.minute && derivativeKeys.some(k=>latest[k].incomplete)?'partial':'saved';
   }
   throw Error('Derivative checkpoint conflict');
 }
