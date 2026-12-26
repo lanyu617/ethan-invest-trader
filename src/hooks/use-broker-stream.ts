@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import type {StreamEvent} from '../server/schwab-stream';
 import type {Prices} from '../lib/broker-portfolio';
 import type {useSchwab} from './use-schwab';
@@ -6,10 +6,21 @@ import type {useSchwab} from './use-schwab';
 const offline={quotes:false,orders:false,prices:{} as Prices};
 type Stream=typeof offline & {activity?:{label:string;at:number}};
 
-export function useBrokerStream(enabled:boolean,sync:ReturnType<typeof useSchwab>['sync']) {
+export function useBrokerStream(enabled:boolean,sync:ReturnType<typeof useSchwab>['sync'],owner='',symbols='') {
   const [state,set]=useState<Stream>(offline);
+  // Changing the held symbols must reconnect the quote subscription without
+  // cancelling the second account read after a fill.
+  const refresh=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+  const check=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
   useEffect(()=>{
     set(offline);
+    return ()=>{
+      clearTimeout(refresh.current);clearTimeout(check.current);
+      refresh.current=check.current=undefined;
+    };
+  },[enabled,owner]);
+  useEffect(()=>{
+    set(s=>({...offline,activity:s.activity}));
     if(!enabled) return;
     let current:AbortController|undefined,failures=0;
     let buffered:Prices={},flush:ReturnType<typeof setTimeout>|undefined;
@@ -18,8 +29,7 @@ export function useBrokerStream(enabled:boolean,sync:ReturnType<typeof useSchwab
       flush=undefined;
       buffered={};
     }
-    let retry:ReturnType<typeof setTimeout>,refresh:ReturnType<typeof setTimeout>|undefined,
-      check:ReturnType<typeof setTimeout>,watch:ReturnType<typeof setTimeout>;
+    let retry:ReturnType<typeof setTimeout>,watch:ReturnType<typeof setTimeout>;
     function update(e:StreamEvent) {
       if(e.type==='connected') {
         if(e.quotes && e.orders) failures=0;
@@ -35,10 +45,10 @@ export function useBrokerStream(enabled:boolean,sync:ReturnType<typeof useSchwab
       } else if(e.type==='activity'){
         const activity={label:e.label,at:Date.now()};
         set(s=>({...s,activity}));
-        if(!refresh) refresh=setTimeout(()=>{refresh=undefined;void sync('refresh');},900);
+        if(!refresh.current) refresh.current=setTimeout(()=>{refresh.current=undefined;void sync('refresh');},900);
         // A second read covers rapid fills inside the broker snapshot cooldown.
-        clearTimeout(check);
-        check=setTimeout(()=>void sync('refresh'),13000);
+        clearTimeout(check.current);
+        check.current=setTimeout(()=>void sync('refresh'),13000);
       }
     }
     async function start(){
@@ -86,11 +96,11 @@ export function useBrokerStream(enabled:boolean,sync:ReturnType<typeof useSchwab
     document.addEventListener('visibilitychange',visible);
     window.addEventListener('online',visible);window.addEventListener('offline',visible);
     return ()=>{
-      stop();clearTimeout(refresh);clearTimeout(check);
+      stop();
       document.removeEventListener('visibilitychange',visible);
       window.removeEventListener('online',visible);window.removeEventListener('offline',visible);
     };
-  },[enabled,sync]);
+  },[enabled,sync,owner,symbols]);
   return enabled?state:offline as Stream;
 }
 

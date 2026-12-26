@@ -1,5 +1,9 @@
+import { usePageState } from '../../hooks/use-page-state';
 import { useEffect, useMemo, useState } from 'react';
-import { hasPeriodOpening, tradeDay } from '../../portfolio';
+import { yearCurve,rateNotes } from '../../lib/portfolio-returns';
+import { BenchmarkPanel } from './benchmarks';
+import { InvestmentReport } from './investment-report';
+import { tradeDay } from '../../portfolio';
 import { newYorkDay } from '../../ai/market-clock.mjs';
 import type { DayPlan } from '../../ai/day-plan';
 import type { OrderFeed } from '../../ai/broker-orders';
@@ -68,15 +72,15 @@ function JournalCard({journal,today,saving,onSaveNote}:SaveProps & {journal:Jour
   </section>;
 }
 
-export function Performance({ state, market, quote, onSaveNote, saving, journal, managed, plan, orderFeed }: PortfolioProps & SaveProps & {
-  quote:React.ReactNode;journal:Journal;plan?:DayPlan;orderFeed?:OrderFeed;
+export function Performance({ state, market, quote, onSaveNote, saving, journal, managed, plan, orderFeed, execution }: PortfolioProps & SaveProps & {
+  quote:React.ReactNode;execution?:React.ReactNode;journal:Journal;plan?:DayPlan;orderFeed?:OrderFeed;
 }) {
   const today=newYorkDay(Date.now());
   const currentYear=Number(today.slice(0,4));
   const firstYear=useMemo(()=>Math.min(currentYear, ...(state.ledger??[]).map(t=>Number(tradeDay(t).slice(0,4)))),[state.ledger,currentYear]);
-  const [selectedYear, setYear] = useState('');
+  const [selectedYear, setYear] = usePageState('performance.year','');
   const year=Number(selectedYear)>=firstYear?selectedYear:String(currentYear);
-  const [metric, setMetric] = useState('amount');
+  const [metric, setMetric] = usePageState('performance.metric','amount');
   const openNote=(day:string)=>{
     journal.update(prev=>({...prev,day}));
     requestAnimationFrame(()=>document.getElementById('review-note')?.focus());
@@ -86,28 +90,25 @@ export function Performance({ state, market, quote, onSaveNote, saving, journal,
   const result = useMemo(() => {
     const entries = state.ledger ?? []; const {points}=stats;
     const years = Array.from({ length: currentYear - firstYear + 1 }, (_, i) => String(currentYear - i));
-    const prior = points.filter(p => p.day.slice(0, 4) < year).at(-1); const selected = points.filter(p => p.day.startsWith(year));
-    // A missing last close must not hide the valid part of the year's curve.
-    const opening = hasPeriodOpening(prior,year+'-01-01',entries.length?tradeDay(entries[0]):'');
-    const curve = selected.map(p => {
-      const denominator = (prior?.marketValue ?? 0) + p.bought - (prior?.bought ?? 0);
-      const amount = p.total === null || !opening ? null : p.total - (prior?.total ?? 0);
-      const gapReason = !opening ? '缺少年初估值，无法计算当年收益' : p.gapReason;
-      return { day: p.day, gapReason, n: metric === 'amount' ? amount : amount !== null && denominator > 0 ? amount / denominator * 100 : null };
-    });
+    const curve=yearCurve(points,entries,year,metric);
     return { years, curve, points, annual: curve.at(-1)?.n ?? null };
   }, [state.ledger, stats, year, firstYear, currentYear, metric]);
   return <><Intro>收益明细</Intro><div className="performance-grid">
     <section className="card performance-curve">
     {quote}
-    <div className="performance-controls"><label>年份 <select id="profit-year" value={year} onChange={e => setYear(e.target.value)}>{result.years.map(y => <option key={y}>{y}</option>)}</select></label><select id="profit-metric" aria-label="曲线指标" value={metric} onChange={e => setMetric(e.target.value)}><option value="amount">收益金额</option><option value="rate">收益率</option></select></div>
-    <small>{year} 年累计收益{metric==='rate'?'率':''} · 美东交易日</small>
-    <div className={`value-big num ${tone(result.annual,masked)}`}>{signed(result.annual,masked,metric==='rate')}</div>
-    {!masked && <ProfitChart curve={result.curve} year={year} metric={metric}/>}</section>
+    <div className="performance-controls"><label>年份 <select id="profit-year" value={year} onChange={e => setYear(e.target.value)}>{result.years.map(y => <option key={y}>{y}</option>)}</select></label><select id="profit-metric" aria-label="曲线指标" value={metric} onChange={e => setMetric(e.target.value)}><option value="amount">收益金额</option><option value="rate">净值回报</option><option value="twr">时间加权 TWR</option><option value="cost">原收益率</option></select></div>
+    <small>{year} 年累计收益{metric==='amount'?'':'率'} · 美东交易日</small>
+    <div className={`value-big num ${tone(result.annual,masked)}`}>{signed(result.annual,masked,metric!=='amount')}</div>
+    {!masked && <ProfitChart curve={result.curve} year={year} metric={metric==='amount'?'amount':'rate'}/>}
+    {!masked && metric!=='amount' && <p className={css.note}>{metric==='cost'?'年度原口径按年初持仓市值加年内累计买入支出计算。':metric==='rate'?rateNotes.nav:rateNotes.twr}</p>}
+    </section>
     <ProfitCalendar points={result.points} entries={state.ledger ?? []} sales={stats.sales} masked={masked} openNote={openNote}
       today={today} firstYear={Math.min(firstYear,2026)}/>
     {masked?<p className="card journal">隐私模式已隐藏交易复盘、组合风险和笔记。</p>:<>
+      <BenchmarkPanel points={result.points} market={market} managed={managed}/>
+      <InvestmentReport entries={state.ledger??[]} stats={stats} today={today}/>
       <ReviewPanel stats={stats} entries={state.ledger??[]} today={today} plan={plan} orderFeed={orderFeed}/>
+      {execution}
       <RiskPanel stats={stats} managed={managed}/>
       <JournalCard journal={journal} today={today} saving={saving} onSaveNote={onSaveNote}/>
     </>}

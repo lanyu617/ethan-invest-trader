@@ -1,5 +1,7 @@
-import { useMemo, useState } from 'react';
-import { isCash, periods, symbolOf, type history, type Entry, type Sale } from '../../portfolio';
+import { usePageState } from '../../hooks/use-page-state';
+import { useMemo } from 'react';
+import { capitalPeriods } from '../../lib/portfolio-returns';
+import { isCash, type periods, symbolOf, type history, type Entry, type Sale } from '../../portfolio';
 import { calendarSlots, type CalendarPeriod, type CalendarSlot } from '../../lib/profit-calendar';
 import { reviewPeriod } from '../../lib/portfolio-review';
 import { formatters, beijingTime } from '../../lib/format';
@@ -58,12 +60,12 @@ export function ProfitCalendar({ points, entries, masked, sales, openNote, today
   points:ReturnType<typeof history>;entries:Entry[];masked:boolean;sales:Sale[];openNote:(day:string)=>void;
   today:string;firstYear:number;
 }) {
-  const [period, setPeriod] = useState<CalendarPeriod>('day');
-  const [selectedMonth, setMonth] = useState('');
+  const [period, setPeriod] = usePageState<CalendarPeriod>('profit-calendar.period','day');
+  const [selectedMonth, setMonth] = usePageState('profit-calendar.month','');
   const month = selectedMonth || today.slice(0,7);
-  const [metric, setMetric] = useState('amount');
-  const [selected,select]=useState('');
-  const rows = useMemo(() => new Map(periods(points, period, entries).map(row => [row.key, row])), [points, period, entries]);
+  const [metric, setMetric] = usePageState('profit-calendar.metric','amount');
+  const [selected,select]=usePageState('profit-calendar.day','');
+  const rows = useMemo(() => new Map(capitalPeriods(points, period, entries).map(row => [row.key, row])), [points, period, entries]);
   const slots = calendarSlots(period, month, today, firstYear);
   const chosen=slots.find(slot=>slot.key===selected);
   const monthly = period === 'day' || period === 'week';
@@ -84,7 +86,7 @@ export function ProfitCalendar({ points, entries, masked, sales, openNote, today
       <strong aria-live="polite">{period === 'year' ? firstYear+' 年起' : `${month.slice(0, 4)} 年${monthly ? ` ${Number(month.slice(5))} 月` : ''}`}</strong>
       {period !== 'year' && <button type="button" aria-label={monthly ? '下个月' : '下一年'} disabled={!canNext} onClick={() => move(1)}>›</button>}
     </div>
-    <div className="calendar-meta"><span>{metric === 'amount' ? '收益金额 · USD' : '收益率 · %'}</span><span>{period === 'week' ? '美东周一至周日' : '美东交易日'}</span></div>
+    <div className="calendar-meta"><span>{metric === 'amount' ? '收益金额 · USD' : '净值回报 · %'}</span><span>{period === 'week' ? '美东周一至周日' : '美东交易日'}</span></div>
     {period === 'day' && <div className="calendar-weekdays" aria-hidden="true">{['日', '一', '二', '三', '四', '五', '六'].map(day => <span key={day}>{day}</span>)}</div>}
     <div className={`calendar-grid calendar-grid-${period}`}>
       {period === 'day' && Array.from({ length: new Date(`${month}-01T00:00:00Z`).getUTCDay() }, (_, i) => <div key={`blank-${i}`} aria-hidden="true"/>)}

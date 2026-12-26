@@ -6,8 +6,9 @@ import { PushSettings } from './push-settings';
 import { AlertSettings } from './alert-settings';
 import { SchwabPanel } from './schwab-panel';
 import type { useSchwab } from '../hooks/use-schwab';
+import { DataHealth } from './data-health';
 
-export function Settings({model,onAction,schwab,managed}:{managed?:boolean;model:WorkspaceModel;onAction:(action:string)=>void;schwab:ReturnType<typeof useSchwab>}) {
+export function Settings({model,onAction,schwab,managed,homeEditor}:{homeEditor?:React.ReactNode;managed?:boolean;model:WorkspaceModel;onAction:(action:string)=>void;schwab:ReturnType<typeof useSchwab>}) {
   const row=(title:string,action:string,subtitle?:string)=>
     <button className="setting-row" data-action={action} onClick={()=>onAction(action)}>
       <span>{title}</span>{subtitle && <small>{subtitle}</small>}<Icon name="chevron" size={16}/>
@@ -23,6 +24,7 @@ export function Settings({model,onAction,schwab,managed}:{managed?:boolean;model
           {row('退出登录','logout')}
         </section>
         <SchwabPanel connection={schwab} masked={model.state.preferences.mask}/>
+        {homeEditor}
         <section className="card">
           <h2>偏好</h2>
           {row('金额隐私','mask',model.state.preferences.mask?'已隐藏':'已显示')}
@@ -31,6 +33,7 @@ export function Settings({model,onAction,schwab,managed}:{managed?:boolean;model
         </section>
       </div>
       <div>
+        <DataHealth model={model} schwab={schwab}/>
         <PushSettings/>
         <AlertSettings model={model}/>
         <section className="card">

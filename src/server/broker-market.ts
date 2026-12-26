@@ -5,11 +5,11 @@ import type { Market } from '../portfolio';
 import { cloudSchwab, type SchwabView } from './schwab';
 
 export type MarketSource = (args: { symbol: string; force?: boolean; intraday?:boolean }) => Promise<Market>;
-export type Source = { market: MarketSource; broker?: SchwabView; historical?:(symbol:string)=>Promise<Market> };
+export type Source = { market: MarketSource; broker?: SchwabView; historical?:(symbol:string,force?:boolean)=>Promise<Market> };
 
-export async function brokerMarket(offset?:number): Promise<Source> {
+export async function brokerMarket(offset?:number,requested?:string[]): Promise<Source> {
   if (!process.env.SUPABASE_URL && process.env.NODE_ENV !== 'production') return { market: localMarket };
-  return schwabSource(await cloudSchwab().feed(undefined,offset));
+  return schwabSource(await cloudSchwab().feed(undefined,offset,requested));
 }
 
 // A missing Schwab quote stays missing. The independent paper accounts have their own feeds.
@@ -17,9 +17,9 @@ export function schwabSource({ view, prices, daily, minutes }: Awaited<ReturnTyp
   const quotes: Prices = prices;
   return {
     broker: view,
-    async historical(symbol) {
+    async historical(symbol,force) {
       if(!daily) throw Error('嘉信历史行情暂不可用');
-      const marks=(await daily(symbol)).map(({at,close})=>({at,price:close}));
+      const marks=(await daily(symbol,force)).map(({at,close})=>({at,price:close}));
       const last=marks.at(-1);
       if(!last) throw Error('嘉信历史行情暂不可用');
       return {...last,marks,splits:[],source:'嘉信历史收盘',dailySource:'Schwab'};

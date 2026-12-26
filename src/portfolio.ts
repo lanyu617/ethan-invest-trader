@@ -16,7 +16,7 @@ const closeAt=(day:string)=>marketTime(day,earlyClose(day)?13:16);
 // Legacy date-only imports used 16:00 even on short sessions. Keep the
 // original ledger intact and share its corrected valuation times across ticks.
 const normalizedLedgers=new WeakMap<Entry[],Entry[]>();
-function valuationLedger(entries:Entry[]){
+export function valuationLedger(entries:Entry[]){
  const existing=normalizedLedgers.get(entries);
  if(existing)return existing;
  const ledger=entries.some(e=>e.tradeDate) ? entries.map(e=>{
@@ -140,7 +140,7 @@ function minimumPriceTime(feeds:Market[],until:number){
  }
  return Math.max(close,live-120000);
 }
-function valuationCursor(entries:Entry[],market:Market|null){
+export function valuationCursor(entries:Entry[],market:Market|null){
  const cash=bookCursor(entries.filter(e=>isCash(e.kind)||e.kind==='income'));
  const feeds=market?[market,...Object.values(market.assets??{})].filter(brokerFeed):[];
  const assets=groups(entries).map(([symbol,rows])=>{

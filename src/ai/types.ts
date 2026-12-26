@@ -3,7 +3,7 @@ export type AnalysisMode = 'short';
 type ReportMode = AnalysisMode | 'compare' | 'grid' | 'long';
 export interface RiskSettings { maxPositionPct: number; maxLossPct: number; reserveCash: number; staged?: boolean; research?: boolean }
 export const DEFAULT_RISK_SETTINGS: RiskSettings = { maxPositionPct: 100, maxLossPct: 30, reserveCash: 0 };
-export interface AnalysisRequest { requestId: string; mode: AnalysisMode; news: boolean; risk: RiskSettings; preview?: boolean }
+export interface AnalysisRequest { requestId: string; mode: AnalysisMode; news: boolean; risk: RiskSettings; preview?: boolean; memory?:import('./decision-memory').MemoryRequest }
 export interface ResearchPreview {
   intraday?: import('./intraday').IntradayReport;
   id: string; expiresAt: string; portfolioFingerprint: string; quoteAt: string;
@@ -25,6 +25,8 @@ export interface AnalysisContent {
 }
 export interface Source { title: string; url: string }
 export interface AnalysisReport {
+  accountRef?: string;
+  memoryUsed?: boolean;
   intraday?: import('./intraday').IntradayReport;
   dataSource?: 'schwab';
   dayPlan?: import('./day-plan').DayPlan;

@@ -162,7 +162,7 @@ export function schwabService(key: Buffer, rpc: Rpc, request = fetch, notify?:Re
         cachedDaily(scope,symbol,years,()=>client.daily(access,symbol,years),force),
     };
   }
-  async function feed(paperSymbols?:string[],offset?:number) {
+  async function feed(paperSymbols?:string[],offset?:number,requested?:string[]) {
     const data = decode(await rpc('read'));
     const auth = data.auth;
     if(!auth || !data.snapshot) return {view:view(data),prices:{},daily:null,minutes:null};
@@ -170,7 +170,7 @@ export function schwabService(key: Buffer, rpc: Rpc, request = fetch, notify?:Re
     // Closed holdings need historical closes, never a recurring live subscription.
     const held=paperSymbols??data.snapshot.accounts.flatMap(a=>a.positions.map(p=>p.symbol));
     const symbols=currentSymbols(held);
-    const batch=offset===undefined?symbols:symbols.slice(offset,offset+marketPageSize);
+    const batch=requested?symbols.filter(s=>requested.includes(s)):offset===undefined?symbols:symbols.slice(offset,offset+marketPageSize);
     const prices=await client.quotes(auth.tokens.access,batch,false).catch(()=>({}));
     const minutes=client.markets(auth.tokens.access).minutes;
     return { view: view(data), prices, daily, minutes };
@@ -187,5 +187,13 @@ export function schwabService(key: Buffer, rpc: Rpc, request = fetch, notify?:Re
     const {daily}=reader(auth);
     return daily('TQQQ',false,10).catch(()=>daily('TQQQ'));
   }
-  return { strategyBars, stream, login, sync, run, setLimits, feed, markets, ready: () => rpc('ready') };
+  async function sessionPortfolio() {
+    const {auth,snapshot}=decode(await rpc('read'));
+    const account=snapshot?.accounts.length===1?snapshot.accounts[0]:null;
+    if(!auth || !snapshot || !account?.history || account.mismatch)throw new HttpError(409,'请先同步并核对嘉信账户。');
+    const {client,daily}=reader(auth);
+    return {account:account.id,at:snapshot.at,entries:account.history.entries,daily,
+      minutes:client.markets(auth.tokens.access).holdingMinutes};
+  }
+  return { strategyBars, stream, login, sync, run, setLimits, feed, markets, sessionPortfolio, ready: () => rpc('ready') };
 }

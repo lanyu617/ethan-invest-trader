@@ -529,6 +529,8 @@ input[type=datetime-local],input[type=date] { font-size:14px; text-align:left }
 #today-plan:focus {outline:2px solid #91afff;outline-offset:2px}
 .account-summary {justify-content:flex-start}
 .overview .overview-holdings {grid-column:1/-1;margin-top:0}
+.overview.custom-home .market-card,.overview.custom-home .account-summary {grid-row:auto}
+.overview.custom-home .overview-holdings {grid-column:auto}
 .review-shortcut {align-self:flex-end;margin:8px 0 -6px}
 .source-stamp {font-size:12px;display:block;line-height:1.5;margin-top:3px;font-variant-numeric:tabular-nums}
 .balance-detail {row-gap:10px}

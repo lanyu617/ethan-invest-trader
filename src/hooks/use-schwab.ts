@@ -3,13 +3,39 @@ import type { Limits } from '../lib/account-risk';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SchwabView } from '../server/schwab';
 
+// All refreshes that arrive during one request await a *new* snapshot, not
+// the old in-flight read. Coalesce a burst into just one follow-up request.
+export function pendingRefresh() {
+  let waiting:{result:Promise<boolean|undefined>;finish:(value:boolean|undefined)=>void}|undefined;
+  return {
+    request() {
+      if(!waiting) {
+        let finish!:(value:boolean|undefined)=>void;
+        const result=new Promise<boolean|undefined>(resolve=>{finish=resolve;});
+        waiting={result,finish};
+      }
+      return waiting.result;
+    },
+    drain(run?:()=>Promise<boolean|undefined>) {
+      const task=waiting;
+      waiting=undefined;
+      if(task){
+        if(run)void run().then(task.finish,()=>task.finish(undefined));
+        else task.finish(undefined);
+      }
+    }
+  };
+}
+
 export function useSchwab() {
   const [view, setView] = useState<SchwabView>();
   const [busy, setBusy] = useState(false);
   const pending = useRef<AbortController | null>(null);
-  const sync = useCallback(async (mode: 'auto' | 'refresh' | 'disconnect' | 'limits', limits?:Limits,previous?:Limits) => {
-    if (pending.current) return;
+  const queued = useRef(pendingRefresh());
+  const sync = useCallback(async function read(mode: 'auto' | 'refresh' | 'disconnect' | 'limits', limits?:Limits,previous?:Limits):Promise<boolean|undefined> {
+    if (pending.current) return mode==='refresh'?queued.current.request():undefined;
     const controller = new AbortController();
+    let disconnected=mode==='disconnect';
     pending.current = controller;
     setBusy(true);
     try {
@@ -21,12 +47,15 @@ export function useSchwab() {
       const result = await response.json();
       if (controller.signal.aborted) return;
       if (response.ok) { setView(result); return true; }
-      else if (response.status === 401 || response.status === 403) setView(undefined);
+      else if (response.status === 401 || response.status === 403) {disconnected=true;setView(undefined);}
       else setView(previous => ({ status: 'login', ...previous, warning: result.error || '嘉信同步失败。' }));
     } catch {
       if (!controller.signal.aborted) setView(previous => ({ status: 'setup', ...previous, warning: '无法连接云端服务，请稍后重试。' }));
     } finally {
-      if (pending.current === controller) { pending.current = null; setBusy(false); }
+      if (pending.current === controller) {
+        pending.current = null; setBusy(false);
+        queued.current.drain(disconnected?undefined:()=>read('refresh'));
+      }
     }
   }, []);
 
@@ -41,9 +70,13 @@ export function useSchwab() {
       document.removeEventListener('visibilitychange', update);
       window.removeEventListener('online', update);
       pending.current?.abort();
+      queued.current.drain();
       pending.current = null;
     };
   }, [sync]);
-  const stream=useBrokerStream(view?.status==='connected' && !!view.snapshot,sync);
+  const accounts=view?.snapshot?.accounts??[];
+  const owner=accounts.map(a=>a.id).sort().join(',');
+  const symbols=[...new Set(accounts.flatMap(a=>a.positions.map(p=>p.symbol)))].sort().join(',');
+  const stream=useBrokerStream(view?.status==='connected' && !!view.snapshot,sync,owner,symbols);
   return { view, busy, sync, stream };
 }

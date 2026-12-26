@@ -1,22 +1,28 @@
-import { useMemo, useState } from 'react';
+import { usePageState } from '../../hooks/use-page-state';
+import { useMemo } from 'react';
 import { value, isCash, saleResults, symbolOf } from '../../portfolio';
 import { beijingTime, formatters } from '../../lib/format';
 import { Icon, Intro, Metric } from '../ui';
 import { LegacyNotice, Positions, signed, tone, type PortfolioProps } from './shared';
+import { defaultFilters,filterTransactions } from '../../lib/portfolio-report';
+import css from './analysis.module.css';
 
 const labels={buy:'买入',sell:'卖出',dividend:'分红',income:'分红或调整',split:'拆股',cash:'入金','cash-out':'出金'};
 export function Transactions({ state, market, onAction, managed }: PortfolioProps) {
   const entries = state.ledger ?? [];
   const {usd,qty}=formatters(state.preferences.mask);
-  const [query,search]=useState('');
-  const [filter,setFilter]=useState('all');
+  const [query,search]=usePageState('transactions.query','');
+  const [filter,setFilter]=usePageState('transactions.filter','all');
+  const [criteria,change]=usePageState('transactions.criteria',defaultFilters);
+  const symbols=useMemo(()=>[...new Set(entries.filter(e=>!isCash(e.kind)&&e.kind!=='income').map(symbolOf))].sort(),[entries]);
+  const effective=state.preferences.mask?{...criteria,outcome:''}:criteria;
+  const {from,to,symbol,direction,outcome}=effective;
+  const active=Object.values(effective).filter(Boolean).length;
   const {b,sales}=useMemo(()=>{
     const valuation=market??{price:0,at:'',source:'',marks:[],splits:state.ledgerSplits??[]};
     return {b:value(entries,valuation,null),sales:new Map(saleResults(entries,valuation).map(s=>[s.entry.id,s]))};
   },[entries,state.ledgerSplits,market]);
-  const text=query.trim().toUpperCase();
-  const rows=entries.filter(t=>!text || [isCash(t.kind)||t.kind==='income'?'USD':symbolOf(t),labels[t.kind],t.tradeDate??beijingTime(t.at)]
-    .some(value=>value.toUpperCase().includes(text))).filter(t=>filter==='all' || (filter==='cash' ? isCash(t.kind) || t.kind==='income' : !isCash(t.kind) && t.kind!=='income')).reverse();
+  const rows=filterTransactions(entries,sales,filter,query,effective);
   return <><Intro>成交与资金</Intro><LegacyNotice state={state}/>
     <div className="ledger-grid">
       <div>
@@ -36,8 +42,31 @@ export function Transactions({ state, market, onAction, managed }: PortfolioProp
           {query && <button className="icon-button" aria-label="清空搜索" onClick={()=>search('')}><Icon name="close" size={16}/></button>}
         </div>}
         {entries.length>0 && <div className="range-picker" role="group" aria-label="筛选记录">
-          {[['all','全部'],['trades','证券'],['cash',managed?'资金':'出入金']].map(([key,title])=><button key={key} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{title}</button>)}
+          {[['all','全部'],['trades','证券'],['cash',managed?'资金':'出入金']].map(([key,title])=><button key={key} aria-pressed={filter===key} onClick={()=>{
+            setFilter(key);
+            if(key==='cash')change({...criteria,direction:'',outcome:'',symbol:''});
+          }}>{title}</button>)}
         </div>}
+        {entries.length>0 && <details className={css.filters}>
+          <summary>组合筛选{active>0?' · '+active+' 项':''}</summary>
+          <div className={css.fields}>
+            <label>起始日期（美东）<input type="date" value={from} max={to||undefined} onChange={e=>change({...criteria,from:e.target.value})}/></label>
+            <label>结束日期（美东）<input type="date" value={to} min={from||undefined} onChange={e=>change({...criteria,to:e.target.value})}/></label>
+            {filter!=='cash' && <>
+              <label>证券代码<select value={symbol} onChange={e=>change({...criteria,symbol:e.target.value})}>
+                <option value="">不限</option>{symbols.map(s=><option key={s}>{s}</option>)}
+              </select></label>
+              <label>买卖方向<select value={direction} onChange={e=>change({...criteria,direction:e.target.value,outcome:e.target.value==='buy'?'':outcome})}>
+                <option value="">不限</option><option value="buy">买入</option><option value="sell">卖出</option>
+              </select></label>
+              {!state.preferences.mask && <label>已实现盈亏<select value={outcome} onChange={e=>change({...criteria,outcome:e.target.value,direction:e.target.value?'sell':direction})}>
+                <option value="">不限</option><option value="profit">盈利</option><option value="loss">亏损</option><option value="flat">持平</option>
+              </select></label>}
+            </>}
+            <button type="button" className="text-button" onClick={()=>{change(defaultFilters);search('');setFilter('all');}}>清除筛选</button>
+          </div>
+          {from&&to&&from>to&&<p role="alert">起始日期应早于或等于结束日期。</p>}
+        </details>}
         {rows.length ? rows.map(t=>{
           const sale=sales.get(t.id);
           return <article className="trade-row" key={t.id}>
@@ -60,7 +89,7 @@ export function Transactions({ state, market, onAction, managed }: PortfolioProp
             <span>加权持有 {sale.daysHeld.toFixed(1)} 天</span>
           </div>}
           {t.note && !state.preferences.mask && <p className="small">{t.note}</p>}
-        </article>;}) : <div className="empty"><p>{text?'没有匹配的记录，试试其他关键词或分类。':entries.length?'暂无此类记录':'还没有交易记录'}</p></div>}
+        </article>;}) : <div className="empty"><p>{query.trim()||active?'没有匹配的记录，试试其他关键词或分类。':entries.length?'暂无此类记录':'还没有交易记录'}</p></div>}
       </section>
     </div>
   </>;

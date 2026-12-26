@@ -1,11 +1,14 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { isTradingDay } from '../ai/market-session';
 import { labKeys, labNames, labRules, labStats, seed, type LabKey } from '../ai/strategy-lab';
-import { historyReview, historyRanks, type ReviewMetric, type ReviewSort, type Summary } from '../ai/history-review';
+import { historyReview, historyRanks, type ReviewMetric, type ReviewSort as StandardSort, type Summary } from '../ai/history-review';
+import { stabilityRanks } from '../ai/strategy-review';
 import type { HistoryResult } from './research-history';
 import styles from './history-comparison.module.css';
+import { StabilityReview } from './strategy-review';
 
 type Source = Extract<HistoryResult, { kind: 'daily' | 'research' }>;
+export type ReviewSort = StandardSort | 'stability';
 type Props = {
   data: Source;
   left: LabKey;
@@ -17,21 +20,23 @@ type Props = {
   chart: ReactNode;
 };
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
-const metricNames = { gain: '收益', drawdown: '最大回撤', volatility: '年化波动' };
+const metricNames = { gain: '收益', drawdown: '最大回撤', volatility: '年化波动', stability: '稳定性' };
 const phaseMetrics = ['gain', 'drawdown', 'volatility'] as const;
 const pct = (value: number | null, signed = false) => value === null ? '—' :
   (signed && value >= .005 ? '+' : '') + Number(value.toFixed(2)).toFixed(2) + '%';
 const tone = (value: number) => value > 0 ? 'positive' : value < 0 ? 'negative' : '';
 const options = labKeys.map(k => <option key={k} value={k}>{labNames[k]}</option>);
-const titles = { gain: '收益从高到低', drawdown: '回撤从小到大', volatility: '波动从小到大', trades: '交易从少到多' };
+const titles = { gain: '收益从高到低', drawdown: '回撤从小到大', volatility: '波动从小到大', trades: '交易从少到多', stability:'稳定性从高到低' };
 function MetricRow({ label, a, b }: { label: string; a: ReactNode; b: ReactNode }) {
   return <div className={styles.line}><span>{label}</span><b>{a}</b><b>{b}</b></div>;
 }
 
 function RiskLines({ a, b, count }: { a: Summary; b: Summary; count: number }) {
+  const ratio=(r:Summary)=>r.drawdown<0?(r.gain/-r.drawdown).toFixed(2):'—';
   return <>
     <MetricRow label="区间收益" a={pct(a.gain, true)} b={pct(b.gain, true)}/>
     <MetricRow label="最大回撤" a={pct(a.drawdown)} b={pct(b.drawdown)}/>
+    <MetricRow label="收益回撤比" a={ratio(a)} b={ratio(b)}/>
     <MetricRow label="年化波动" a={pct(a.volatility)} b={pct(b.volatility)}/>
     <MetricRow label="最长未回本" a={a.underwater + ' 日'} b={b.underwater + ' 日'}/>
     <MetricRow label="上涨天数" a={a.positive + ' / ' + count} b={b.positive + ' / ' + count}/>
@@ -55,7 +60,7 @@ export function HistoryComparison({ data, left, right, onPair, sort, onSort, fal
   const { whole, blocks, groups, excluded } = report;
   const a = whole[left], b = whole[right];
   const delta = a.gain - b.gain;
-  const rows = historyRanks(labKeys, whole, stats, sort);
+  const rows = sort==='stability'?stabilityRanks(report):historyRanks(labKeys, whole, stats, sort);
   const block = blocks[Math.min(index, blocks.length - 1)];
   const recent = data.kind === 'daily' ? data.points.filter(p => p.delta[left]).slice(-5).reverse() : [];
   const labels = <MetricRow label="指标" a={labNames[left]} b={labNames[right]}/>;
@@ -157,7 +162,7 @@ export function HistoryComparison({ data, left, right, onPair, sort, onSort, fal
           <div className={styles.title}>
             <h2>策略排行</h2>
             <select aria-label="策略排序" value={sort} onChange={e => onSort(e.target.value as ReviewSort)}>
-              {(['gain', 'drawdown', 'volatility', 'trades'] as const).map(k =>
+              {(['gain', 'drawdown', 'volatility', 'trades', 'stability'] as const).map(k =>
                 <option key={k} value={k}>{titles[k]}</option>)}
             </select>
           </div>
@@ -172,18 +177,19 @@ export function HistoryComparison({ data, left, right, onPair, sort, onSort, fal
               </span>
               <span className={styles.score}>
                 <strong className={sort === 'gain' && score !== null ? tone(score) : ''}>
-                  {sort === 'trades' ? score + ' 笔' : pct(score, sort === 'gain')}
+                  {sort==='stability'?(score===null?'—':score+' 分'):sort === 'trades' ? score + ' 笔' : pct(score, sort === 'gain')}
                 </strong>
                 <small>{sort === 'trades' ? '模拟成交' : metricNames[sort]}</small>
               </span>
             </button>)}
           </div>
-          <p className={styles.note}>排序只反映这段历史。回撤按跌幅从小到大，波动按日收益折算。</p>
+          <p className={styles.note}>{sort==='stability'?'按正收益、跑赢长持和控制回撤的段数评分。少于三段不排名。':'排序只反映这段历史。回撤按跌幅从小到大，波动按日收益折算。'}</p>
         </section>
+        <StabilityReview key={left+right+points.at(-1)?.day} data={data} report={report} left={left} right={right}/>
         <section className={'card ' + styles.fills}>
           {data.kind === 'research' ? <>
             <h2>{labNames[left]} · 模拟成交</h2>
-            <p className={styles.note}>研究快照记录了 {stats[left].trades} 笔模拟成交，未提供逐笔明细。切换后将按嘉信日线重新回测，日期和结果可能不同。</p>
+            <p className={styles.note}>研究快照记录了 {stats[left].trades} 笔模拟成交，未提供逐笔明细。切换后将按相同交易日用嘉信日线重算，结果可能不同。</p>
             <button type="button" className="text-button" onClick={fallback}>切换到原版查看最近成交</button>
           </> : <>
             <div className={styles.title}><h2>{labNames[left]} · 最近成交</h2><small>美东日期</small></div>
@@ -201,7 +207,7 @@ export function HistoryComparison({ data, left, right, onPair, sort, onSort, fal
             '原版嘉信日线，未沿用研究快照的复权标记。'}数据截至 {points[points.length - 1].day}（美东）。更换来源或区间后，重新比较同一批次的六组结果。</p>
           <p>每次回测均从 10,000 美元现金起步，用开始前 50 个交易日预热。只用上日及更早收盘价决定目标，目标变化后按次日开盘价模拟整股成交。买卖各扣 0.1%，不融资，不计分红、现金利息或税费。</p>
           <p>第一天与期初现金比较，之后按相邻收盘权益计算日收益。分段时从上一段末的权益接续，回撤从本段起点重新计算。最大回撤取权益较此前峰值的最大跌幅，最长未回本指连续低于此前峰值的最长交易日数。</p>
-          <p>年化波动为日收益样本标准差乘以 √252，仅用于同口径比较。平均仓位按每日持仓市值占权益的比例计算。历史模拟不能预测未来表现。</p>
+          <p>收益回撤比为区间收益除以最大回撤的绝对值，零回撤时留空。年化波动为日收益样本标准差乘以 √252。平均仓位按每日持仓市值占权益的比例计算。历史模拟不能预测未来表现。</p>
         </details>
       </div>
     </div>

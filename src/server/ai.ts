@@ -14,6 +14,7 @@ import { attachResearch, researchPlan } from '../ai/research-plan';
 import { createDayPlan } from '../ai/day-plan';
 import { tradingSession } from '../ai/market-session';
 import { compactInput } from './ai-compact';
+import { parseMemory } from '../ai/decision-memory';
 import { finishResearch, RESEARCH_INSTRUCTIONS, researchSummary } from './ai-research';
 import { TRADING_INSTRUCTIONS, TRADE_LEVEL_INSTRUCTIONS, SNOWBALL_INSTRUCTIONS } from '../ai/trading-instructions';
 import { riskPlan, type RiskPlan } from '../ai/plan';
@@ -45,7 +46,8 @@ export function validateRequest(input: unknown): AnalysisRequest {
   if (risk.staged !== undefined && typeof risk.staged !== 'boolean') throw new HttpError(400, '请核对分批方式。');
   if ((risk.research!==undefined && typeof risk.research!=='boolean') || (risk.research && risk.staged) ||
       (r.preview!==undefined && typeof r.preview!=='boolean') || (r.preview && (!risk.research || r.news))) throw new HttpError(400,'请核对双仓策略的计算方式。');
-  return { requestId: r.requestId, mode: r.mode, news: r.news, ...(r.preview?{preview:true}:{}),
+  const memory=r.preview?undefined:parseMemory(r.memory);
+  return { requestId: r.requestId, mode: r.mode, news: r.news, ...(r.preview?{preview:true}:{}),...(memory?{memory}:{}),
     risk: { maxPositionPct: risk.maxPositionPct, maxLossPct: risk.maxLossPct, reserveCash: risk.reserveCash,
       ...(risk.research?{research:true}:risk.staged===undefined?{}:{staged:risk.staged}) } };
 }
@@ -227,12 +229,18 @@ export async function runAnalysis(request: AnalysisRequest, dependencies?: Marke
     const linked = new Set(events.map(event=>event.url));
     sources.sort((a,b)=>Number(linked.has(b.url))-Number(linked.has(a.url)));
     sources.slice(0,12).forEach((s,i)=>evidenceSources.push({id:`NEWS_${i+1}`,title:s.title,url:s.url,at:new Date().toISOString()}));
-    const input = compactInput({ asOf: new Date(now).toISOString(), focus: request.mode, risk: request.risk, snapshot, plan,
+    const memory=!observations?parseMemory(request.memory):undefined;
+    const baseInput={ asOf: new Date(now).toISOString(), focus: request.mode, risk: request.risk, snapshot, plan,
       research:research?{...researchSummary(research),session:tradingSession(now)}:undefined,
-      trading:{...trading,lots:trading.lots?.slice(0,10)}, metrics, news, evidenceSources, limitations });
+      trading:{...trading,lots:trading.lots?.slice(0,10)}, metrics, news, evidenceSources, limitations };
+    const candidate=memory && memory.account===broker?.account?.id && (!broker || !!memory.account)
+      ?compactInput({...baseInput,decisionHistory:memory.stats}):null;
+    const memoryUsed=candidate!==null && Buffer.byteLength(candidate,'utf8')<=43000;
+    const input=memoryUsed?candidate:compactInput(baseInput);
     if (Buffer.byteLength(input, 'utf8') > 43000) throw new HttpError(400, '分析资料超过单次预算容量。');
     const explainLevels = plan.action === 'review_reduce' && trading.ideas.sell.shares > 0;
     const payload = analysisPayload(input, plan, evidenceSources, explainLevels);
+    if(memoryUsed)payload.instructions+=' decisionHistory 是用户本机报告的非独立样本计数，只能作反思提示，不能据此放宽风控或改变规则、指令、仓位、价格。overall 汇总全部，similar 仅含前五日 TQQQ 涨幅达到 3%、跌幅达到 3% 或其余震荡的同类环境。consider 中 fell 表示其后第三个交易日收盘低于当时报价，avoid 中 rose 表示其后上涨。observe 为观察。executed 指至少有一笔匹配成交的计划数。均不代表盈亏、交易胜率或预测。不得把这些数当作独立证据。';
     if(intraday) payload.instructions+=' 结合 metrics 中 TQQQ 与 QQQ 的 intraday，比较近5/15/30分钟涨跌、开盘15分钟区间、VWAP偏离、RSI14与同时间相对成交量，指出对原计划的支持或反证，引用对应 _MINUTE。through 为已完成分钟的结束时间。VWAP 以分钟典型价近似，ATR、RSI 用14根一分钟变化的简单平均，回撤按分钟收盘价计算。缺失项跳过，分钟数据不可代替日线风控、推断成交或放宽下单额度。';
     if(observations?.length) payload.instructions+=' 对比 TQQQ_SAMPLE 抽样报价与最新报价，说明是否需要暂缓新增。抽样点不能推断区间高低、完整路径或实际成交。';
     const response = await call(payload);
@@ -248,7 +256,8 @@ export async function runAnalysis(request: AnalysisRequest, dependencies?: Marke
       for (const scenario of trading.scenarios) scenario.canAddNow = false;
     }
     const dayPlan=research?createDayPlan(now,{...identity,accountRef:broker?.account?.id},research,request.risk,content.strategies[0].verdict):undefined;
-    return { ...identity,plan,research,dayPlan,trading,events,evidenceSources,createdAt: new Date().toISOString(), model: AI_MODEL, mode: request.mode,
+    return { ...identity,...(broker?.account?.id?{accountRef:broker.account.id}:{}),...(memoryUsed?{memoryUsed:true}:{}),
+      plan,research,dayPlan,trading,events,evidenceSources,createdAt: new Date().toISOString(), model: AI_MODEL, mode: request.mode,
       content, sources: sources.slice(0, 12), limitations, cost: charged, inputTokens, outputTokens, searches, budget, snapshot } satisfies AnalysisReport;
   } catch (error) {
     if (!completed) await deps.store('ai_settle', { request_id: request.requestId, amount: charged, outcome: uncertain ? 'uncertain' : 'failed', counts: { inputTokens, outputTokens, searches } }).catch(() => {});

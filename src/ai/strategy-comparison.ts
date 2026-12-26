@@ -26,7 +26,7 @@ function series(data:Performance) {
   function record<T extends {day:string;closed:boolean}>(name:string,points:T[],pick:(p:T)=>Sample|undefined):Series {
     const rows=new Map<string,Sample>();
     for(const p of points) {
-      if(!p.closed) continue;
+      if(!p.closed || !isTradingDay(p.day)) continue;
       const value=pick(p);
       if(value && Number.isFinite(value.equity)) rows.set(p.day,value);
     }
@@ -43,7 +43,7 @@ function series(data:Performance) {
     })),
     ...labKeys.map(k=>record(k==='passive'?'实验室长持':labNames[k],data.points,p=>{
       const lab=p.lab;
-      if(!lab?.closed || lab.incomplete || lab.equity[k]==null) return;
+      if(!lab?.closed || lab.day!==p.day || lab.incomplete || lab.equity[k]==null) return;
       const delta=lab.delta[k];
       return {equity:lab.equity[k],trades:delta==null?undefined:delta?1:0,
         fee:delta===0?0:delta && lab.fill?Math.abs(delta)*lab.fill*.001:undefined};
@@ -75,8 +75,11 @@ export function leaderboard(data:Performance,count:Horizon,netOfAI:boolean) {
   const groups=series(data);
   const dates=[...new Set([...data.points,...data.derivatives?.points??[],...data.short?.points??[]]
     .flatMap(p=>p.closed && isTradingDay(p.day)?[p.day]:[]))].sort();
-  const last=dates.at(-1);
-  if(!last) return {days:[],rows:[],skipped:[]};
+  // Don't erase an entire completed comparison if the provider posted a
+  // later closing marker with no valid valuation in any account.
+  const last=dates.findLast(day=>groups.some(g=>g.rows.has(day)));
+  const ignored=last?dates.filter(day=>day>last):dates;
+  if(!last) return {days:[],rows:[],skipped:[],ignored};
   // For the default common window, keep the longest shared history of groups
   // with at least two usable marks. A newly opened sleeve can't hide the rest.
   const starts=groups.flatMap(g=>g.rows.size>=2 && g.rows.has(last)?
@@ -107,7 +110,7 @@ export function leaderboard(data:Performance,count:Horizon,netOfAI:boolean) {
     return [{name,gain:100*(prior/base-1),drawdown,winRate:100*wins/(days.length-1),trades,fee,
       aiFee:samples[0].aiFee===undefined?undefined:cost}];
   });
-  return {days,rows,skipped};
+  return {days,rows,skipped,ignored};
 }
 
 function bucket() {

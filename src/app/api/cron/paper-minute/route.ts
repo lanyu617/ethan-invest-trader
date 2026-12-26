@@ -20,7 +20,7 @@ export async function POST(request:Request) {
         ]);
         return {paperReady:paper===true,schwabReady:schwab===true};
       },
-      run:now=>runPaperMinute(owner,now),
+      run:now=>runPaperMinute(owner,now,undefined,token),
     };
   });
 }

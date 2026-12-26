@@ -2,7 +2,7 @@ import { universe, type Book } from '../ai/intraday-paper';
 import { newYorkDay } from '../ai/market-clock.mjs';
 import { isTradingDay } from '../ai/market-session';
 import { regularHours } from '../ai/intraday';
-import type { Bar } from '../portfolio';
+import { validSymbol, type Bar } from '../portfolio';
 
 type Get=(path:'pricehistory'|'quotes',params:Record<string,string>)=>Promise<unknown>;
 type Quote={bidPrice:number;askPrice:number;quoteTime:number;securityStatus?:string};
@@ -10,7 +10,11 @@ const trading=(q?:Quote)=>!!q && (q.securityStatus===undefined || /^normal$/i.te
 
 export function readMarkets(get:Get) {
   async function minutes(symbol:string,start:number,end:number):Promise<Bar[]> {
-    if(!['TQQQ','QQQ'].includes(symbol)||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>=end) throw Error('Invalid range');
+    if(!['TQQQ','QQQ'].includes(symbol)) throw Error('Invalid range');
+    return holdingMinutes(symbol,start,end);
+  }
+  async function holdingMinutes(symbol:string,start:number,end:number):Promise<Bar[]> {
+    if(!validSymbol(symbol)||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>=end) throw Error('Invalid range');
     const data=await get('pricehistory',{symbol,periodType:'day',frequencyType:'minute',frequency:'1',
       startDate:String(start),endDate:String(end),needExtendedHoursData:'false'}) as {symbol:string;candles:({datetime:number}&Omit<Bar,'at'>)[]};
     if(data.symbol!==symbol||!Array.isArray(data.candles)) throw Error('Missing minutes');
@@ -66,5 +70,5 @@ export function readMarkets(get:Get) {
     if(!option && (![bid,ask,price].every(p=>p>0&&Number.isSafeInteger(p*4))||!Number.isSafeInteger(tradeTime)||Math.abs(t-tradeTime)>120000)) return null;
     return {at:new Date(t).toISOString(),bid,ask,price};
   }
-  return {minutes,contract,screen};
+  return {minutes,holdingMinutes,contract,screen};
 }

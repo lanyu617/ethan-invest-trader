@@ -11,6 +11,9 @@ import { snapshotOwner } from './paper-storage';
 import { recordPerformance, type MinuteTick } from './performance';
 import { cloudSchwab } from './schwab';
 import { recordShort } from './short-performance';
+import { minuteRegistration, deliverMinute } from './minute-alerts';
+import { previousMarketClose } from '../lib/market-pages';
+import { setTimeout as wait } from 'node:timers/promises';
 
 type ReadBars=typeof fetchPaperBars;
 function sharedBars(read:ReadBars) {
@@ -38,12 +41,14 @@ function funding(record:OriginRecord,day:string){
 type Result=Promise<string>;
 const safe=(task:Result)=>task.catch(()=>'failed');
 
-// A minute never grants permission for an alert, a model call or a broker
-// order. Reuse the same price observation and completed bars for both books.
-export async function runPaperMinute(owner:string,now:number,deps=defaults) {
+// The worker never calls a model or places a broker order. Price crossings
+// require a separate opt-in, a non-probe ticket and a fresh completed bar.
+export async function runPaperMinute(owner:string,now:number,deps=defaults,token?:string,
+  notifier={read:minuteRegistration,deliver:deliverMinute}) {
   const session=minuteSlot(now);
   if(!session) return {skipped:true};
   const {day,key:slot}=session, other=snapshotOwner(owner);
+  const registration=token?notifier.read(owner,token).catch(()=>null):null;
   const minute={day,slot,minute:true};
   const short=safe(deps.short(owner,minute));
   const derivatives=safe(deps.derivatives(owner,{...minute,qqq:null}));
@@ -69,6 +74,25 @@ export async function runPaperMinute(owner:string,now:number,deps=defaults) {
     return feed.minutes('TQQQ',start,end);
   });
   const base=safe(deps.paper(owner,tick,undefined,bars));
+  const checkCrossing=async()=>{
+    const alerts=await registration;
+    if(!alerts || !token || !feed?.minutes || !prices.TQQQ?.realtime)return;
+    const open=Date.parse(marketTime(day,9,30));
+    const from=Math.min(Math.floor(observed/60000)*60000,Date.parse(session.end))-60000;
+    if(from<open || Math.floor(observed/60000)!==Math.floor(now/60000))return;
+    // Join the books' in-flight request when possible without depending on
+    // a successful simulation, a saved ledger or a slow secondary worker.
+    await Promise.race([base,wait(700,undefined,{ref:false})]);
+    const rows=await bars(day,observed,from);
+    let prior=prices.TQQQ.close;
+    if(alerts.rules.move!==null && (session.close || !prior)){
+      const previous=previousMarketClose(open);
+      const history=await feed.daily?.('TQQQ').catch(()=>null);
+      prior=history?.findLast(b=>Date.parse(b.at)===previous)?.close??null;
+    }
+    await notifier.deliver(owner,token,alerts,observed,prices.TQQQ,rows,prior);
+  };
+  const notification=checkCrossing().catch(()=>undefined);
   if(!failed && !record && feed && !session.close){
     try {
       const candidate=captureOrigin(feed.view,feed.prices,observed);
@@ -83,7 +107,8 @@ export async function runPaperMinute(owner:string,now:number,deps=defaults) {
     base,
     start?safe(deps.paper(other,{...tick,satellite},undefined,bars,async()=>start.seed)):unavailable,
     record?safe(deps.short(other,input)):unavailable,
-    record?safe(deps.derivatives(other,{...input,qqq:null})):unavailable
+    record?safe(deps.derivatives(other,{...input,qqq:null})):unavailable,
+    notification,
   ]);
   const status=(result:string,missing:boolean)=>missing && (result==='saved' || result==='waiting')?'partial':result;
   return {paper:status(paper,!tqqq),short:await short,derivatives:await derivatives,

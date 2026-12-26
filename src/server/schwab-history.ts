@@ -65,20 +65,40 @@ export function activityBook(rows: Activity[], key: string, since: number, previ
   return { entries: sorted, incomplete, since: previous?.since ?? since };
 }
 
-export function reconcile(history: BrokerHistory, cash: number | null, positions: {
+type Position={
   symbol: string; long: number | null; short: number | null;
-}[]) {
-  if (history.incomplete) return '有尚未识别的嘉信流水';
-  if (history.entries.some(e => newYorkDay(Date.parse(e.at)) > newYorkDay(Date.now()))) return '有尚未生效的流水';
+};
+export interface BalanceDifference {
+  symbol: string;
+  recorded: number | null;
+  broker: number | null;
+  delta: number | null;
+  short?:number;
+}
+export function reconciliation(history:BrokerHistory,cash:number|null,positions:Position[],now=Date.now()) {
+  const differences:BalanceDifference[]=[];
+  const result=(mismatch:string|null)=>({mismatch,differences});
+  if (history.incomplete) return result('有尚未识别的嘉信流水');
+  const today=newYorkDay(now);
+  if (history.entries.some(e => newYorkDay(Date.parse(e.at)) > today)) return result('有尚未生效的流水');
   try {
     const b = book(history.entries);
-    if (cash === null || b.cash === null || Math.abs(cash - b.cash) > .011) return '嘉信流水和现金余额未对平';
+    if (cash === null || b.cash === null || Math.abs(cash - b.cash) > .011)
+      differences.push({symbol:'',recorded:b.cash,broker:cash,delta:cash===null||b.cash===null?null:cash-b.cash});
     const held = new Map(b.positions.map(p => [p.symbol, p.shares]));
     for (const p of positions) {
-      if (p.long == null || p.short || Math.abs((held.get(p.symbol) ?? 0) - p.long) > 1e-6) return '嘉信流水和持仓未对平';
+      const recorded=held.get(p.symbol)??0;
+      if (p.long == null || p.short || Math.abs(recorded-p.long)>1e-6)
+        differences.push({symbol:p.symbol,recorded,broker:p.long,delta:p.long===null?null:p.long-recorded,
+          ...(p.short?{short:p.short}:{})});
       held.delete(p.symbol);
     }
-    if ([...held.values()].some(q => Math.abs(q) > 1e-6)) return '嘉信流水和持仓未对平';
-    return null;
-  } catch { return '嘉信历史流水尚不完整'; }
+    for(const [symbol,recorded] of held)if(Math.abs(recorded)>1e-6)
+      differences.push({symbol,recorded,broker:0,delta:-recorded});
+    return result(!differences.length?null:!differences[0].symbol?'嘉信流水和现金余额未对平':'嘉信流水和持仓未对平');
+  } catch { return result('嘉信历史流水尚不完整'); }
+}
+
+export function reconcile(history: BrokerHistory, cash: number | null, positions: Position[]) {
+  return reconciliation(history,cash,positions).mismatch;
 }

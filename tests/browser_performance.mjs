@@ -236,6 +236,11 @@ export async function checkPerformance(browser,base,login){
     await lab.getByLabel('回测窗口').selectOption('-1');
     await lab.getByLabel('查看策略').selectOption('trend');
     await lab.getByText('均线趋势 · 最近成交').waitFor();
+    const review=lab.getByRole('region',{name:'稳定性与独立模拟'});
+    await review.getByText('新建独立模拟',{exact:true}).click();
+    await review.getByLabel('A 权重').selectOption('75');
+    await review.getByRole('button',{name:'开始独立模拟'}).click();
+    await review.getByText(/已记录 .*上线后跟踪/).waitFor();
     for(const width of [320,390,1100]){
       await page.setViewportSize({width,height:860});
       await page.evaluate(()=>window.scrollTo(0,0));
@@ -243,6 +248,7 @@ export async function checkPerformance(browser,base,login){
       await page.screenshot({path:'.local-data/test-evidence/ui/lab'+width+'.png'});
     }
     await lab.getByRole('button',{name:'上线后跟踪'}).click();
+    await lab.getByRole('region',{name:'独立模拟跟踪'}).waitFor();
     await lab.getByText('等待下一次盘中采样').waitFor();
     await tab('同期对比');
     const common=panel.getByRole('slider',{name:'五组同期收益率'});

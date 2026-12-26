@@ -62,6 +62,19 @@ export async function checkSchwab(page, base) {
   await page.screenshot({path:'.local-data/test-evidence/ui/home320.png'});
   await page.setViewportSize({width:390,height:844});
   const sync = page.locator('[data-action="sync-broker"]');
+  await page.route(base+'/api/portfolio/intraday',route=>route.fulfill({json:{
+    at:Date.now()+30000,account:'a123',day:'2026-12-24',complete:true,baselineMissing:false,
+    curve:[{day:'2026-12-24T14:31:00Z',n:7},{day:'2026-12-24T14:32:00Z',n:9}]
+  }}));
+  await page.getByRole('button',{name:'1日',exact:true}).click();
+  const sessionCurve=page.getByRole('slider',{name:'持仓分时收益'});
+  await sessionCurve.press('Home');
+  assert.match(await sessionCurve.getAttribute('aria-valuetext'),/09:31.*7\.00/);
+  await sessionCurve.press('End');
+  assert.match(await sessionCurve.getAttribute('aria-valuetext'),/09:32.*9\.00/);
+  await page.getByRole('group',{name:'收益曲线时间'}).getByText('全部',{exact:true}).click();
+  await page.unroute(base+'/api/portfolio/intraday');
+  await page.evaluate(()=>window.scrollTo(0,0));
   assert.equal(await sync.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(41, 98, 255)');
   for (const selector of ['.app-shell','.account-summary']) {
     assert.equal(await page.locator(selector).first().evaluate(el=>getComputedStyle(el).backgroundImage),'none');

@@ -24,7 +24,7 @@ export function StrategyBoard({data}:{data:Performance}) {
   const [count,range]=useState<Horizon>(0);
   const [sort,sortBy]=useState<'gain'|'drawdown'|'winRate'>('gain');
   const [net,charge]=useState(true);
-  const {days,rows,skipped}=useMemo(()=>leaderboard(data,count,net),[data,count,net]);
+  const {days,rows,skipped,ignored}=useMemo(()=>leaderboard(data,count,net),[data,count,net]);
   const ranked=rows.slice().sort((a,b)=>b[sort]-a[sort]);
   return <section className={'card '+css.board} aria-label="策略排行榜">
     <div className={css.heading}>
@@ -38,6 +38,7 @@ export function StrategyBoard({data}:{data:Performance}) {
       <label><input type="checkbox" checked={net} onChange={e=>charge(e.target.checked)}/>扣除 AI 复核费</label>
     </div>
     {days.length>=2 && <p className={css.note} role="status">{days[0]} 至 {days.at(-1)} · {days.length-1} 个交易日 · {rows.length} 组可比</p>}
+    {ignored.length>0 && <p className={css.alert}>最近 {ignored.length} 个收盘日所有组均缺估值，未列入排名。</p>}
     {ranked.length>0?<ol className={css.ranks}>
       {ranked.map((row,i)=><li key={row.name}>
         <div className={css.line}>

@@ -1,9 +1,9 @@
 import { relay } from './schwab-stream';
 import { accountMonitor } from './account-monitor';
-import { dayReceipts } from '../ai/broker-orders';
+import { dayReceipts, receiptHistory } from '../ai/broker-orders';
 import { readMarkets } from './schwab-data';
 import { createHmac } from 'node:crypto';
-import { activityBook, activityTypes, reconcile, type BrokerHistory } from './schwab-history';
+import { activityBook, activityTypes, reconciliation, type BrokerHistory } from './schwab-history';
 import { earlyClose, marketTime, newYorkDay } from '../ai/market-clock.mjs';
 import { validSymbol } from '../portfolio';
 import { currentSymbols } from '../lib/market-pages';
@@ -109,7 +109,7 @@ export function brokerClient(credentials: Credentials, request = fetch) {
     return prices;
   }
 
-  async function snapshot(access: string, prior?: { accounts: {id: string; history?: BrokerHistory}[] }) {
+  async function snapshot(access: string, prior?: { at?:number;accounts: {id: string; history?: BrokerHistory;lastBalancedAt?:number;mismatch?:string|null}[] }) {
     const at = Date.now();
     const end = new Date(at).toISOString();
     const since = (days: number) => new Date(at - days * 86400000).toISOString();
@@ -165,7 +165,10 @@ export function brokerClient(credentials: Credentials, request = fetch) {
         average: num(p.averagePrice), value: num(p.marketValue),
       }));
       const id = createHmac('sha256', credentials.secret).update('view:' + number).digest('hex').slice(0, 16);
-      const history = activityBook(transactions, credentials.secret, Date.parse(since(360)), prior?.accounts.find(a => a.id === id)?.history);
+      const previous=prior?.accounts.find(a=>a.id===id);
+      const history = activityBook(transactions, credentials.secret, Date.parse(since(360)), previous?.history);
+      const {mismatch,differences}=reconciliation(history,num(b.cashBalance),positions,at);
+      const lastBalancedAt=mismatch?(previous?.lastBalancedAt??(previous?.mismatch===null?prior?.at:undefined)):at;
       const trades = transactions.filter(t => t.type === 'TRADE' && time(t.time ?? t.tradeDate) >= Date.parse(since(60))).map(t => {
         const legs = rows(t.transferItems).filter(item => !item.feeType && row(item.instrument).assetType !== 'CURRENCY')
           .map(item => ({ symbol: label(row(item.instrument).symbol), amount: num(item.amount), price: num(item.price) }));
@@ -174,11 +177,13 @@ export function brokerClient(credentials: Credentials, request = fetch) {
       }).sort((a, b) => b.at - a.at);
       return {
         // The last four digits can coincide. Never expose account numbers or broker hashes.
-        id, history, monitor:accountMonitor(account,transactions,at), mismatch: reconcile(history, num(b.cashBalance), positions),
+        id, history, monitor:accountMonitor(account,transactions,at), mismatch,
+        ...(mismatch?{reconciliation:differences}:{}),...(lastBalancedAt?{lastBalancedAt}:{}),
         suffix: number.slice(-4), type: label(account.type),
         cash: num(b.cashBalance), available: num(b.cashAvailableForTrading) ?? num(b.availableFundsNonMarginableTrade), buyingPower: num(b.buyingPower),
         liquidation: num(b.liquidationValue), positions, trades,
-        orderFeed: dayReceipts(orders,at), orders: openOrders(orders), orderLimitReached: orders.length >= 5000,
+        orderFeed: dayReceipts(orders,at), ...(orders.length?{orderHistory:receiptHistory(orders,at)}:{}),
+        orders: openOrders(orders), orderLimitReached: orders.length >= 5000,
       };
     }));
     return { at, accounts: results };

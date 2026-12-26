@@ -1,3 +1,4 @@
+import { usePageState } from '../../hooks/use-page-state';
 import { useMemo, useState } from 'react';
 import { marketFor } from '../../portfolio';
 import { portfolioStats } from '../../lib/portfolio-stats';
@@ -6,6 +7,10 @@ import { Icon } from '../ui';
 import { LegacyNotice, Positions, signed, tone, type PortfolioProps } from './shared';
 import type { BrokerAccount } from '../../lib/broker-portfolio';
 import { ProfitChart } from './profit-chart';
+
+import { capitalReturn, currentReturn, rateNames, rateNotes, type RateBasis } from '../../lib/portfolio-returns';
+import { newYorkDay } from '../../ai/market-clock.mjs';
+import css from './analysis.module.css';
 
 const windows = [[1,'1日'],[7,'1周'],[30,'1月'],[90,'3月'],[365,'1年'],[0,'全部']] as const;
 const stamp=(at:number)=>localBeijing(new Date(at)).slice(5,16).replace('-','/').replace('T',' ');
@@ -18,18 +23,33 @@ function ReturnRow({name,result,masked}:{name:string; result:Result; masked:bool
   </tr>;
 }
 
-export function Overview({ state, market, onAction, quote, account, live, pending, snapshotAt, available, brief, historyWarning }: PortfolioProps & {
+export function Overview({ state, market, onAction, quote, account, live, pending, snapshotAt, available, brief, historyWarning, intraday, layout }: PortfolioProps & {
+  intraday?:React.ReactNode;layout?:{order:Record<string,number>;hidden:string[]};
   pending?:string|null;account?:BrokerAccount;live?:React.ReactNode;quote:React.ReactNode;
   brief?:React.ReactNode;snapshotAt?:number;available?:number|null;historyWarning?:string;
 }) {
   const masked=state.preferences.mask;
   const {usd,pct}=formatters(masked);
-  const [range,setRange]=useState(0);
+  const [range,setRange]=usePageState('overview.range',0);
+  const [basis,setBasis]=usePageState<RateBasis>('overview.basis','nav');
   const [showBasis,setShowBasis]=useState(false);
   const stats=useMemo(()=>portfolioStats(state.ledger??[],market,state.ledgerSplits),
     [state.ledger,state.ledgerSplits,market]);
-  const {b,peaks,curve,daily}=stats;
+  const {b,peaks,curve,daily,points}=stats;
+  const today=newYorkDay(Date.now());
+  const rate=useMemo(()=>currentReturn(basis,state.ledger??[],points,b,today),[basis,state.ledger,points,b,today]);
+  const dailyRate=daily&&points.length?capitalReturn(points.at(-2),points.at(-1)!):null;
+  const showIntraday=range===1&&!!intraday;
   const held=b.positions.filter(p=>p.shares>0);
+  const visibleOrders=layout?Object.entries(layout.order).filter(([name])=>
+    !layout.hidden.includes(name)&&(name!=='holdings'||held.length>0)&&(name!=='returns'||!pending)
+  ).map(([,order])=>order):[];
+  const fullWidth=visibleOrders.length%2?Math.max(...visibleOrders):-1;
+  function cardStyle(name:string){
+    if(!layout)return;
+    const order=layout.order[name];
+    return {order,gridColumn:order===fullWidth?'1/-1':undefined};
+  }
   const closedCost=b.bought-b.cost;
   const end=curve.at(-1)?.day;
   const visible=range===1 ? curve.slice(-2) : range && end ? curve.filter(p=>Date.parse(p.day)>Date.parse(end)-range*86400000) : curve;
@@ -39,8 +59,8 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
   return <>
     <h1 className="visually-hidden">投资总览</h1>
     <LegacyNotice state={state}/>
-    <div className="overview">
-      <section className="card account-summary" aria-label="账户概况">
+    <div className={layout?'overview custom-home':'overview'}>
+      <section style={cardStyle('summary')} className="card account-summary" aria-label="账户概况">
         <div className="balance-line">
           <div><div className="account-label">{account?'账户净值':'总资产'} <span>USD</span></div>
             <div className="value-big num">{usd(total)}</div>
@@ -48,7 +68,7 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
           </div>
           {daily && <div className="daily-change">
             <div className="account-label">美东 {daily.key.slice(5).replace('-','/')} 收益</div>
-            <div className={`num ${tone(daily.pnl,masked)}`}>{signed(daily.pnl,masked)} {daily.rate!==null && <span>{signed(daily.rate,masked,true)}</span>}</div>
+            <div className={`num ${tone(daily.pnl,masked)}`}>{signed(daily.pnl,masked)} {dailyRate!==null && <span>{signed(dailyRate,masked,true)}</span>}</div>
           </div>}
           {!daily && !pending && b.bought>0 && <small>日收益待估值</small>}
         </div>
@@ -65,27 +85,36 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
         {!masked && b.cash!==null && b.cash<0 && <p className="small negative">现金余额为负，请核对入金记录</p>}
         <div className="curve-top">
           <div>
-            <h2>累计收益</h2>
-            <div className={`total-gain num ${tone(b.total,masked)}`}>{signed(b.total,masked)} {b.rate!==null && <span>{signed(b.rate,masked,true)}</span>}</div>
+            <div className={css.heading}>
+              <h2>累计收益</h2>
+              {!masked && <select aria-label="累计收益率口径" value={basis} onChange={e=>setBasis(e.target.value as RateBasis)}>
+                {Object.entries(rateNames).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+              </select>}
+            </div>
+            <div className={`total-gain num ${tone(b.total,masked)}`}>{signed(b.total,masked)} <span className={tone(rate,masked)}>{signed(rate,masked,true)}{basis==='xirr' && !masked?' 年化':''}</span></div>
             {account && held.length>0 && <small className="source-stamp">{Number.isFinite(oldest)?(held.length>1?'持仓最早报价 ':'估算报价 ')+stamp(oldest):'持仓报价不全'}</small>}
           </div>
-          {!masked && curve.length>1 && <div className="range-picker" role="group" aria-label="收益曲线时间">
+          {!masked && (curve.length>1||!!intraday) && <div className="range-picker" role="group" aria-label="收益曲线时间">
             {windows.map(([days,title])=><button key={days} onClick={()=>setRange(days)} aria-pressed={days===range}>{title}</button>)}
           </div>}
         </div>
-        {!masked && curve.length>1 && <p className="section-note">{range===1?'最近两次日估值 · ':''}美东交易日 · 盘中按最新报价估算</p>}
-        {!masked && (curve.length>1 || visible[0]?.gapReason ? <ProfitChart curve={visible} metric="amount" year="" label="累计收益走势" compact/> :
+        {!masked && (b.bought>0 || b.deposits>0) && <details className={css.formula}>
+          <summary>{rate===null?'收益率待估值 · ':''}{rateNames[basis]}如何计算</summary>
+          <p>{rateNotes[basis]}{rate===null&&basis!=='cost'?' 请核对资金流水、持仓报价及有效天数。':''}</p>
+        </details>}
+        {!masked && !showIntraday && curve.length>1 && <p className="section-note">{range===1?'最近两次日估值 · ':''}美东交易日 · 盘中按最新报价估算</p>}
+        {!masked && (showIntraday ? intraday : curve.length>1 || visible[0]?.gapReason ? <ProfitChart curve={visible} metric="amount" year="" label="累计收益走势" compact/> :
           visible.length===1?<p className="section-note">当前区间只有一天数据，累计两天后显示收益曲线。</p>:
           <div className="empty chart-empty"><Icon name="chart" size={32}/><p>{b.bought ? '等待持仓估值' : '还没有收益记录'}</p></div>)}
         </>}
       </section>
-      <div className={'card market-card'+(!quote?' watchlist':'')}>
+      {!layout?.hidden.includes('market') && <div data-home="market" style={cardStyle('market')} className={'card market-card'+(!quote?' watchlist':'')}>
         {quote}
         {live}
         <button type="button" className="analysis-link" data-action="analysis" onClick={()=>onAction('analysis')}><Icon name="spark" size={17}/>查看 AI 分析<Icon name="chevron" size={16}/></button>
         {!quote && <button type="button" className="analysis-link" data-action="strategies" onClick={()=>onAction('strategies')}><Icon name="chart" size={17}/>模拟策略表现<Icon name="chevron" size={16}/></button>}
-      </div>
-      {!pending && <section className="card return-card">
+      </div>}
+      {!pending && !layout?.hidden.includes('returns') && <section data-home="returns" style={cardStyle('returns')} className="card return-card">
         <div className="between">
           <h2>收益表现</h2>
           <button type="button" aria-label="收益计算方式" aria-expanded={showBasis} aria-controls="return-basis" className="icon-button quiet" onClick={()=>setShowBasis(!showBasis)}><Icon name="info" size={18}/></button>
@@ -93,7 +122,7 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
         <div className="basis" id="return-basis" hidden={!showBasis}>
           <p>浮盈率按持仓成本计算，成交收益率按已卖出部分的成本计算，均计入手续费。</p>
           <p>浮盈高点取自每日估值，成交高点按每笔卖出更新。金额和比率分别取最高值。</p>
-          <p>累计收益含净分红和现金调账，收益率按累计买入支出计算。日收益率按期初市值加当日买入支出计算。</p>
+          <p>累计收益含净分红和现金调账。默认净值回报和日收益率均以期初净值加期间入金作为分母。</p>
           <p>收益曲线和日历按美东交易日分组，收盘后使用当日收盘价。实时报价和成交时间按北京时间显示。</p>
           {account && <p>净值和持仓占比按嘉信快照，持仓占比为持仓净市值除以账户净值。可用现金已扣风控额外预留。累计收益金额按最新持仓报价估算，盘后可能与曲线末值不同。</p>}
         </div>
@@ -108,7 +137,7 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
         </table>
         <button type="button" className="text-button review-shortcut" onClick={()=>onAction('review')}>查看收益日历与复盘<Icon name="chevron" size={14}/></button>
       </section>}
-    {held.length>0 && <section className="card overview-holdings">
+    {held.length>0 && !layout?.hidden.includes('holdings') && <section data-home="holdings" style={cardStyle('holdings')} className="card overview-holdings">
       <div className="between"><h2>当前持仓</h2>
         <button className="text-button" onClick={()=>onAction('holdings')}>成交记录<Icon name="chevron" size={15}/></button>
       </div>

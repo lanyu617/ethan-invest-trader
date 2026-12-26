@@ -11,6 +11,9 @@ import type { ResearchPreview } from '../ai/types';
 import { ResearchPanel } from './research-panel';
 import { DayPlanCard } from './day-plan';
 import { sameRisk, type DayPlan } from '../ai/day-plan';
+import { StrategyMemory, useDecisionMemory } from './strategy-memory';
+import type { ExecutionStats } from '../ai/decision-memory';
+import type { Market } from '../portfolio';
 const StrategyPerformance = lazy(()=>import('./strategy-performance').then(m=>({default:m.StrategyPerformance})));
 import { savedDayRisk, useDayPlan } from '../hooks/use-day-plan';
 import styles from './research-panel.module.css';
@@ -222,8 +225,9 @@ export interface PlanSummary {
   now:number;
 }
 
-export const AiAnalysis = memo(function AiAnalysis({ state, owner, active, brokerOnly, orderFeed, onSummary, jump, accountRef }: {
+export const AiAnalysis = memo(function AiAnalysis({ state, owner, active, brokerOnly, orderFeed, onSummary, jump, accountRef, market, executions }: {
   orderFeed?:import('../ai/broker-orders').OrderFeed; brokerOnly:boolean; state:AppState; owner:string; active:boolean;
+  market?: Market|null; executions?: ExecutionStats;
   accountRef?:string;
   onSummary:(s:PlanSummary)=>void; jump:{target:'plan'|'strategies'}|null;
 }) {
@@ -280,6 +284,7 @@ export const AiAnalysis = memo(function AiAnalysis({ state, owner, active, broke
     card.scrollIntoView({block:'start'});
   },[active,jump,performance,dual,busy]);
   const [reports, setReports] = useState<SavedReport[]>([]);
+  const memory=useDecisionMemory(owner,accountRef,brokerOnly,reports,market,executions,masked);
   const [historyReady,setHistoryReady]=useState(false);
   const [selectedId,setSelectedId]=useState('');
   const selected=reports.find(r=>r.id===selectedId)??reports[0]??null;
@@ -323,9 +328,10 @@ export const AiAnalysis = memo(function AiAnalysis({ state, owner, active, broke
   },[desk.review,historyReady,masked,owner,reports]);
   const clearHistory=async()=>{
     await clearLocalReports(owner);
+    const cleared=memory.clear();
     const scheduled=reports.find(r=>r.scheduled);
     try { if(scheduled) localStorage.setItem(historyKey(owner),scheduled.id); } catch { /* current session only */ }
-    setReports([]);setSelectedId('');setConfirmClear(false);setNotice('');
+    setReports([]);setSelectedId('');setConfirmClear(false);setNotice(cleared?'':'本机存储不可用，无法确认复盘摘要已清除。');
   };
   const run = async (free=false) => {
     if (inFlight.current) return;
@@ -333,7 +339,7 @@ export const AiAnalysis = memo(function AiAnalysis({ state, owner, active, broke
     try {
       const result = await fetch('/api/ai', { method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(235000),
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requestId: crypto.randomUUID(), mode: free?'preview':'short',
-          news:free?false:news,preview:free,risk }) });
+          news:free?false:news,preview:free,risk,...(!free&&memory.enabled&&memory.request?{memory:memory.request}:{}) }) });
       const data = await result.json();
       if (!result.ok) throw Error(data.error || '分析失败，请查看费用状态。');
       if (!alive.current) return;
@@ -343,7 +349,7 @@ export const AiAnalysis = memo(function AiAnalysis({ state, owner, active, broke
         setPreview(data); setNotice(''); return;
       }
       setPreview(null);
-      const next = data as AnalysisReport;
+      const next:AnalysisReport = data;
       if (dual) desk.accept(next.dayPlan);
       setSelectedId(''); setReports(rows => [next, ...rows].slice(0, 30));
       setStatus(s => s ? { ...s, budget: next.budget } : s); setNotice('已生成报告。');
@@ -375,7 +381,8 @@ export const AiAnalysis = memo(function AiAnalysis({ state, owner, active, broke
       </button>
     </header>
     {performance && active && (masked?<section className="card empty"><p>策略表现已随隐私模式隐藏。</p></section>:
-      <Suspense fallback={<p role="status">正在载入策略表现…</p>}><StrategyPerformance/></Suspense>)}
+      <Suspense fallback={<p role="status">正在载入策略表现…</p>}><StrategyPerformance key={JSON.stringify([owner,accountRef])}
+        owner={owner} account={accountRef} entries={accountRef?state.ledger:undefined} market={market}/></Suspense>)}
     <div hidden={performance} className={dual||current?styles.workspace:styles.start}>
       <div className={styles.controls}>
         <section className={'card '+styles.setup}>
@@ -421,6 +428,7 @@ export const AiAnalysis = memo(function AiAnalysis({ state, owner, active, broke
         </section>
         {notice && <p className={styles.status} role="status" aria-live="polite">{notice}</p>}
         <Usage status={status} dual={dual} news={news} busy={busy} refresh={refresh}/>
+        {!masked&&<StrategyMemory memory={memory}/>}
       </div>
       {(dual||current) && <div className={styles.output}>
         {dual && <DayPlanCard desk={desk} masked={masked} fingerprint={fingerprint} risk={risk} previewId={preview?.id}/>}
@@ -451,13 +459,14 @@ export const AiAnalysis = memo(function AiAnalysis({ state, owner, active, broke
             <summary><span>{reports.length>1?report.model:time(report.createdAt)}</span><span>{money(report.cost)}</span></summary>
             <p className={styles.note}>{report.model} · 输入 {report.inputTokens} / 输出 {report.outputTokens} token{report.searches?' · 检索 '+report.searches+' 次':''}</p>
           </details>
+          {report.memoryUsed&&!masked&&<p className={styles.note}>本次手动分析已参考本机决策统计。</p>}
           {stale && <p className="notice">{superseded?'已有更新的 AI 复核，此报告仅供回看。':'报告已过期或持仓参数有变化，请重新分析。'}</p>}
           {!masked && stale && report.intraday && <details className={styles.fold}><summary>历史盘中信号</summary><MinuteEvidence data={report.intraday}/></details>}
           {masked?<div className="card empty"><p>报告包含持仓金额，已随隐私模式隐藏。</p></div>
             :<ReportBody report={report} stale={!!stale} legacy={legacy}/>}
         </>}
         {reports.length>0 && !preview && <div className={styles.history}>
-          {confirmClear?<><p className={styles.note}>仅删除本机报告，保留费用记录。</p>
+          {confirmClear?<><p className={styles.note}>删除本机报告和当前账户的决策摘要，保留费用记录。</p>
             <Button kind="secondary" onClick={()=>{void clearHistory().catch(e=>setError(errorMessage(e)));}}>确认清除</Button>
             <button className="text-button" onClick={()=>setConfirmClear(false)}>取消</button></>
           :<><small>本机保留最近 30 份</small><button className="text-button" onClick={()=>setConfirmClear(true)}>清除本机报告</button></>}

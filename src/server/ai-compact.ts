@@ -90,5 +90,5 @@ export function compactInput(raw: Fields): string {
     trading = data;
   }
   return JSON.stringify({ asOf, focus, risk, snapshot, plan, trading, ...marketData(metrics),
-    news: events(news, evidenceSources), evidenceSources, limitations, research });
+    news: events(news, evidenceSources), evidenceSources, limitations, research, decisionHistory:raw.decisionHistory });
 }

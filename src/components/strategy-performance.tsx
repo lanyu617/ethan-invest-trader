@@ -2,8 +2,9 @@
 
 import { legs, type Leg } from '../ai/intraday-paper';
 import { labKeys, labNames, labRules, labStats, seed, type LabKey } from '../ai/strategy-lab';
-import type { ReviewSort } from '../ai/history-review';
-import { HistoryComparison } from './history-comparison';
+import { HistoryComparison, type ReviewSort } from './history-comparison';
+import { commonLab } from '../ai/strategy-review';
+import { LiveComparison, ReviewContext, Trials, type ReviewScope } from './strategy-review';
 import { loadHistory, sourceReasons, supportsResearch, type HistoryResult } from './research-history';
 import { minuteSlot } from '../ai/derivative-clock';
 import { newYorkDay } from '../ai/market-clock.mjs';
@@ -497,17 +498,21 @@ function ShortStrategies({data,initial}:{data:Performance['short'];initial:numbe
 function StrategyLab({history,forward,setForward}:{
   history?:Performance['points'];forward:boolean;setForward:(value:boolean)=>void;
 }) {
-  const all=(history??[]).flatMap(p=>p.lab?[p.lab]:[]);
+  const all=useMemo(()=>(history??[]).flatMap(p=>p.lab?.day===p.day?[p.lab]:[]),[history]);
+  const common=useMemo(()=>commonLab(all),[all]);
+  const [sinceLaunch,toggleLaunch]=useState(false);
+  const synchronized=forward && !sinceLaunch?common:null;
   const start=all.findIndex(p=>p.equity.recovery!=null);
   const snapshot=useContext(Snapshot);
-  const [manual,setManual]=useState(false);
+  const [manual,setManual]=useState<boolean|readonly string[]>(false);
   const [attempt,retry]=useState(0);
   const [length,range]=useState(126);
   const [preferred,select]=useState<LabKey>('trend');
   const [comparison,compare]=useState<LabKey>('passive');
   const [historySort,sortHistory]=useState<ReviewSort>('gain');
   const rival=comparison===preferred?(preferred==='passive'?'trend':'passive'):comparison;
-  const choice=forward && preferred==='recovery' && start<0?'volatility':preferred;
+  const available=synchronized?.active??labKeys.filter(k=>!forward || k!=='recovery' || start>=0);
+  const choice=available.includes(preferred)?preferred:available[0];
   const [sort,sortBy]=useState<'gain'|'drawdown'|'trades'>('gain');
   // The identity also changes on A → B → A, so a late result cannot reappear.
   const request=useMemo(()=>({forward,length,manual,attempt}),[forward,length,manual,attempt]);
@@ -530,18 +535,17 @@ function StrategyLab({history,forward,setForward}:{
     });
     return ()=>controller.abort();
   },[request]);
-  const available=labKeys.filter(k=>!forward || k!=='recovery' || start>=0);
-  const points=forward?all:[];
-  const stats=labStats(points);
+  const points=forward?synchronized?.series??(sinceLaunch?all:[]):[];
+  const stats=synchronized?.stats??labStats(points);
   const selected=stats[choice];
-  const series=forward && choice==='recovery' && start>0?points.slice(start):points;
+  const series=forward && sinceLaunch && choice==='recovery' && start>0?points.slice(start):points;
   const last=series.at(-1);
-  const initial=points[0]?.initial??seed;
-  const baseline=forward && choice==='recovery' && start>0?all[start-1].equity.passive:initial;
+  const initial=synchronized?.base[choice]??points[0]?.initial??seed;
+  const baseline=synchronized?.base.passive??(forward && choice==='recovery' && start>0?all[start-1].equity.passive:initial);
   const benchmark=last?rates(last.equity.passive,baseline):0;
   const delta=selected.gain-benchmark;
   const ordered=available.slice().sort((a,b)=>sort==='trades'?stats[a].trades-stats[b].trades:stats[b][sort]-stats[a][sort]);
-  const trades=points.filter(p=>p.delta[choice]).reverse();
+  const trades=points.slice(synchronized?1:0).filter(p=>p.delta[choice]).reverse();
   const gaps=points.filter(p=>p.incomplete).length;
   return <section aria-label="策略实验室" className={css.lab}>
     {snapshot?<p className={css.meta}>从嘉信持仓起点开始跟踪。历史回测可在 $10,000 模拟盘查看。</p>:<div className={css.mode}>
@@ -561,6 +565,8 @@ function StrategyLab({history,forward,setForward}:{
           Lab 研究快照 · 已按拆股调整 · 截至 {result.snapshot.asOfTradingDay}（美东）
           <br/>模型 v{result.snapshot.modelVersion} · 修订 {result.snapshot.revision}
         </p>:result.kind==='unauthorized'?<p className="notice" role="alert">无法验证登录身份，请重新登录后再试。</p>:
+        result.kind==='unaligned'?<p className="notice" role="alert">嘉信日线无法覆盖研究快照的全部日期及预热期。
+          <button type="button" className="text-button" onClick={()=>setManual(true)}>改用最新日线区间</button></p>:
         <p className={css.meta} role="status">{sourceReasons[result.reason]}{result.kind==='daily'?'当前使用原版嘉信日线回测。':'原版使用嘉信日线。'}</p>}
         <button type="button" className="text-button" onClick={()=>{setManual(false);retry(n=>n+1);}}>
           <Icon name="refresh" size={15}/>{research?'刷新':result.kind==='unauthorized'?'重试':supportsResearch(length)?'重试研究快照':'重新获取'}
@@ -573,7 +579,16 @@ function StrategyLab({history,forward,setForward}:{
       {result.kind==='failed' && <p className="notice" role="alert">无法读取连续的嘉信日线，暂时无法回测。</p>}
       {result.kind==='short' && <p className="notice" role="alert">扣除 50 日预热后仅有 {result.available} 个交易日，请选择较短窗口或全部可用日线。</p>}
     </>)}
-    {forward && history && !last && <section className={'card '+css.empty}>
+    {forward && !snapshot && history && <Trials points={history}/>}
+    {forward && all.length>0 && <div className={css.mode}>
+      <div className={css.picker} role="group" aria-label="跟踪统计期间">
+        <button type="button" aria-pressed={!sinceLaunch} onClick={()=>toggleLaunch(false)}>同期收盘</button>
+        <button type="button" aria-pressed={sinceLaunch} onClick={()=>toggleLaunch(true)}>各自启动至今</button>
+      </div>
+      {!sinceLaunch && <small className={css.meta}>从各组共同的首个连续完整收盘点起算，起点成交不计入。{!all.at(-1)?.closed?'盘中数据未加入排名。':''}</small>}
+    </div>}
+    {forward && history && !last && all.length>0 && <p className={css.meta}>需要至少两个连续、完整的共同收盘点。可切换到各自启动至今查看较早或盘中记录。</p>}
+    {forward && history && !last && !all.length && <section className={'card '+css.empty}>
       <Icon name="chart" size={32}/><h2>等待下一次盘中采样</h2>
       <p>跟踪从上线后首个有效交易时点开始。历史回测独立展示，不计入跟踪结果。</p>
       {!snapshot && <button className="text-button" onClick={()=>{setManual(false);setForward(false);}}>先看历史回测</button>}
@@ -581,12 +596,13 @@ function StrategyLab({history,forward,setForward}:{
     {!forward && (result?.kind==='research' || result?.kind==='daily') &&
       <HistoryComparison data={result} left={preferred} right={rival}
         onPair={(a,b)=>{select(a);compare(b);}} sort={historySort} onSort={sortHistory}
-        fallback={()=>setManual(true)}
+        fallback={()=>setManual(result.points.map(p=>p.day))}
         chart={<ReturnChart<LabKey> key={preferred+rival+length} series={[preferred,rival]}
           points={result.points} initial={seed} label="实验策略收益走势" title="收益走势"/>}/>}
     {forward && last && <>
       <div className={css.period}>{series[0].day} 至 {last.day} · {series.length} 个交易日 · TQQQ</div>
-      {forward && start>0 && <p className={css.meta}>分段回补自 {all[start].day} 起独立跟踪，排名按各自起点计算。选中它时，图中长持收益从同日起算。</p>}
+      {synchronized && (synchronized.skipped>0||available.length<labKeys.length) && <p className={css.meta}>已排除较早的 {synchronized.skipped} 个收盘记录。当前 {available.length} 组策略可比。</p>}
+      {sinceLaunch && start>0 && <p className={css.meta}>分段回补自 {all[start].day} 起独立跟踪，排名按各自起点计算。选中它时，图中长持收益从同日起算。</p>}
       {gaps>0 && <p role="alert" className="notice">{gaps} 天数据不完整，缺失的成交未补算。</p>}
       <div className={css.layout}>
         <div>
@@ -598,13 +614,14 @@ function StrategyLab({history,forward,setForward}:{
               <small>{choice==='passive'?'基准收益':Math.abs(delta)<.005?'与长持持平':(delta>=0?'领先长持 ':'落后长持 ')+Math.abs(delta).toFixed(2)+' 个百分点'}</small></div>
             <div className={css.stats}><span>最大回撤<b>{pct(selected.drawdown)}</b></span>
               <span>平均仓位<b>{pct(selected.exposure)}</b></span><span>模拟成交<b>{selected.trades} 笔</b></span></div>
-            <ReturnChart key={choice+length+String(forward)} series={choice==='passive'?['passive']:[choice,'passive']}
+            <ReturnChart key={choice+length+String(sinceLaunch)} series={choice==='passive'?['passive']:[choice,'passive']}
               points={series} initial={{...last.equity,[choice]:initial,passive:baseline}} label="实验策略收益走势" title="收益走势"/>
             <p className={css.rule}><strong>调仓规则</strong>　{labRules[choice]}</p>
           </section>
+          {synchronized&&!snapshot&&<LiveComparison common={synchronized} choice={choice}/>}
           <details className={'card '+css.method}>
             <summary>如何计算收益和回撤</summary>
-            <p>各组独立从 {dollars.format(initial)} 起步，按整股交易，买卖各扣成交额的 0.1%。只在目标档位变化时调仓，不融资，不计分红、现金利息或税费。</p>
+            <p>{synchronized?'所选策略的起始收盘权益为':'各组独立起点为'} {dollars.format(initial)}，按整股交易，买卖各扣成交额的 0.1%。只在目标档位变化时调仓，不融资，不计分红、现金利息或税费。</p>
             <p>信号只用上一交易日及更早的收盘价。首次盘中信号确认后，按下一完整分钟的开盘价模拟成交。盘中结果可能变化。</p>
             <p>最大回撤按每日净值相对先前高点的最大跌幅计算。平均仓位按每日持仓市值占净值的比例计算。历史模拟不能预测未来表现。</p>
           </details>
@@ -630,7 +647,7 @@ function StrategyLab({history,forward,setForward}:{
           </section>
           <section className="card">
             <div className={css.heading}><h2>{labels[choice]} · 最近成交</h2><small>美东日期</small></div>
-            {!trades.length && <p className={css.meta}>区间内没有模拟成交，未交易的资金保留为现金。</p>}
+            {!trades.length && <p className={css.meta}>区间内没有新的模拟成交，保留原有持仓和现金。</p>}
             {trades.slice(0,5).map(p=><div className={css.trade} key={p.day}>
               <small>{p.day}</small><span>{p.delta[choice]>0?'买入':'卖出'} {Math.abs(p.delta[choice])} 股</span>
               <b>{dollars.format(p.fill!)}</b>
@@ -662,7 +679,7 @@ function OriginSummary({origin:o,group}:{origin:PaperOrigin;group:Group}){
   </section>;
 }
 
-export function StrategyPerformance() {
+export function StrategyPerformance(scope:ReviewScope) {
   const [snapshot,change]=useState(false);
   const [group,setGroup]=useState<Group>('tqqq');
   return <section aria-label="策略表现" className={css.panel}>
@@ -680,9 +697,9 @@ export function StrategyPerformance() {
           }}>{name}</button>;
       })}
     </div>
-    <Snapshot.Provider value={snapshot}>
+    <ReviewContext.Provider value={scope}><Snapshot.Provider value={snapshot}>
       <Simulation key={String(snapshot)} group={group} setGroup={setGroup}/>
-    </Snapshot.Provider>
+    </Snapshot.Provider></ReviewContext.Provider>
   </section>;
 }
 

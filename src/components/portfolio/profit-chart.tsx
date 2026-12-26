@@ -5,6 +5,8 @@ import styles from './profit-chart.module.css';
 
 export interface CurvePoint { day: string; n: number | null; gapReason?: string }
 interface ChartProps { curve: CurvePoint[]; year?: string; metric: string; label?: string; compact?: boolean }
+const et = new Intl.DateTimeFormat('zh-CN',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const pointLabel = (day:string)=>day.includes('T')?et.format(Date.parse(day)):day;
 
 function GapNotice({curve}:{curve:CurvePoint[]}) {
   const ranges:{start:string;end:string;reason:string}[]=[];
@@ -18,10 +20,10 @@ function GapNotice({curve}:{curve:CurvePoint[]}) {
   }
   if(!count)return null;
   const text=({start,end,reason}:typeof ranges[number])=>
-    (start===end?start:start+' 至 '+end)+' · '+reason;
+    (start===end?pointLabel(start):pointLabel(start)+' 至 '+pointLabel(end))+' · '+reason;
   if(ranges.length===1)return <p className={styles.gaps}>估值缺口 · {text(ranges[0])}</p>;
   return <details className={styles.gaps}>
-    <summary>估值缺口 · 共 {count} 天，查看日期和原因</summary>
+    <summary>估值缺口 · 共 {count} {curve[0].day.includes('T')?'分钟':'天'}，查看时间和原因</summary>
     {ranges.map(range=><div key={range.start}>{text(range)}</div>)}
   </details>;
 }
@@ -67,11 +69,13 @@ function chartLayout(curve: CurvePoint[], width: number, height: number, rate: b
   const x = (time: number) => duration ? left + (right - left) * (time - start) / duration : (left + right) / 2;
   const points = data.map(p => ({ ...p, x: x(p.time), y: y(p.n) }));
   const dates = [];
-  const intervals = Math.min(Math.round(duration / dayMs), Math.max(1, Math.floor((right - left) / 65)));
+  const minutes=data[0].day.includes('T');
+  const stepMs=minutes?60000:dayMs;
+  const intervals = Math.min(Math.round(duration / stepMs), Math.max(1, Math.floor((right - left) / 65)));
   for (let i = 0; i <= intervals; i++) {
-    const time = start + Math.round(duration / dayMs * i / (intervals || 1)) * dayMs;
+    const time = start + Math.round(duration / stepMs * i / (intervals || 1)) * stepMs;
     const date = new Date(time).toISOString();
-    const label = duration > 365 * dayMs ? date.slice(0, 7) : date.slice(5, 10).replace('-', '/');
+    const label = minutes?et.format(time):duration > 365 * dayMs ? date.slice(0, 7) : date.slice(5, 10).replace('-', '/');
     dates.push({ x: x(time), label });
   }
 
@@ -138,7 +142,7 @@ export function ProfitChart({ curve, year, metric, label, compact }: ChartProps)
   }
   return <><div ref={host} className={compact ? styles.compact : styles.frame} role="slider" tabIndex={0}
     aria-label={name} aria-valuemin={1} aria-valuemax={points.length} aria-valuenow={index < 0 ? points.length : index + 1}
-    aria-valuetext={(active ?? last).day + ' ' + value} onKeyDown={navigate} onBlur={() => setSelected(null)}
+    aria-valuetext={pointLabel((active ?? last).day) + ' ' + value} onKeyDown={navigate} onBlur={() => setSelected(null)}
     onPointerDown={inspect} onPointerMove={inspect} onPointerCancel={() => setSelected(null)}
     onPointerLeave={event => { if (event.pointerType !== 'touch') setSelected(null); }}>
     <svg className={`profit-chart ${styles.plot}`} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={name}>
@@ -166,7 +170,7 @@ export function ProfitChart({ curve, year, metric, label, compact }: ChartProps)
       </g>}
     </svg>
     {active && <div className={styles.tooltip} style={active.x < right / 2 ? { right: width - right + 6 } : { left: 4 }}>
-      <span>{active.day}</span><strong>{value}</strong>
+      <span>{pointLabel(active.day)}</span><strong>{value}</strong>
     </div>}
   </div><GapNotice curve={curve}/></>;
 }

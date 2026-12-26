@@ -7,6 +7,24 @@ export type Receipt = {
   eligible:boolean; fillPrice?:number;
 };
 export type OrderFeed={day:string; items:Receipt[]; complete:boolean; at:number};
+// Reduce the existing 180-day snapshot to the same redacted TQQQ receipts
+// used by today's view. A truncated/corrupt list cannot prove uniqueness.
+export function receiptHistory(rows:Record<string,unknown>[],at:number):OrderFeed[]{
+  const groups=new Map<string,Record<string,unknown>[]>();
+  let complete=rows.length<5000;
+  for(const row of rows){
+    const stamp=Date.parse(String(row.enteredTime));
+    if(!Number.isFinite(stamp)||stamp>at){complete=false;continue;}
+    const day=newYorkDay(stamp);
+    const group=groups.get(day)??[];
+    group.push(row);
+    groups.set(day,group);
+  }
+  return [...groups.values()].map(group=>{
+    const feed=dayReceipts(group,Date.parse(String(group[0].enteredTime)));
+    return {...feed,at,complete:complete&&feed.complete};
+  }).filter(f=>f.items.length).sort((a,b)=>b.day.localeCompare(a.day));
+}
 type Raw=Record<string,unknown>;
 const active=new Set(['WORKING','QUEUED','ACCEPTED','PENDING_ACTIVATION','AWAITING_CONDITION','PARTIALLY_FILLED']);
 

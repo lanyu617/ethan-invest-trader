@@ -1,3 +1,4 @@
+import { usePageState } from '../../hooks/use-page-state';
 import { useEffect, useMemo, useState } from 'react';
 import { matchReceipt, type OrderFeed } from '../../ai/broker-orders';
 import type { DayPlan } from '../../ai/day-plan';
@@ -41,7 +42,7 @@ function ExecutionReview({plan,feed}:{plan:DayPlan;feed?:OrderFeed}){
 export function ReviewPanel({entries,stats,today,plan,orderFeed}:{
   entries:Entry[];stats:Stats;today:string;plan?:DayPlan;orderFeed?:OrderFeed;
 }){
-  const [week,select]=useState('');
+  const [week,select]=usePageState('review-panels.week','');
   const monday=periodKey(today,'week').slice(0,10);
   const {points,sales}=stats;
   const report=weeklyReport(entries,sales,points,week||today);
@@ -78,7 +79,7 @@ export function ReviewPanel({entries,stats,today,plan,orderFeed}:{
       </div>
       <p>按每笔卖出统计，包含部分卖出。持有天数按买入股数加权后逐笔取平均。平均盈亏比为盈利笔均值除以亏损笔平均绝对值，样本不足留空。</p>
     </details>
-    {plan && plan.orders.length>0 && <ExecutionReview plan={plan} feed={orderFeed}/>}
+    {plan && plan.day>=report.start && plan.day<=report.end && plan.orders.length>0 && <ExecutionReview plan={plan} feed={orderFeed}/>}
   </section>;
 }
 
@@ -107,8 +108,8 @@ function Comparison({points}:{points:Stats['points']}){
 }
 
 export function RiskPanel({stats,managed}:{stats:Stats;managed?:boolean}){
-  const [shock,move]=useState(-5);
-  const [cashCurve,setCashCurve]=useState(false);
+  const [shock,move]=usePageState('review-panels.shock',-5);
+  const [cashCurve,setCashCurve]=usePageState('review-panels.cash',false);
   const [compare,show]=useState(false);
   const {b,points}=stats;
   const {risk,usage,from,continuous}=useMemo(()=>portfolioRisk(points),[points]);

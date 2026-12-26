@@ -34,6 +34,25 @@ export function SchwabPanel({ connection, masked }: { connection: ReturnType<typ
       <InfoRow label="现金余额">{usd(account.cash)}</InfoRow>
       <InfoRow label="可交易现金">{usd(account.available)}</InfoRow>
       {account.buyingPower !== null && <InfoRow label="购买力">{usd(account.buyingPower)}</InfoRow>}
+      {account.lastBalancedAt && <p>最近对平 · 北京 {beijingTime(account.lastBalancedAt)}</p>}
+      {connection.stream.activity && <p role="status">{connection.stream.activity.label} · {
+        !snapshot || snapshot.at<connection.stream.activity.at || view.warning ? '等待新快照核对' :
+          account.mismatch?'已同步，差异待核对':'已同步，现金和持仓已对平'}</p>}
+      {account.mismatch && <div role="alert">
+        <strong>{account.mismatch}</strong>
+        {masked?<p>已隐藏对账差异。</p>:!!account.reconciliation?.length && <>
+          <p>差额按嘉信减去流水计算。股数比较多仓，空仓另列。</p>
+          {account.reconciliation.map((d,i)=>{
+            const format=(n:number|null)=>d.symbol?count(n)+' 股':usd(n);
+            return <article key={i}>
+              <div className={styles.line}><strong>{d.symbol||'现金'}</strong>
+                <strong>差额 {d.delta!==null&&d.delta>0?'+':''}{format(d.delta)}</strong></div>
+              <small>流水 {format(d.recorded)} · 嘉信 {format(d.broker)}{d.short?' · 空仓 '+format(d.short):''}</small>
+            </article>;
+          })}
+        </>}
+        <p>收益统计和交易试算已暂停。请核对最近成交、出入金或拆股，再点「立即同步」。</p>
+      </div>}
       <AccountMonitor account={account} masked={masked}/>
       <details open>
         <summary>当前持仓 · {account.positions.length}</summary>

@@ -4,7 +4,8 @@ import { decodeState, freshState, type AppState } from '../core';
 import type { Market } from '../portfolio';
 import { retireLegacyPlan } from './use-day-plan';
 import { api, ApiError } from '../lib/client-api';
-import { historyDue, loadMarketPages, type MarketPage } from '../lib/market-pages';
+import { historyDue, loadMarketPages, marketPageSize, marketScope, mergeHistory, repairSymbols, type MarketPage, type SavedMarket } from '../lib/market-pages';
+import type { SchwabView } from '../server/schwab';
 
 export interface Session { username: string; expiresAt: number }
 interface Saved { brokerOnly?: boolean; state: AppState | null; version: number }
@@ -24,37 +25,87 @@ export function useWorkspace() {
   const snapshot = useRef({ state, version: 0, user });
   const generation = useRef(0);
   const busy = useRef(false);
-  const marketRef = useRef<Market | null>(null);
+  const marketRef = useRef<SavedMarket | null>(null);
   const pendingMarket=useRef<number|null>(null);
+  const activeAccount=useRef<{scope?:string;held:string}|null>(null);
+  const reload=useRef(false);
+  const retries=useRef({symbols:[] as string[],attempts:0,due:Infinity});
   const lastHistory=useRef(0);
   const channel = useRef<BroadcastChannel | null>(null);
 
   const lock = useCallback((text = '') => {
     generation.current++;
+    activeAccount.current=null;reload.current=false;
+    retries.current={symbols:[],attempts:0,due:Infinity};
     const empty = freshState(); snapshot.current = { state: empty, version: 0, user: null };
     marketRef.current = null; setMarketData(null); setMarketError(''); setState(empty); setUser(null); setMessage(text); setLoading(false); setLegacyAvailable(false);
   }, []);
-  const refreshMarket = useCallback(async () => {
+  const fetchHistory = useCallback(async function read(repair?:string[]) {
     const current = generation.current;
-    if(pendingMarket.current===current) return;
+    if(pendingMarket.current===current) {
+      if(!repair)reload.current=true;
+      return;
+    }
     pendingMarket.current=current;
-    lastHistory.current=Date.now();
+    if(!repair)lastHistory.current=Date.now();
     setRefreshing(true);
+    function schedule(symbols:string[],failed=false){
+      const attempts=failed||repair?retries.current.attempts+1:0;
+      const delay=Math.min(15,2**Math.min(attempts,4));
+      retries.current={symbols,attempts,due:failed||symbols.length?Date.now()+delay*60000:Infinity};
+    }
     try {
-      const result=await loadMarketPages(offset=>api<MarketPage>(offset?'market?offset='+offset:'market'),
+      const result=await loadMarketPages(offset=>repair?api<MarketPage>('market','POST',{symbols:repair}):
+        api<MarketPage>(offset?'market?offset='+offset:'market'),
         ()=>current===generation.current && !!snapshot.current.user);
       if(!result || current!==generation.current || !snapshot.current.user) return;
-      marketRef.current=result.market;
-      setMarketData(result.market);
-      setMarketError(result.missing?'部分证券的报价或日线缺失，收益记录可能不完整。':'');
+      if(activeAccount.current && result.scope!==activeAccount.current.scope){
+        schedule([],true);
+        setMarketError('等待账户与行情同步。');
+        return;
+      }
+      if(repair && (!result.scope || result.scope!==marketRef.current?.scope)){
+        reload.current=true;
+        return;
+      }
+      const market=mergeHistory(marketRef.current,result,repair);
+      const remain=repair?retries.current.symbols.filter(s=>!repair.includes(s)):[];
+      const gaps=result.scope?repairSymbols(market,[...remain,...result.gaps],Date.now()):result.gaps;
+      marketRef.current={market,scope:result.scope};
+      setMarketData(market);
+      schedule(gaps);
+      setMarketError(gaps.length?'部分证券的报价或日线缺失，正在按标的自动补取。':'');
     } catch (error) {
       if (current !== generation.current) return;
       if (error instanceof ApiError && error.status === 401) lock(error.message);
-      else setMarketError('历史行情暂不可用，请稍后刷新。');
+      else {
+        if(repair && error instanceof ApiError && error.status===409)reload.current=true;
+        const pending=retries.current.symbols;
+        schedule(repair?[...pending.slice(repair.length),...repair]:[],true);
+        setMarketError('历史行情暂不可用，稍后自动重试。');
+      }
     } finally {
-      if(pendingMarket.current===current) { pendingMarket.current=null; setRefreshing(false); }
+      if(pendingMarket.current===current) {
+        pendingMarket.current=null; setRefreshing(false);
+        if(reload.current && generation.current===current){
+          reload.current=false;void read();
+        }
+      }
     }
   }, [lock]);
+  const refreshMarket=useCallback(()=>fetchHistory(),[fetchHistory]);
+  const observeAccount=useCallback((view:SchwabView)=>{
+    const scope=marketScope(view);
+    const held=[...new Set(view.snapshot?.accounts.flatMap(a=>a.positions.map(p=>p.symbol)))].sort().join(',');
+    const prior=activeAccount.current;
+    activeAccount.current={scope,held};
+    const changed=prior ? scope!==prior.scope : !!marketRef.current && marketRef.current.scope!==scope;
+    if(changed){
+      marketRef.current=null;setMarketData(null);setMarketError('');
+      retries.current={symbols:[],attempts:0,due:Infinity};
+    }
+    if(scope && (changed || (prior && held!==prior.held)))void fetchHistory();
+  },[fetchHistory]);
   const load = useCallback(async () => {
     const current = ++generation.current;
     try {
@@ -82,7 +133,10 @@ export function useWorkspace() {
   useEffect(()=>{
     if(!user || !brokerOnly) return;
     const check=()=>{
-      if(!document.hidden && navigator.onLine && historyDue(marketRef.current,lastHistory.current,Date.now())) void refreshMarket();
+      if(document.hidden || !navigator.onLine || pendingMarket.current!==null)return;
+      const now=Date.now(),{symbols,due}=retries.current;
+      if(historyDue(marketRef.current?.market??null,lastHistory.current,now,!!symbols.length))void fetchHistory();
+      else if(now>=due)void fetchHistory(symbols.length?symbols.slice(0,marketPageSize):undefined);
     };
     const timer=setInterval(check,60000);
     window.addEventListener('online',check);
@@ -92,7 +146,7 @@ export function useWorkspace() {
       window.removeEventListener('online',check);
       document.removeEventListener('visibilitychange',check);
     };
-  },[user,brokerOnly,refreshMarket]);
+  },[user,brokerOnly,fetchHistory]);
   useEffect(() => {
     const authChannel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('ethan-auth'); channel.current = authChannel;
     if (authChannel) authChannel.onmessage = event => { if (event.data === 'logout') lock('已退出登录。'); };
@@ -118,7 +172,7 @@ export function useWorkspace() {
     try {
       const next = typeof update === 'function' ? structuredClone(snapshot.current.state) : structuredClone(update);
       if (typeof update === 'function') update(next);
-      if (!brokerOnly && marketRef.current) { const q=marketRef.current; const refreshed=new Set(['TQQQ',...Object.keys(q.assets??{})]); next.ledgerSplits=[...(next.ledgerSplits??[]).filter(s=>!refreshed.has(s.symbol??'TQQQ')),...q.splits,...Object.entries(q.assets??{}).flatMap(([symbol,m])=>m.splits.map(s=>({...s,symbol})))]; }
+      if (!brokerOnly && marketRef.current) { const q=marketRef.current.market; const refreshed=new Set(['TQQQ',...Object.keys(q.assets??{})]); next.ledgerSplits=[...(next.ledgerSplits??[]).filter(s=>!refreshed.has(s.symbol??'TQQQ')),...q.splits,...Object.entries(q.assets??{}).flatMap(([symbol,m])=>m.splits.map(s=>({...s,symbol})))]; }
       const valid = decodeState(JSON.stringify(next));
       const saved = await api<Saved>('state', 'PUT', { state: valid, version: snapshot.current.version });
       if (current !== generation.current) throw new Error('会话已改变，请重新登录。');
@@ -141,6 +195,6 @@ export function useWorkspace() {
     }
     return root;
   }, [state.valuationMarks, state.ledgerSplits, marketData]);
-  return { user, state, brokerOnly, loading, message, saving, market, automaticMarket:marketData, marketError, refreshing, legacyAvailable, login, logout, load, save, refreshMarket };
+  return { user, state, brokerOnly, loading, message, saving, market, automaticMarket:marketData, marketError, refreshing, legacyAvailable, login, logout, load, save, refreshMarket, observeAccount };
 }
 export type WorkspaceModel = ReturnType<typeof useWorkspace>;
