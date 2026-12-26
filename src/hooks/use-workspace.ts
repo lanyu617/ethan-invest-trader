@@ -4,6 +4,7 @@ import { decodeState, freshState, type AppState } from '../core';
 import type { Market } from '../portfolio';
 import { retireLegacyPlan } from './use-day-plan';
 import { api, ApiError } from '../lib/client-api';
+import { historyDue, loadMarketPages, type MarketPage } from '../lib/market-pages';
 
 export interface Session { username: string; expiresAt: number }
 interface Saved { brokerOnly?: boolean; state: AppState | null; version: number }
@@ -24,6 +25,8 @@ export function useWorkspace() {
   const generation = useRef(0);
   const busy = useRef(false);
   const marketRef = useRef<Market | null>(null);
+  const pendingMarket=useRef<number|null>(null);
+  const lastHistory=useRef(0);
   const channel = useRef<BroadcastChannel | null>(null);
 
   const lock = useCallback((text = '') => {
@@ -32,16 +35,25 @@ export function useWorkspace() {
     marketRef.current = null; setMarketData(null); setMarketError(''); setState(empty); setUser(null); setMessage(text); setLoading(false); setLegacyAvailable(false);
   }, []);
   const refreshMarket = useCallback(async () => {
-    const current = generation.current; setRefreshing(true);
+    const current = generation.current;
+    if(pendingMarket.current===current) return;
+    pendingMarket.current=current;
+    lastHistory.current=Date.now();
+    setRefreshing(true);
     try {
-      const result = await api<Market>('market');
-      if (current !== generation.current || !snapshot.current.user) return;
-      marketRef.current = result; setMarketData(result); setMarketError('');
+      const result=await loadMarketPages(offset=>api<MarketPage>(offset?'market?offset='+offset:'market'),
+        ()=>current===generation.current && !!snapshot.current.user);
+      if(!result || current!==generation.current || !snapshot.current.user) return;
+      marketRef.current=result.market;
+      setMarketData(result.market);
+      setMarketError(result.missing?'部分证券的报价或日线缺失，收益记录可能不完整。':'');
     } catch (error) {
       if (current !== generation.current) return;
       if (error instanceof ApiError && error.status === 401) lock(error.message);
       else setMarketError('历史行情暂不可用，请稍后刷新。');
-    } finally { if (current === generation.current) setRefreshing(false); }
+    } finally {
+      if(pendingMarket.current===current) { pendingMarket.current=null; setRefreshing(false); }
+    }
   }, [lock]);
   const load = useCallback(async () => {
     const current = ++generation.current;
@@ -67,6 +79,20 @@ export function useWorkspace() {
     } finally { if (current === generation.current) setLoading(false); }
   }, [lock, refreshMarket]);
   useEffect(() => { void load(); return () => { generation.current++; }; }, [load]);
+  useEffect(()=>{
+    if(!user || !brokerOnly) return;
+    const check=()=>{
+      if(!document.hidden && navigator.onLine && historyDue(marketRef.current,lastHistory.current,Date.now())) void refreshMarket();
+    };
+    const timer=setInterval(check,60000);
+    window.addEventListener('online',check);
+    document.addEventListener('visibilitychange',check);
+    return ()=>{
+      clearInterval(timer);
+      window.removeEventListener('online',check);
+      document.removeEventListener('visibilitychange',check);
+    };
+  },[user,brokerOnly,refreshMarket]);
   useEffect(() => {
     const authChannel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('ethan-auth'); channel.current = authChannel;
     if (authChannel) authChannel.onmessage = event => { if (event.data === 'logout') lock('已退出登录。'); };

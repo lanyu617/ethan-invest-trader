@@ -1,6 +1,7 @@
 import { login, logout, session } from '../../server/auth.mjs';
 import { store } from '../../server/store.mjs';
-import { brokerMarket } from './broker-market';
+import { brokerMarket, type Source } from './broker-market';
+import { currentSymbols, marketPageSize } from '../lib/market-pages';
 import type { Market } from '../portfolio';
 import { HttpError } from '../../server/config.mjs';
 import { decodeState, freshState, type AppState } from '../core';
@@ -42,21 +43,38 @@ export const stateEndpoint = endpoint(async (request, headers) => {
   }
   headers.set('Allow', 'GET, PUT'); throw new HttpError(405, '不支持此操作。');
 });
-export const marketEndpoint = endpoint(async (request) => {
+export async function marketPage({market,broker,historical}:Source,offset:number,local:Entry[]=[]) {
+  const accounts=broker?.snapshot?.accounts??[];
+  const items=broker?accounts.flatMap(a=>a.history?.entries??[]):local;
+  const active=new Set(currentSymbols(accounts.flatMap(a=>a.positions.map(p=>p.symbol))));
+  const traded=items.filter(e=>!isCash(e.kind)&&e.kind!=='income').map(symbolOf).filter(validSymbol);
+  const all=[...new Set([...active,...traded])];
+  const symbols=all.slice(offset,offset+marketPageSize);
+  const results=await Promise.allSettled(symbols.map(symbol=>
+    historical && !active.has(symbol)?historical(symbol):market({symbol})));
+  const assets:Record<string,Market>={},missing:string[]=[];
+  results.forEach((result,i)=>{
+    const symbol=symbols[i];
+    if(result.status==='rejected') {missing.push(symbol);return;}
+    // Only closes are needed on the phone. Keep full OHLCV server-side.
+    const {bars,...compact}=result.value;
+    void bars;
+    assets[symbol]=compact;
+    if(broker && !compact.marks.length) missing.push(symbol);
+  });
+  const next=offset+marketPageSize<all.length?offset+marketPageSize:undefined;
+  if(!offset && !next && results.every(r=>r.status==='rejected')) throw new HttpError(503,'行情暂不可用，请稍后刷新。');
+  const root=assets.TQQQ??{price:0,at:'',source:'TQQQ 行情暂不可用',marks:[],splits:[]};
+  delete assets.TQQQ;
+  return {...(!offset?root:{}),assets,next,snapshotAt:broker?.snapshot?.at,missing};
+}
+
+export const marketEndpoint = endpoint(async request => {
   await session(cookieRequest(request));
-  if (request.method !== 'GET') throw new HttpError(405, '不支持此操作。');
-  const { market, broker } = await brokerMarket();
-  const items: Entry[] = broker ? broker.snapshot?.accounts.flatMap(a => a.history?.entries ?? []) ?? [] :
-    (await store('state_get'))?.state?.ledger ?? [];
-  const held = broker?.snapshot?.accounts.flatMap(a => a.positions.map(p => p.symbol)) ?? [];
-  const symbols=[...new Set(['QQQ','SPY',...held,...items.filter(e=>!isCash(e.kind)&&e.kind!=='income').map(symbolOf)])].filter(s=>s!=='TQQQ'&&validSymbol(s));
-  if(symbols.length>20)throw new HttpError(400,'最多支持 20 只证券的行情。');
-  const results=await Promise.allSettled(['TQQQ',...symbols].map(symbol=>market({symbol})));
-  const root=results[0].status==='fulfilled'?results[0].value:{price:0,at:'',source:'TQQQ 行情暂不可用',marks:[],splits:[]};
-  const assets: Record<string, Market> = {};
-  results.slice(1).forEach((result,i)=>{if(result.status==='fulfilled')assets[symbols[i]]=result.value;});
-  if(results.every(r=>r.status==='rejected'))throw new HttpError(503,'行情暂不可用，请稍后刷新。');
-  // OHLCV is for server-side research; don't send years of extra bars to phones.
-  const compact=(q:Awaited<ReturnType<typeof market>>)=>{const {bars,...rest}=q;void bars;return rest;};
-  return {...compact(root),assets:Object.fromEntries(Object.entries(assets).map(([s,q])=>[s,compact(q)]))};
+  if(request.method!=='GET') throw new HttpError(405,'不支持此操作。');
+  const offset=Number(new URL(request.url).searchParams.get('offset')??0);
+  if(!Number.isSafeInteger(offset) || offset<0 || offset%marketPageSize) throw new HttpError(400,'行情分页无效。');
+  const source=await brokerMarket(offset);
+  const ledger=source.broker?[]:(await store('state_get'))?.state?.ledger??[];
+  return marketPage(source,offset,ledger);
 });

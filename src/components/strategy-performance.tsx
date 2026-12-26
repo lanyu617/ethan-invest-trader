@@ -9,6 +9,7 @@ import { accounts, type PaperAccount, type PaperDetail, type PaperOrder, type Pa
 import { derivativeKeys, type DerivativeKey, type DerivativePerformance, type DerivativeState, type DerivativeTick } from '../ai/derivative-types';
 import { api } from '../lib/client-api';
 import { Icon } from './ui';
+import { CheckStatus, ReviewImpact, StrategyBoard } from './strategy-insights';
 import css from './strategy-performance.module.css';
 
 const Snapshot=createContext(false);
@@ -613,7 +614,7 @@ function StrategyLab({history,refresh}:{history:Performance['points'];refresh:nu
   </section>;
 }
 
-type Group='tqqq'|'derivatives'|'common'|'lab'|'short';
+type Group='tqqq'|'derivatives'|'common'|'lab'|'short'|'board';
 type Pending={pending:true;minute?:MinuteStatus|null};
 
 function OriginSummary({origin:o,group}:{origin:PaperOrigin;group:Group}){
@@ -626,22 +627,11 @@ function OriginSummary({origin:o,group}:{origin:PaperOrigin;group:Group}){
       <span>现金 <b>{dollars.format(o.cash)}</b></span>
       {holdings.map(p=><span key={p.symbol}>{p.symbol} <b>{p.shares} 股</b> × {dollars.format(p.price)}</span>)}
     </div>
-    <p className={css.meta}>仅在起点导入一次，之后各组独立模拟，不跟随实盘变动。{cashOnly
+    <p className={css.meta}>仅在起点导入一次，之后各组独立模拟，不跟随实盘变动。{group==='board'||group==='common'
+      ?'各组使用同一组起始持仓与现金。':cashOnly
       ?'原持仓按市价计入净值，仅用现金开仓。资金不足时跳过交易。'
       :'TQQQ 策略使用原有持仓和现金，其他股票保留并按市价估值。'}</p>
   </section>;
-}
-
-function CheckStatus({minute}:{minute?:MinuteStatus|null}){
-  if(!minute) return null;
-  const late=!!minute.at && !!minuteSlot(Date.now()) && Date.now()-Date.parse(minute.at)>180000;
-  const note=!minute.enabled?'分钟检查未启用':late?'检查已延迟':minute.status==='failed'?'本次检查失败':
-    minute.status==='partial'?'部分数据不全':'';
-  return <p className={note?css.warning:css.meta} aria-label="模拟检查状态">
-    {minute.enabled && '交易时段每分钟检查'}
-    {minute.at && ' · 最近 '+shortDate(newYorkDay(Date.parse(minute.at)))+' '+time(minute.at)+' 美东'}
-    {note && (minute.enabled?' · ':'')+note}
-  </p>;
 }
 
 export function StrategyPerformance() {
@@ -709,7 +699,7 @@ function Simulation({group,setGroup}:{group:Group;setGroup:(group:Group)=>void})
     </div>
     {error && <p className="notice" role="alert">暂时无法更新策略表现。</p>}
     {!result && busy && <p role="status">正在读取模拟记录…</p>}
-    <CheckStatus minute={result?.minute}/>
+    {result && <CheckStatus minute={result.minute} data={data}/>}
     {pending && <section className={'card '+css.empty}>
       <h2>等待嘉信持仓快照</h2>
       <p>常规交易时段内，账户同步、流水对账和持仓报价齐全后自动建立。请确认嘉信授权仍有效。</p>
@@ -721,7 +711,9 @@ function Simulation({group,setGroup}:{group:Group;setGroup:(group:Group)=>void})
       <button type="button" aria-pressed={group==='derivatives'} onClick={()=>setGroup('derivatives')} aria-label="纳指期权与期货">期权期货</button>
       <button type="button" aria-pressed={group==='short'} onClick={()=>setGroup('short')}>短线</button>
       <button type="button" aria-pressed={group==='common'} onClick={()=>setGroup('common')}>同期对比</button>
+      <button type="button" aria-pressed={group==='board'} onClick={()=>setGroup('board')}>排行榜</button>
     </div>}
+    {data && group==='board' && <StrategyBoard data={data}/>}
     {data && group==='short' && <ShortStrategies data={data.short} initial={data.initial}/>}
     {data && group==='lab' && <StrategyLab history={data.points} refresh={refresh}/>}
     {data && (group==='common'||group==='derivatives') && (!derivatives?<p role="alert" className="notice">暂时无法读取期权和期货账户，请刷新重试。</p>:
@@ -740,6 +732,7 @@ function Simulation({group,setGroup}:{group:Group;setGroup:(group:Group)=>void})
         </div>
         <div>
           <Attribution {...data}/>
+          <ReviewImpact data={data}/>
           <Assumptions {...data}/>
           {!!data.details.length && <DailyLog {...data}/>}
         </div>

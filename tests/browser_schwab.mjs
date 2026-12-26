@@ -57,6 +57,7 @@ export async function checkSchwab(page, base) {
   await page.locator('.broker-quotes summary').click();
   await page.locator('.broker-quotes').getByText(/63\.09/).waitFor();
   await page.locator('.broker-status').getByText(/已对账/).waitFor();
+  await page.evaluate(()=>window.scrollTo(0,0));
   await page.setViewportSize({ width:320, height:844 });
   await page.screenshot({path:'.local-data/test-evidence/ui/home320.png'});
   await page.setViewportSize({width:390,height:844});
@@ -66,12 +67,21 @@ export async function checkSchwab(page, base) {
     assert.equal(await page.locator(selector).first().evaluate(el=>getComputedStyle(el).backgroundImage),'none');
   }
   await page.screenshot({path:'.local-data/test-evidence/ui/home390.png'});
+  const brief=page.locator('[data-action="plan"]');
+  await brief.getByText(/存在期权敞口/).waitFor();
+  await page.locator('.account-summary').getByText('可用现金').waitFor();
+  await page.locator('.account-summary').getByText('持仓占比').waitFor();
   await page.setViewportSize({width:1250,height:880});
+  await page.evaluate(()=>window.scrollTo(0,0));
   await page.screenshot({path:'.local-data/test-evidence/ui/home1250.png'});
   await page.setViewportSize({width:320,height:844});
   await page.locator('.market-card').screenshot({path:'.local-data/test-evidence/schwab-live.png'});
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
     document.querySelector('.broker-quotes').getBoundingClientRect().width > 245));
+  await brief.click();
+  await page.waitForFunction(()=>document.activeElement?.id==='today-plan');
+  assert(await page.locator('#today-plan').isVisible());
+  await page.locator('[data-action="nav-decision"]').click();
   await page.setViewportSize({ width:390, height:844 });
   assert.equal(await page.locator('[data-action="manual-price"],[data-action="record-trade"],#backup-input').count(), 0);
   await page.locator('.bottom-nav [data-action="nav-holdings"]').click();

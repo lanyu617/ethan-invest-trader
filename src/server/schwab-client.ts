@@ -6,6 +6,7 @@ import { createHmac } from 'node:crypto';
 import { activityBook, activityTypes, reconcile, type BrokerHistory } from './schwab-history';
 import { earlyClose, marketTime, newYorkDay } from '../ai/market-clock.mjs';
 import { validSymbol } from '../portfolio';
+import { currentSymbols } from '../lib/market-pages';
 
 // All broker requests use a fixed origin. Only the OAuth token endpoint accepts POST.
 const base = 'https://api.schwabapi.com';
@@ -72,8 +73,7 @@ export function brokerClient(credentials: Credentials, request = fetch) {
     };
   }
 
-  async function quotes(access: string, held: string[]) {
-    const symbols = [...new Set(['TQQQ', 'QQQ', 'SPY', ...held.filter(validSymbol)])].slice(0, 50);
+  async function quoteBatch(access: string, symbols: string[]) {
     const query = new URLSearchParams({ symbols: symbols.join(','), fields: 'quote,regular,extended' });
     const response = await send(base + '/marketdata/v1/quotes?' + query, {
       method: 'GET', headers: { Authorization: 'Bearer ' + access },
@@ -92,6 +92,19 @@ export function brokerClient(credentials: Credentials, request = fetch) {
           (q.securityStatus===undefined || /^normal$/i.test(String(q.securityStatus))),
         bid: num(q.bidPrice), ask: num(q.askPrice), close: num(q.closePrice), volume: num(q.totalVolume),
       };
+    }
+    return prices;
+  }
+
+  async function quotes(access:string,held:string[],watch=true) {
+    const symbols=watch?currentSymbols(held):[...new Set(held.filter(validSymbol))];
+    if(symbols.length<=50) return symbols.length?quoteBatch(access,symbols):{};
+    const prices:Record<string,LivePrice>={};
+    // Preserve useful batches if a later page fails. Missing positions still
+    // prevent a plan instead of silently using the last known price.
+    for(let i=0;i<symbols.length;i+=50){
+      const page=await quoteBatch(access,symbols.slice(i,i+50)).catch(()=>null);
+      if(page) Object.assign(prices,page);
     }
     return prices;
   }

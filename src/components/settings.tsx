@@ -3,6 +3,7 @@ import type { WorkspaceModel } from '../hooks/use-workspace';
 import { beijingTime } from '../lib/format';
 import { Icon, InfoRow, Intro } from './ui';
 import { PushSettings } from './push-settings';
+import { AlertSettings } from './alert-settings';
 import { SchwabPanel } from './schwab-panel';
 import type { useSchwab } from '../hooks/use-schwab';
 
@@ -31,6 +32,7 @@ export function Settings({model,onAction,schwab,managed}:{managed?:boolean;model
       </div>
       <div>
         <PushSettings/>
+        <AlertSettings model={model}/>
         <section className="card">
           <h2>数据管理</h2>
           {!managed && model.legacyAvailable && row('导入旧版记录','import-legacy')}

@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
-import { value, isCash, symbolOf } from '../../portfolio';
+import { value, isCash, saleResults, symbolOf } from '../../portfolio';
 import { beijingTime, formatters } from '../../lib/format';
 import { Icon, Intro, Metric } from '../ui';
-import { LegacyNotice, Positions, type PortfolioProps } from './shared';
+import { LegacyNotice, Positions, signed, tone, type PortfolioProps } from './shared';
 
 const labels={buy:'买入',sell:'卖出',dividend:'分红',income:'分红或调整',split:'拆股',cash:'入金','cash-out':'出金'};
 export function Transactions({ state, market, onAction, managed }: PortfolioProps) {
@@ -10,8 +10,10 @@ export function Transactions({ state, market, onAction, managed }: PortfolioProp
   const {usd,qty}=formatters(state.preferences.mask);
   const [query,search]=useState('');
   const [filter,setFilter]=useState('all');
-  const b=useMemo(()=>value(state.ledger??[],market??{ price:0,at:'',source:'',marks:[],splits:state.ledgerSplits??[] },
-    market?{price:market.price,at:market.at}:null),[state.ledger,state.ledgerSplits,market]);
+  const {b,sales}=useMemo(()=>{
+    const valuation=market??{price:0,at:'',source:'',marks:[],splits:state.ledgerSplits??[]};
+    return {b:value(entries,valuation,null),sales:new Map(saleResults(entries,valuation).map(s=>[s.entry.id,s]))};
+  },[entries,state.ledgerSplits,market]);
   const text=query.trim().toUpperCase();
   const rows=entries.filter(t=>!text || [isCash(t.kind)||t.kind==='income'?'USD':symbolOf(t),labels[t.kind],t.tradeDate??beijingTime(t.at)]
     .some(value=>value.toUpperCase().includes(text))).filter(t=>filter==='all' || (filter==='cash' ? isCash(t.kind) || t.kind==='income' : !isCash(t.kind) && t.kind!=='income')).reverse();
@@ -36,7 +38,9 @@ export function Transactions({ state, market, onAction, managed }: PortfolioProp
         {entries.length>0 && <div className="range-picker" role="group" aria-label="筛选记录">
           {[['all','全部'],['trades','证券'],['cash',managed?'资金':'出入金']].map(([key,title])=><button key={key} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{title}</button>)}
         </div>}
-        {rows.length ? rows.map(t=><article className="trade-row" key={t.id}>
+        {rows.length ? rows.map(t=>{
+          const sale=sales.get(t.id);
+          return <article className="trade-row" key={t.id}>
           <div className="trade-summary">
             <div><strong>{t.kind==='income'?'USD':isCash(t.kind)?labels[t.kind]:symbolOf(t)}</strong>
               {!isCash(t.kind) && <span className={`kind ${t.kind}`}>{labels[t.kind]}</span>}
@@ -51,8 +55,12 @@ export function Transactions({ state, market, onAction, managed }: PortfolioProp
               <button className="icon-button remove" aria-label="删除" data-action={`ledger-delete:${t.id}`} onClick={()=>onAction(`ledger-delete:${t.id}`)}><Icon name="trash" size={15}/></button>
             </div>}
           </div>
+          {sale && !state.preferences.mask && <div className="trade-meta">
+            <span className={tone(sale.profit,false)}>已实现 {signed(sale.profit,false)}</span>
+            <span>加权持有 {sale.daysHeld.toFixed(1)} 天</span>
+          </div>}
           {t.note && !state.preferences.mask && <p className="small">{t.note}</p>}
-        </article>) : <div className="empty"><p>{text?'没有匹配的记录，试试其他关键词或分类。':entries.length?'暂无此类记录':'还没有交易记录'}</p></div>}
+        </article>;}) : <div className="empty"><p>{text?'没有匹配的记录，试试其他关键词或分类。':entries.length?'暂无此类记录':'还没有交易记录'}</p></div>}
       </section>
     </div>
   </>;

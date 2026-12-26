@@ -5,6 +5,7 @@ import { brokerPortfolio } from '../lib/broker-portfolio';
 import { HttpError } from '../../server/config.mjs';
 import { decodeState, freshState } from '../core';
 import { value, isCash, symbolOf, type Market } from '../portfolio';
+import { currentSymbols } from '../lib/market-pages';
 import { indicators } from '../ai/metrics';
 import { tradingContext } from '../ai/trading-context';
 import { lotBook } from '../ai/lot-book';
@@ -103,7 +104,10 @@ export async function runAnalysis(request: AnalysisRequest, dependencies?: Marke
   const broker = deps.broker ? brokerPortfolio(original, deps.broker) : null;
   const state = broker?.state ?? original;
   const entries = state.ledger ?? [];
-  const symbols = [...new Set(['TQQQ', 'QQQ', 'SPY', ...entries.filter(e => !isCash(e.kind) && e.kind !== 'income').map(symbolOf)])];
+  // Keep the entire ledger for cost and lot calculations. Only open broker
+  // positions and benchmarks consume live quote slots or model input.
+  const symbols = broker ? currentSymbols(broker.account?.positions.map(p=>p.symbol)??[]) :
+    currentSymbols(entries.filter(e => !isCash(e.kind) && e.kind !== 'income').map(symbolOf));
   if (symbols.length > 23) throw new HttpError(400, '证券数量过多。');
   const results = await Promise.allSettled(symbols.map(symbol => deps.market({ symbol, force:!!request.risk.research, ...(broker?{intraday:true}:{}) })));
   const quotes: Record<string, Market> = {}; const limitations: string[] = [];
@@ -158,7 +162,7 @@ export async function runAnalysis(request: AnalysisRequest, dependencies?: Marke
   const identity={...(broker ? {dataSource:'schwab' as const,intraday} : {}),id:request.requestId,portfolioFingerprint:portfolioFingerprint(state),quoteAt:root.at,expiresAt:new Date(expiry).toISOString()};
   if (request.preview) {
     if (!research) throw new HttpError(400,'请选择双仓策略后再计算。');
-    return {...identity,research,dayPlan:createDayPlan(now,identity,research,request.risk)};
+    return {...identity,research,dayPlan:createDayPlan(now,{...identity,accountRef:broker?.account?.id},research,request.risk)};
   }
   // Only the scheduled server entry point supplies observations. Never trust
   // client-provided prices, and never treat sampled quotes as complete bars.
@@ -243,7 +247,7 @@ export async function runAnalysis(request: AnalysisRequest, dependencies?: Marke
       trading.ideas.buy = { price: null, shares: 0, condition: '本次短线判断建议观望，待买入条件获确认后重新分析。' };
       for (const scenario of trading.scenarios) scenario.canAddNow = false;
     }
-    const dayPlan=research?createDayPlan(now,identity,research,request.risk,content.strategies[0].verdict):undefined;
+    const dayPlan=research?createDayPlan(now,{...identity,accountRef:broker?.account?.id},research,request.risk,content.strategies[0].verdict):undefined;
     return { ...identity,plan,research,dayPlan,trading,events,evidenceSources,createdAt: new Date().toISOString(), model: AI_MODEL, mode: request.mode,
       content, sources: sources.slice(0, 12), limitations, cost: charged, inputTokens, outputTokens, searches, budget, snapshot } satisfies AnalysisReport;
   } catch (error) {

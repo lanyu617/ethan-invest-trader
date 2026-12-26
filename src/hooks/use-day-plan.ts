@@ -40,7 +40,7 @@ export function savedDayRisk(owner:string) {
   catch { return DEFAULT_RISK_SETTINGS; }
 }
 
-export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:boolean, risk:RiskSettings, brokerOnly=false, orderFeed?:OrderFeed) {
+export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:boolean, risk:RiskSettings, brokerOnly=false, orderFeed?:OrderFeed, accountRef?:string) {
   const key=storageKey(owner);
   const [now,setNow]=useState(Date.now);
   const [list,setList]=useState<Checklist|null>(null);
@@ -51,6 +51,12 @@ export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:b
   const [review,setReview]=useState<AnalysisReport|null>(null);
   const [verdictAt,setVerdictAt]=useState(0);
   const [checkedDay,setCheckedDay]=useState('');
+  const [scheduled,setScheduled]=useState<boolean|null>(null);
+  useEffect(()=>{
+    const update=(e:Event)=>setScheduled((e as CustomEvent<boolean>).detail);
+    window.addEventListener('ethan-review-schedule',update);
+    return ()=>window.removeEventListener('ethan-review-schedule',update);
+  },[]);
   const received=useRef('');
   const [auto,setAuto]=useState('');
   const current=useRef<Checklist|null>(null);
@@ -59,15 +65,23 @@ export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:b
   const session=tradingSession(now);
   const start=Date.parse(session.start);
   const open=now>=start;
-  const today=open && list?.plan.day===session.day?list:null;
+  const latestPlan=!brokerOnly || (accountRef && list?.plan.accountRef===accountRef)?list?.plan:undefined;
+  const today=open && latestPlan?.day===session.day?list:null;
   const handled=brokerOnly && today?heldIds(today.plan,orderFeed,now).join(','):'';
   const superseded=!!today && verdictAt>=start && (!today.plan.verdict || Date.parse(today.plan.asOf)<verdictAt);
-  const checkOpening=ready && checkedDay===session.day && !busy && enabled && open && (active || now<start+2*3600000);
+  const checkOpening=ready && checkedDay===session.day && !busy && enabled && (!brokerOnly || !!accountRef) && open && (active || now<start+2*3600000);
+
+  useEffect(()=>{
+    previousMarks.current={day:'',ids:[]};
+    attempt.current={day:'',at:0,count:0};
+    received.current='';
+    setReview(null);setVerdictAt(0);setCheckedDay('');setAuto('');
+  },[accountRef]);
 
   // The server needs only order IDs and strategy limits to suppress duplicate reminders.
   // Keep the individual amounts, allocations and user-entered statuses on this device.
   useEffect(()=>{
-    if(!today || checkedDay!==today.plan.day) return;
+    if(!today || checkedDay!==today.plan.day || (brokerOnly && !orderFeed)) return;
     let ignore=false;
     const {plan,marked}=today;
     const timer=setTimeout(()=>{
@@ -83,7 +97,7 @@ export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:b
       });
     },250);
     return ()=>{clearTimeout(timer);ignore=true;};
-  },[today,checkedDay,handled,brokerOnly]);
+  },[today,checkedDay,handled,brokerOnly,!!orderFeed]);
 
   useEffect(()=>{
     if(!enabled) {setCheckedDay('');return;}
@@ -92,12 +106,14 @@ export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:b
       if(document.hidden || loading) return;
       loading=true;
       try {
-        const data=await api<{recent:Digest[];review?:AnalysisReport|null;verdictAt?:string}>('market-alerts');
+        const data=await api<{recent:Digest[];review?:AnalysisReport|null;verdictAt?:string;scheduled?:boolean}>('market-alerts');
         if(ignore) return;
+        if(typeof data.scheduled==='boolean') setScheduled(data.scheduled);
         if(Array.isArray(data.recent)) setRecent(data.recent);
+        const report=data.review,plan=report?.dayPlan;
+        if(brokerOnly && plan && (!accountRef || plan.accountRef!==accountRef)) return;
         const reviewedAt=Date.parse(data.verdictAt??'');
         if(Number.isFinite(reviewedAt)) setVerdictAt(prev=>Math.max(prev,reviewedAt));
-        const report=data.review,plan=report?.dayPlan;
         if(!report || !plan?.verdict || plan.day!==newYorkDay(Date.now()) || received.current===report.id) return;
         received.current=report.id;
         setReview(report);
@@ -125,7 +141,7 @@ export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:b
       window.removeEventListener('pageshow',load);
       document.removeEventListener('visibilitychange',load);
     };
-  },[active,enabled,session.day,open,key]);
+  },[active,enabled,session.day,open,key,brokerOnly,accountRef]);
 
   useEffect(()=>{
     function reload() {
@@ -157,6 +173,7 @@ export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:b
   function change(edit:(prev:Checklist|null)=>Checklist|null) {
     let prev=current.current;
     try { prev=read(key)??prev; } catch { /* use the in-memory copy */ }
+    if(brokerOnly && prev?.plan.accountRef!==accountRef) prev=null;
     const next=edit(prev);
     current.current=next;
     setList(next);
@@ -201,9 +218,9 @@ export function useDayPlan(owner:string, enabled:boolean, busy:boolean, active:b
         else setAuto('等待常规时段的新报价');
       }).catch(()=>{done=true;if (!ignore) setAuto('行情暂不可用，可手动重试。');});
     return ()=>{ignore=true;if (!done) attempt.current=last;};
-  },[checkOpening,now,session.day,today,risk.maxPositionPct,risk.maxLossPct,risk.reserveCash]);
+  },[checkOpening,now,session.day,today,risk.maxPositionPct,risk.maxLossPct,risk.reserveCash,accountRef]);
 
-  return {session,brokerOnly,orderFeed,now,open,today,mark,accept,warning,auto,recent,review,verdictAt,superseded,syncError,clear:()=>{
+  return {session,brokerOnly,orderFeed,now,open,today,latestPlan,scheduled,mark,accept,warning,auto,recent,review,verdictAt,superseded,syncError,clear:()=>{
     attempt.current={day:session.day,at:Date.now(),count:10};
     try { if(review) localStorage.setItem(key+':cleared',review.id); } catch { /* in-memory plan */ }
     change(()=>null);

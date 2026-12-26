@@ -69,12 +69,14 @@ export function parsePaperBars(data:unknown,day:string,now:number):PaperBar[] {
   return [...bars.values()].filter((bar):bar is PaperBar=>!!bar).sort((a,b)=>a.at.localeCompare(b.at));
 }
 
-export async function fetchPaperBars(day:string,now:number):Promise<PaperBar[]> {
+export async function fetchPaperBars(day:string,now:number,from?:number):Promise<PaperBar[]> {
   const hours=session(day,now);
   if(!hours) return [];
   if(process.env.SUPABASE_URL || process.env.NODE_ENV==='production') {
+    const start=Math.max(hours.start,from??hours.start);
+    if(hours.end-start<minute) return [];
     const api=await cloudSchwab().markets();
-    return api.minutes('TQQQ',hours.start,hours.end);
+    return api.minutes('TQQQ',start,hours.end);
   }
   // Local fixtures only. Query through now so later splits are present when repairing an earlier day.
   const params=new URLSearchParams({interval:'1m',period1:String(hours.start/1000),period2:String(Math.floor(now/1000)),

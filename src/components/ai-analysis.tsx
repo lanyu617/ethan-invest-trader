@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppState } from '../core';
 import { isLegacyReport, portfolioFingerprint, type AnalysisReport, type Budget } from '../ai/types';
 import { ACTION_LABELS } from '../ai/plan';
@@ -10,7 +10,8 @@ import { Button, Field, Icon } from './ui';
 import type { ResearchPreview } from '../ai/types';
 import { ResearchPanel } from './research-panel';
 import { DayPlanCard } from './day-plan';
-import { StrategyPerformance } from './strategy-performance';
+import { sameRisk, type DayPlan } from '../ai/day-plan';
+const StrategyPerformance = lazy(()=>import('./strategy-performance').then(m=>({default:m.StrategyPerformance})));
 import { savedDayRisk, useDayPlan } from '../hooks/use-day-plan';
 import styles from './research-panel.module.css';
 
@@ -197,10 +198,10 @@ function ReportBody({ report, stale, legacy }: { report:AnalysisReport; stale:bo
   </article>;
 }
 
-function MinuteEvidence({data}:{data:import('../ai/intraday').IntradayReport}) {
+function MinuteEvidence({data,archived=false}:{data:import('../ai/intraday').IntradayReport; archived?:boolean}) {
   const num=(n:number|null,unit='')=>n===null?'—':n.toFixed(2)+unit;
   return <section className="card" aria-label="嘉信分钟线">
-    <h2>盘中信号</h2>
+    <h2>{archived?'计划生成时的信号 · 仅供回看':'盘中信号'}</h2>
     {Object.entries(data).map(([symbol,q])=><details key={symbol} className={styles.fold}>
       <summary>{symbol}<span className={styles.meta}>{q?'偏离 VWAP '+num(q.vsVwapPct,'%'):'分钟线不完整'}</span></summary>
       {q?<><p>截至 {time(q.through)} · {q.count} 个完整分钟</p>
@@ -214,7 +215,18 @@ function MinuteEvidence({data}:{data:import('../ai/intraday').IntradayReport}) {
   </section>;
 }
 
-export function AiAnalysis({ state, owner, active, brokerOnly, orderFeed }: { orderFeed?:import('../ai/broker-orders').OrderFeed; brokerOnly:boolean; state: AppState; owner: string; active:boolean }) {
+export interface PlanSummary {
+  latest?:DayPlan;
+  stale:boolean;
+  scheduled:boolean|null;
+  now:number;
+}
+
+export const AiAnalysis = memo(function AiAnalysis({ state, owner, active, brokerOnly, orderFeed, onSummary, jump, accountRef }: {
+  orderFeed?:import('../ai/broker-orders').OrderFeed; brokerOnly:boolean; state:AppState; owner:string; active:boolean;
+  accountRef?:string;
+  onSummary:(s:PlanSummary)=>void; jump:{target:'plan'|'strategies'}|null;
+}) {
   const [performance,setPerformance]=useState(false);
   useEffect(()=>{
     if(!active) { setPerformance(false); return; }
@@ -241,8 +253,32 @@ export function AiAnalysis({ state, owner, active, brokerOnly, orderFeed }: { or
   const validRisk = maxPosition !== '' && maxLoss !== '' && reserve !== '' && Number(maxPosition) >= 1 && Number(maxPosition) <= 100 && Number(maxLoss) >= 0.1 && Number(maxLoss) <= 30 && Number(reserve) >= 0 && Number(reserve) <= 1e9;
   const risk={ maxPositionPct:Number(maxPosition), maxLossPct:Number(maxLoss), reserveCash:Number(reserve),
     ...(dual?{research:true}:{staged:strategy==='staged'}) };
-  const desk=useDayPlan(owner,dual && validRisk && !masked,busy,active,risk,brokerOnly,orderFeed);
-  const fingerprint=portfolioFingerprint(state);
+  const desk=useDayPlan(owner,dual && validRisk && !masked,busy,active,risk,brokerOnly,orderFeed,accountRef);
+  const fingerprint=useMemo(()=>portfolioFingerprint(state),[state]);
+  const plan=desk.latestPlan;
+  const invalid=!validRisk || !dual || desk.superseded || !!plan &&
+    (!sameRisk(plan.risk,risk) || plan.portfolioFingerprint!==fingerprint || desk.now>=Date.parse(plan.expiresAt));
+  useEffect(()=>onSummary({latest:plan,stale:invalid,scheduled:desk.scheduled,now:desk.now}),
+    [onSummary,plan,invalid,desk.scheduled,desk.now]);
+  const handled=useRef<typeof jump>(null);
+  useEffect(()=>{
+    if(!active || !jump || handled.current===jump) return;
+    if(jump.target==='strategies') {
+      handled.current=jump;
+      setPerformance(true);
+      return;
+    }
+    if(performance) {setPerformance(false);return;}
+    if(!dual) {
+      if(!busy) {setStrategy('research');setPreview(null);}
+      return;
+    }
+    const card=document.getElementById('today-plan');
+    if(!card) return;
+    handled.current=jump;
+    card.focus({preventScroll:true});
+    card.scrollIntoView({block:'start'});
+  },[active,jump,performance,dual,busy]);
   const [reports, setReports] = useState<SavedReport[]>([]);
   const [historyReady,setHistoryReady]=useState(false);
   const [selectedId,setSelectedId]=useState('');
@@ -338,7 +374,8 @@ export function AiAnalysis({ state, owner, active, brokerOnly, orderFeed }: { or
         <Icon name={performance?'spark':'chart'} size={17}/>{performance?'返回分析':'策略表现'}
       </button>
     </header>
-    {performance && active && (masked?<section className="card empty"><p>策略表现已随隐私模式隐藏。</p></section>:<StrategyPerformance/>)}
+    {performance && active && (masked?<section className="card empty"><p>策略表现已随隐私模式隐藏。</p></section>:
+      <Suspense fallback={<p role="status">正在载入策略表现…</p>}><StrategyPerformance/></Suspense>)}
     <div hidden={performance} className={dual||current?styles.workspace:styles.start}>
       <div className={styles.controls}>
         <section className={'card '+styles.setup}>
@@ -363,20 +400,20 @@ export function AiAnalysis({ state, owner, active, brokerOnly, orderFeed }: { or
               {strategy==='staged'?'每持有 3 批，下一批跌幅增加 1 个百分点。':''}
               每日最多一批，保留至少 {STANDARD_RULE.reserve}% 现金。次日起反弹 {STANDARD_RULE.rebound}% 时复核卖出。
             </p>}
-            <div className={styles.settings} onChange={()=>{setPreview(null);setNotice('');}}>
+            {!masked && <div className={styles.settings} onChange={()=>{setPreview(null);setNotice('');}}>
               <Field label="仓位上限 (%)" value={maxPosition} min={1} max={100} disabled={busy} onChange={e=>setMaxPosition(e.target.value)}/>
               <Field label="回撤参考 (%)" value={maxLoss} min={0.1} max={30} disabled={busy} onChange={e=>setMaxLoss(e.target.value)}/>
               <Field label="保留现金 (USD)" value={reserve} disabled={busy} onChange={e=>setReserve(e.target.value)}/>
-            </div>
+            </div>}
             <p className={styles.note}>回撤参考仅用于限制新增仓位。</p>
           </details>
           {error && <p className="notice" role="alert">{error}</p>}
           {status && !status.configured && <p className="notice">AI 服务暂未配置完成。</p>}
           {status?.configured && status.budget.remaining<reserved && <p className="notice">本月应用预算不足。</p>}
-          {dual && masked && <p className={styles.note}>关闭隐私模式后即可计算策略。</p>}
+          {masked && <p className={styles.note}>显示金额后可调整参数、计算策略或手动生成分析。</p>}
           <div className={styles.buttons}>
             {dual && <Button kind="secondary" disabled={busy||!validRisk||masked} onClick={()=>void run(true)}>策略计算</Button>}
-            <Button kind="primary" onClick={()=>void run()} disabled={busy||loading||!validRisk||!status?.configured||status.budget.remaining<reserved}>
+            <Button kind="primary" onClick={()=>void run()} disabled={masked||busy||loading||!validRisk||!status?.configured||status.budget.remaining<reserved}>
               <Icon name="spark" size={17}/>{busy?'计算中…':'生成分析'}
             </Button>
           </div>
@@ -386,9 +423,9 @@ export function AiAnalysis({ state, owner, active, brokerOnly, orderFeed }: { or
         <Usage status={status} dual={dual} news={news} busy={busy} refresh={refresh}/>
       </div>
       {(dual||current) && <div className={styles.output}>
-        {!masked && current?.intraday && <MinuteEvidence data={current.intraday}/>}
-        {!masked && !current && dual && desk.today?.plan.intraday && <MinuteEvidence data={desk.today.plan.intraday}/>}
         {dual && <DayPlanCard desk={desk} masked={masked} fingerprint={fingerprint} risk={risk} previewId={preview?.id}/>}
+        {!masked && current?.intraday && !stale && <MinuteEvidence data={current.intraday}/>}
+        {!masked && (!current || stale) && dual && desk.today?.plan.intraday && <MinuteEvidence archived={invalid} data={desk.today.plan.intraday}/>}
         {preview && <>
           <div className="section-heading">
             <h2>策略计算结果</h2>
@@ -415,6 +452,7 @@ export function AiAnalysis({ state, owner, active, brokerOnly, orderFeed }: { or
             <p className={styles.note}>{report.model} · 输入 {report.inputTokens} / 输出 {report.outputTokens} token{report.searches?' · 检索 '+report.searches+' 次':''}</p>
           </details>
           {stale && <p className="notice">{superseded?'已有更新的 AI 复核，此报告仅供回看。':'报告已过期或持仓参数有变化，请重新分析。'}</p>}
+          {!masked && stale && report.intraday && <details className={styles.fold}><summary>历史盘中信号</summary><MinuteEvidence data={report.intraday}/></details>}
           {masked?<div className="card empty"><p>报告包含持仓金额，已随隐私模式隐藏。</p></div>
             :<ReportBody report={report} stale={!!stale} legacy={legacy}/>}
         </>}
@@ -427,4 +465,4 @@ export function AiAnalysis({ state, owner, active, brokerOnly, orderFeed }: { or
       </div>}
     </div>
   </section>;
-}
+});

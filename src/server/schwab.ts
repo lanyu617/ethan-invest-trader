@@ -4,6 +4,8 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID }
 import { config, HttpError } from '../../server/config.mjs';
 import { store } from '../../server/store.mjs';
 import { brokerClient, BrokerError, type Credentials, type Snapshot, type Tokens } from './schwab-client';
+import { currentSymbols, marketPageSize } from '../lib/market-pages';
+import { cachedDaily } from './daily-cache';
 
 type Vault = {
   limits?: Limits;
@@ -151,18 +153,26 @@ export function schwabService(key: Buffer, rpc: Rpc, request = fetch, notify?:Re
     if(!auth) throw new HttpError(409,'请重新授权嘉信');
     return brokerClient(auth.credentials,request).markets(auth.tokens.access);
   }
-  async function feed(paperSymbols?:string[]) {
+  function reader(auth:NonNullable<Vault['auth']>) {
+    const scope=createHmac('sha256',key).update('daily:'+auth.tokens.authorized).digest('hex');
+    const client=brokerClient(auth.credentials,request),access=auth.tokens.access;
+    return {
+      client,
+      daily:(symbol:string,force=false,years:2|5|10=2)=>
+        cachedDaily(scope,symbol,years,()=>client.daily(access,symbol,years),force),
+    };
+  }
+  async function feed(paperSymbols?:string[],offset?:number) {
     const data = decode(await rpc('read'));
-    const symbols = data.snapshot?.accounts.flatMap(a => [
-      ...a.positions.map(p => p.symbol),
-      ...(a.history?.entries.flatMap(e => e.symbol ? [e.symbol] : []) ?? []),
-    ]) ?? [];
-    const prices = data.auth && data.snapshot
-      ? await brokerClient(data.auth.credentials, request).quotes(data.auth.tokens.access, paperSymbols??symbols).catch(() => ({}))
-      : {};
     const auth = data.auth;
-    const daily = auth ? (symbol: string) => brokerClient(auth.credentials, request).daily(auth.tokens.access, symbol) : null;
-    const minutes=auth?brokerClient(auth.credentials,request).markets(auth.tokens.access).minutes:null;
+    if(!auth || !data.snapshot) return {view:view(data),prices:{},daily:null,minutes:null};
+    const {client,daily}=reader(auth);
+    // Closed holdings need historical closes, never a recurring live subscription.
+    const held=paperSymbols??data.snapshot.accounts.flatMap(a=>a.positions.map(p=>p.symbol));
+    const symbols=currentSymbols(held);
+    const batch=offset===undefined?symbols:symbols.slice(offset,offset+marketPageSize);
+    const prices=await client.quotes(auth.tokens.access,batch,false).catch(()=>({}));
+    const minutes=client.markets(auth.tokens.access).minutes;
     return { view: view(data), prices, daily, minutes };
   }
   async function stream(signal:AbortSignal) {
@@ -174,8 +184,8 @@ export function schwabService(key: Buffer, rpc: Rpc, request = fetch, notify?:Re
   async function strategyBars() {
     const {auth}=decode(await rpc('read'));
     if(!auth) throw new HttpError(409,'请先连接嘉信账户。');
-    const client=brokerClient(auth.credentials,request);
-    return client.daily(auth.tokens.access,'TQQQ',10).catch(()=>client.daily(auth.tokens.access,'TQQQ',2));
+    const {daily}=reader(auth);
+    return daily('TQQQ',false,10).catch(()=>daily('TQQQ'));
   }
   return { strategyBars, stream, login, sync, run, setLimits, feed, markets, ready: () => rpc('ready') };
 }

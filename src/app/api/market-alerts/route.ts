@@ -14,8 +14,9 @@ const handle=endpoint(async request=>{
   const owner=config().accountKey;
   const work=marketWork(owner,null);
   if(request.method==='GET') {
-    const [recent,sync]=await Promise.all([work('recent'),work('review') as Promise<{sealed?:string;verdictAt?:string}|null>]);
-    return {recent,review:openReview(owner,newYorkDay(Date.now()),sync?.sealed),verdictAt:sync?.verdictAt};
+    const [recent,sync,scheduled]=await Promise.all([work('recent'),work('review') as Promise<{sealed?:string;verdictAt?:string}|null>,
+      work('ai_get').catch(()=>null)]);
+    return {recent,review:openReview(owner,newYorkDay(Date.now()),sync?.sealed),verdictAt:sync?.verdictAt,scheduled};
   }
   sameOrigin(request);
   const input=await body(request,8192) as Preferences & {removed?:string[]};

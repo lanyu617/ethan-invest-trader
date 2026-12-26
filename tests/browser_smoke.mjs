@@ -62,6 +62,8 @@ try{
  await checkSchwab(page,base);
  await checkDayPlan(browser,base,login);
  await checkPush(browser,base,login);
+ // The isolated second device just saved account-wide alert preferences.
+ await page.reload();await page.waitForSelector('.bottom-nav');
  await checkPerformance(browser,base,login);
  const nav=page.locator('.bottom-nav');
  const tabs=['decision','holdings','review','analysis','settings'];
@@ -179,6 +181,8 @@ try{
  const aiDownload=page.waitForEvent('download');await page.getByRole('button',{name:'下载',exact:true}).click();assert.match((await aiDownload).suggestedFilename(),/^ETHAN_AI_/);
  await page.setViewportSize({width:320,height:844});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await page.locator('[data-action="mask"]').click();await page.getByText('报告包含持仓金额，已随隐私模式隐藏。').waitFor();assert.equal(await page.getByRole('heading',{name:'先观察趋势',exact:true}).count(),0);
+ assert.equal(await page.getByLabel(/保留现金 \(USD\)/).count(),0);
+ assert(await page.getByRole('button',{name:'生成分析',exact:true}).isDisabled());
  await page.locator('[data-action="mask"]').click();await page.getByRole('heading',{name:'先观察趋势',exact:true}).waitFor();
  await fs.mkdir('.local-data/test-evidence/ai',{recursive:true});await page.screenshot({path:'.local-data/test-evidence/ai/report.png',fullPage:true});
  assert.equal((await(await page.request.get(base+'/api/state')).json()).state.aiReports,undefined);
@@ -215,6 +219,25 @@ try{
    }
  }
  await page.locator('[data-action="profit-period:day"]').click();
+ await calendar.locator('.calendar-cell.is-current').click();
+ await calendar.getByText('查看或编写当日笔记').click();
+ const notes=page.getByRole('region',{name:'复盘笔记'});
+ await notes.getByLabel('笔记日期（北京）').waitFor();
+ await notes.locator('textarea').fill('date draft');
+ await notes.getByText('总笔记',{exact:true}).click();
+ assert.equal(await notes.locator('textarea').inputValue(),'');
+ await notes.getByText('按日',{exact:true}).click();
+ assert.equal(await notes.locator('textarea').inputValue(),'date draft');
+ await notes.locator('textarea').fill('');
+ await notes.getByText('总笔记',{exact:true}).click();
+ const risk=page.getByRole('region',{name:'组合风险'});
+ await risk.getByText('持仓涨跌情景').click();
+ await risk.getByRole('slider').press('ArrowRight');
+ await risk.getByText(/假设涨跌 -4%/).waitFor();
+ await page.getByRole('region',{name:'交易复盘'}).getByText(/全部交易统计/).click();
+ await page.getByText('最长连亏',{exact:true}).waitFor();
+ assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ console.log('PASS: calendar details, dated drafts, weekly review and portfolio scenario');
  const initialMonth=await calendar.locator('.calendar-navigation strong').textContent();
  assert(await calendar.getByRole('button',{name:'下个月',exact:true}).isDisabled());
  await calendar.getByRole('button',{name:'上个月',exact:true}).click();
@@ -226,11 +249,18 @@ try{
  await page.locator('[data-action="profit-period:year"]').click();
  await page.locator('[data-action="mask"]').click();
  await page.waitForFunction(()=>!document.querySelector('.profit-calendar .calendar-cell.positive,.profit-calendar .calendar-cell.negative'));
+ assert.equal(await page.locator('#review-note').count(),0);
+ assert.equal(await risk.count(),0);
  assert.equal(await calendar.locator('.calendar-cell.positive,.calendar-cell.negative').count(),0);
  await page.locator('[data-action="mask"]').click();
+ await page.locator('#review-note').waitFor();
+ await page.evaluate(()=>window.scrollTo(0,0));
  console.log('PASS: calendar periods, 2026 start, month navigation, metrics, masking and mobile widths');
  await page.screenshot({path:'.local-data/test-evidence/portfolio/returns.png',fullPage:true});
  await page.locator('.bottom-nav [data-action="nav-review"]').click();await page.locator('#review-note').fill('Private test note <script>not executable</script>');
+ await page.locator('[data-action="nav-decision"]').click();
+ await page.locator('[data-action="nav-review"]').click();
+ assert.equal(await page.locator('#review-note').inputValue(),'Private test note <script>not executable</script>');
  await page.locator('[data-action="market-refresh"]').click();await page.waitForFunction(()=>!document.querySelector('[data-action="market-refresh"]').disabled);
  assert.equal(await page.locator('#review-note').inputValue(),'Private test note <script>not executable</script>');
  await page.locator('[data-action="save-note"]').click();await page.waitForFunction(()=>document.querySelector('#toast')?.textContent==='笔记已保存。');

@@ -1,5 +1,8 @@
 .card { font-size:13px; }
 .card h2 { line-height:44px; }
+.rules { display:grid; gap:12px; margin-top:14px; }
+.rules label { margin:0; min-width:0; }
+.rules select { background:var(--surface); padding:9px; border-radius:9px; width:100%; border:1px solid var(--line); }
 .schedule {
   display:grid;
   grid-template-columns:1fr auto;

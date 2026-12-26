@@ -51,8 +51,16 @@ export async function verifyPaperMinute(client) {
   assert.equal(await rpc('verified',sample),false);
   assert.equal(await rpc('partial',sample),true);
   assert.equal(await rpc('ok',sample),false);
-  assert.equal((await rpc('status',null)).status,'partial');
-  assert.equal((await rpc('status',null,other)).status,null);
+  await client.query('update ethan_minute.runs set summary=$1 where ticket=$2',
+    [{paper:'saved',short:'idle',derivatives:'failed',portfolio:'partial',portfolioShort:'pending',portfolioDerivatives:'duplicate'},sample]);
+  const current=await rpc('status',null);
+  assert.equal(current.status,'partial');
+  assert.deepEqual(current.completed,[-1]);
+  assert.deepEqual(Object.keys(current.lastSuccess).sort(),['paper','portfolioDerivatives','short']);
+  const isolated=await rpc('status',null,other);
+  assert.equal(isolated.status,null);
+  assert.deepEqual(isolated.completed,[]);
+  assert.deepEqual(isolated.lastSuccess,{});
   await client.query('rollback to savepoint dryrun');
 }
 

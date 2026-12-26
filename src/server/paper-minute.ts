@@ -1,4 +1,4 @@
-import type { Prices } from '../lib/broker-portfolio';
+import { withQuote, type Prices } from '../lib/broker-portfolio';
 import { minuteSlot } from '../ai/derivative-clock';
 import { settlementDay } from '../ai/market-session';
 import { newYorkDay, marketTime } from '../ai/market-clock.mjs';
@@ -8,16 +8,19 @@ import { recordDerivatives } from './derivative-performance';
 import { fetchPaperBars, type PaperBar } from './paper-bars';
 import { captureOrigin, ensureOrigin, readOrigin, satelliteMark, type OriginRecord } from './paper-origin';
 import { snapshotOwner } from './paper-storage';
-import { recordPerformance } from './performance';
+import { recordPerformance, type MinuteTick } from './performance';
 import { cloudSchwab } from './schwab';
 import { recordShort } from './short-performance';
 
 type ReadBars=typeof fetchPaperBars;
 function sharedBars(read:ReadBars) {
-  const cache=new Map<string,Promise<PaperBar[]>>();
-  return (day:string,now:number)=>{
-    if(!cache.has(day)) cache.set(day,read(day,now));
-    return cache.get(day)!;
+  const cache=new Map<string,{from:number;pending:Promise<PaperBar[]>}>();
+  return (day:string,now:number,from=Date.parse(marketTime(day,9,30)))=>{
+    const existing=cache.get(day);
+    if(existing && existing.from<=from) return existing.pending;
+    const pending=read(day,now,from);
+    cache.set(day,{from,pending});
+    return pending;
   };
 }
 
@@ -47,16 +50,21 @@ export async function runPaperMinute(owner:string,now:number,deps=defaults) {
   let failed=false;
   let record=await deps.readOrigin(owner).catch(()=>{failed=true;return null;});
   const feed=await deps.feed(record?.origin.other.map(p=>p.symbol)).catch(()=>null);
-  const source=feed && schwabSource(feed,deps.now);
-  const prices:Prices=feed?.prices??{};
-  const quote=async(symbol:string)=>source && prices[symbol]?.realtime && deps.now()-Date.parse(prices[symbol].at)<=120000
-    ? source.market({symbol}).catch(()=>undefined):undefined;
-  const [tqqq,qqq]=await Promise.all([quote('TQQQ'),quote('QQQ')]);
   const observed=deps.now();
-  const tick:PaperTick={day,slot:'m-'+slot,observed,now:observed,tqqq,qqq,decision:null};
-  const bars=sharedBars(async(d,at)=>{
-    if(d!==day) return fetchPaperBars(d,at);
-    const start=Date.parse(marketTime(day,9,30)), end=Math.min(at,Date.parse(session.end));
+  const source=feed && schwabSource(feed,()=>observed);
+  const prices:Prices=feed?.prices??{};
+  const quote=(symbol:string)=>feed?.daily && prices[symbol]?.realtime && observed-Date.parse(prices[symbol].at)<=120000
+    ? withQuote(null,prices[symbol],observed)??undefined:undefined;
+  const tqqq=quote('TQQQ'),qqq=quote('QQQ');
+  let daily:Promise<Pick<PaperTick,'tqqq'|'qqq'>>|undefined;
+  const loadDaily=()=>daily??=Promise.all([
+    tqqq && source?source.market({symbol:'TQQQ'}).catch(()=>tqqq):tqqq,
+    qqq && source?source.market({symbol:'QQQ'}).catch(()=>qqq):qqq,
+  ]).then(([tqqq,qqq])=>({tqqq,qqq}));
+  const tick:MinuteTick={day,slot:'m-'+slot,observed,now:observed,tqqq,qqq,decision:null,loadDaily};
+  const bars=sharedBars(async(d,at,from)=>{
+    if(d!==day) return fetchPaperBars(d,at,from);
+    const start=from??Date.parse(marketTime(day,9,30)), end=Math.min(at,Date.parse(session.end));
     if(!feed?.minutes || end-start<60000) return [];
     return feed.minutes('TQQQ',start,end);
   });

@@ -5,7 +5,7 @@ import { openPrivate, sealPrivate } from './scheduled-review';
 import { protectedStore } from './paper-storage';
 import {
   INITIAL, VERSION, byAccount, markClose, mergeMinutes, newSession, observe, settle, startPaper,
-  type PaperSeed, type PaperState, type PaperTick, type StoredDay,
+  type PaperDay, type PaperSeed, type PaperState, type PaperTick, type StoredDay,
 } from '../ai/paper-engine';
 import type { PaperDetail, PaperPoint, Performance } from '../ai/performance-types';
 
@@ -92,14 +92,34 @@ export async function performanceDay(owner:string,day:string,db=paperStore(owner
   return item?{detail:readReason(owner,item.detail),bars:item.bars}:null;
 }
 
-export async function recordPerformance(owner:string,input:PaperTick,
+// Published minutes are immutable. Resume from the first hole, limiting
+// retries for old, persistent holes to five-minute checks. At the bell, read
+// the whole regular session once and let mergeMinutes repair remaining gaps.
+function minuteCursor(frame:PaperDay,now:number) {
+  const start=Date.parse(frame.start);
+  if(now>=Date.parse(frame.end)) return start;
+  let next=Date.parse(frame.from??frame.start);
+  for(const bar of frame.bars) {
+    if(Date.parse(bar.at)!==next) break;
+    next+=60000;
+  }
+  const last=frame.bars.at(-1);
+  if(last && now-next>5*60000 && Math.floor(now/60000)%5!==0) return Math.max(next,Date.parse(last.at)+60000);
+  return next;
+}
+
+export type MinuteTick=PaperTick & {loadDaily?:()=>Promise<Pick<PaperTick,'tqqq'|'qqq'>>};
+
+export async function recordPerformance(owner:string,input:MinuteTick,
   db=paperStore(owner),readBars=fetchPaperBars,getSeed?:()=>Promise<PaperSeed|null>) {
-  const {day,now,decision}=input;
-  const tick={...input,decision:decision?{...decision,
+  const {loadDaily,...observation}=input;
+  const {day,now,decision}=observation;
+  const tick={...observation,decision:decision?{...decision,
     reason:decision.reason?sealPrivate(owner,'paper-'+day,decision.reason):''}:null};
   const cache=new Map<string,Promise<PaperBar[]>>();
-  function bars(d:string){
-    if(!cache.has(d)) cache.set(d,readBars(d,now).catch(()=>[]));
+  function bars(d:string,from?:number){
+    if(from!==undefined && now-from<60000) return Promise.resolve([]);
+    if(!cache.has(d)) cache.set(d,readBars(d,now,from).catch(()=>[]));
     return cache.get(d)!;
   }
   for(let attempt=0;attempt<3;attempt++) {
@@ -114,7 +134,12 @@ export async function recordPerformance(owner:string,input:PaperTick,
     if(prior.day>day || (prior.day===day && (prior.snapshots.some(s=>s.slot===tick.slot) ||
       (tick.slot==='10:30' && prior.decision)))) return 'duplicate';
     const days:StoredDay[]=[];
-    const current=bars(day);
+    const current=bars(day,prior.day===day?minuteCursor(prior,now):undefined);
+    // After both sets of immutable signals are established, even a cold
+    // worker only needs fresh quotes and the missing minute candles.
+    if(loadDaily && (prior.day<day || !prior.signals.length || !prior.experiment || now>=Date.parse(prior.end))) {
+      Object.assign(tick,await loadDaily());
+    }
     if(prior.day<day) {
       // Reconcile a delayed close before the next day's sizing. After this
       // checkpoint the previous day is immutable, even if history is revised.

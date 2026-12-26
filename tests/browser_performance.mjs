@@ -80,7 +80,10 @@ export async function checkPerformance(browser,base,login){
         data.attribution.difference=20;
         data.origin={at:'2026-12-10T16:02:12Z',cash:200,shares:30,price:50,initial:2000,
           other:[{symbol:'GOOGL',shares:1,price:300}]};
-        data.minute={enabled:true,status:'ok',at:'2026-12-11T20:35:05Z'};
+        data.minute={enabled:true,status:'partial',at:'2026-12-11T20:35:05Z',
+          summary:{paper:'saved',short:'idle',derivatives:'partial',portfolio:'duplicate',
+            portfolioShort:'waiting',portfolioDerivatives:'stale'},
+          lastSuccess:{paper:'2026-12-11T20:35:05Z'},coverage:{day:'2026-12-11',expected:366,completed:365}};
         data.details[0].note='独立持仓模拟';
         data.short.details[0].stock.equity=2020;
         data.short.points[0].equity.stock=2020;
@@ -123,6 +126,29 @@ export async function checkPerformance(browser,base,login){
     await panel.getByRole('button',{name:'重试',exact:true}).click();
     await panel.getByText(/1 个交易日行情不完整/).waitFor();
     await panel.getByText('+$100.00',{exact:true}).waitFor();
+    const impact=panel.getByRole('region',{name:'AI 分期复盘'});
+    await impact.getByRole('button',{name:'60 日'}).click();
+    await impact.getByLabel('暂缓效果分组').selectOption('model');
+    await impact.getByText('test-model',{exact:true}).waitFor();
+    await impact.getByLabel('暂缓效果分组').selectOption('version');
+    await impact.getByText('test-policy',{exact:true}).waitFor();
+    await impact.getByLabel('暂缓效果分组').selectOption('regime');
+    await tab('排行榜');
+    const board=panel.getByRole('region',{name:'策略排行榜'});
+    await board.getByText(/1 个交易日 · 4 组可比/).waitFor();
+    await board.getByLabel('扣除 AI 复核费').uncheck();
+    await board.getByText(/1 个交易日 · 5 组可比/).waitFor();
+    await board.getByLabel('榜单排序').selectOption('winRate');
+    await board.getByText(/未参与排名/).click();
+    for(const width of [320,390,1100]){
+      await page.setViewportSize({width,height:880});
+      assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth && document.documentElement.scrollWidth<=innerWidth));
+      await page.evaluate(()=>window.scrollTo(0,0));
+      await page.screenshot({path:'.local-data/test-evidence/ui/board'+width+'.png',fullPage:true});
+    }
+    await board.getByRole('button',{name:'90 日'}).click();
+    await board.getByText(/2 个交易日 · 2 组可比/).waitFor();
+    await tab('TQQQ');
     const chart=panel.getByRole('slider',{name:'三组累计收益率'});
     await chart.press('Home');
     assert.match(await chart.getAttribute('aria-valuetext'),/2026-12-09.*数据不全.*-0\.60%/);
@@ -236,6 +262,10 @@ export async function checkPerformance(browser,base,login){
     await panel.getByRole('button',{name:'刷新',exact:true}).click();
     await panel.getByText('起始净值 $2,000.00').waitFor();
     await panel.getByText(/最近 12\/11 15:35 美东/).waitFor();
+    const monitor=panel.getByLabel('模拟检查状态');
+    await monitor.locator('summary').click();
+    await monitor.getByText(/缺 1 分钟/).waitFor();
+    await monitor.getByText('错过时点').waitFor();
     await log.getByText('2026-12-11',{exact:true}).click();
     await log.getByText('独立持仓模拟').waitFor();
     const imported=page.waitForEvent('download');

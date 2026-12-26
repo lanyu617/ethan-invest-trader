@@ -38,7 +38,9 @@ export async function recordShort(owner:string,input:Omit<Tick,'quotes'|'now'>,d
     if(!latest) return 'stale';
     const ticks=state && prior?.day===day?[...state.ticks,tick]:[tick];
     const {stock,option}=latest;
+    const fees=(a:typeof stock)=>a.fills.reduce((n,f)=>n+f.fee,0);
     const point:ShortPoint={day,equity:{stock:stock.equity,option:option.equity},
+      trades:{stock:stock.fills.length,option:option.fills.length},fees:{stock:fees(stock),option:fees(option)},
       gaps:{stock:stock.gap,option:option.gap},closed:!!observationSlot(tick)?.close};
     const ok=await db('save',{revision,state:{latest,ticks},days:[{day,point,detail:latest,bars:ticks}]});
     if(ok===true) return stock.gap||option.gap?'partial':'saved';

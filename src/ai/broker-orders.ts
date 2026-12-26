@@ -4,11 +4,28 @@ import { newYorkDay } from './market-clock.mjs';
 
 export type Receipt = {
   at:number; status:string; side:'buy'|'sell'; price:number; shares:number; filled:number|null;
-  eligible:boolean;
+  eligible:boolean; fillPrice?:number;
 };
 export type OrderFeed={day:string; items:Receipt[]; complete:boolean; at:number};
 type Raw=Record<string,unknown>;
 const active=new Set(['WORKING','QUEUED','ACCEPTED','PENDING_ACTIVATION','AWAITING_CONDITION','PARTIALLY_FILLED']);
+
+// Never infer an execution from a limit, stop, or quote. Reject incomplete
+// activity lists and corrections rather than presenting a partial average.
+function averageFill(activities:unknown,filled:number|null) {
+  if (!filled || !Array.isArray(activities)) return;
+  let shares=0, amount=0;
+  for(const activity of activities){
+    if(activity?.activityType!=='EXECUTION')continue;
+    if(activity.executionType!=='FILL' || !Array.isArray(activity.executionLegs))return;
+    for(const leg of activity.executionLegs){
+      if(!Number.isSafeInteger(leg?.quantity)||leg.quantity<=0||!Number.isFinite(leg.price)||leg.price<=0)return;
+      shares+=leg.quantity;
+      amount+=leg.price*leg.quantity;
+    }
+  }
+  if(shares===filled && Number.isFinite(amount))return amount/shares;
+}
 
 export function dayReceipts(rows:Raw[],at:number):OrderFeed {
   const day=newYorkDay(at), items:Receipt[]=[];
@@ -27,9 +44,11 @@ export function dayReceipts(rows:Raw[],at:number):OrderFeed {
     const id=typeof row.orderId==='string' || Number.isSafeInteger(row.orderId)?String(row.orderId):'';
     if(id && seen.has(id)) {complete=false;continue;}
     if(id) seen.add(id);
-    const filled=row.filledQuantity;
+    const n=row.filledQuantity;
+    const filled=typeof n==='number' && Number.isInteger(n) && n>=0 && n<=leg.quantity?n:null;
+    const fillPrice=averageFill(row.orderActivityCollection,filled);
     items.push({at:entered,side:buy?'buy':'sell',price,shares:leg.quantity,status:String(row.status),
-      filled:typeof filled==='number' && Number.isInteger(filled) && filled>=0 && filled<=leg.quantity?filled:null,
+      filled,...(fillPrice ? {fillPrice} : {}),
       eligible:!!id && row.duration==='DAY' && row.session==='NORMAL' && row.orderStrategyType==='SINGLE' &&
         (!row.childOrderStrategies || (Array.isArray(row.childOrderStrategies) && !row.childOrderStrategies.length)) && row.orderType===(buy?'LIMIT':'STOP') &&
         (row.quantity===undefined || row.quantity===leg.quantity) && (leg.instrument.assetType==='EQUITY' ||
@@ -61,7 +80,8 @@ export function matchReceipt(plan:DayPlan,order:DayOrder,feed?:OrderFeed,now=Dat
   const r=candidates[0];
   if(candidates.length!==1 || !r.eligible || r.shares!==order.shares || !(r.at>=Date.parse(plan.asOf)) ||
       r.at>Date.parse(plan.expiresAt) || r.at>feed.at) return {text:'同价待核对',hold:true};
-  return {text:receiptText(r),hold:true};
+  const text=receiptText(r);
+  return {text,hold:true,...(r.fillPrice && r.filled && text!=='待核对' ? {execution:{price:r.fillPrice,shares:r.filled}} : {})};
 }
 
 export function heldIds(plan:DayPlan,feed:OrderFeed|undefined,now:number) {

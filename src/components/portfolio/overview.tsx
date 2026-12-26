@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react';
-import { beijingDay, history, periods, profitPeaks, value } from '../../portfolio';
-import { formatters } from '../../lib/format';
+import { marketFor } from '../../portfolio';
+import { portfolioStats } from '../../lib/portfolio-stats';
+import { formatters, localBeijing } from '../../lib/format';
 import { Icon } from '../ui';
 import { LegacyNotice, Positions, signed, tone, type PortfolioProps } from './shared';
 import type { BrokerAccount } from '../../lib/broker-portfolio';
 import { ProfitChart } from './profit-chart';
 
-const windows = [[30,'1月'],[90,'3月'],[365,'1年'],[0,'全部']] as const;
+const windows = [[1,'1日'],[7,'1周'],[30,'1月'],[90,'3月'],[365,'1年'],[0,'全部']] as const;
+const stamp=(at:number)=>localBeijing(new Date(at)).slice(5,16).replace('-','/').replace('T',' ');
 type Result = { amount:number|null; rate:number|null };
 
 function ReturnRow({name,result,masked}:{name:string; result:Result; masked:boolean}) {
@@ -16,33 +18,24 @@ function ReturnRow({name,result,masked}:{name:string; result:Result; masked:bool
   </tr>;
 }
 
-export function Overview({ state, market, onAction, quote, account, live, pending }: PortfolioProps & { pending?:string|null; account?:BrokerAccount; live?:React.ReactNode; quote: React.ReactNode }) {
+export function Overview({ state, market, onAction, quote, account, live, pending, snapshotAt, available, brief, historyWarning }: PortfolioProps & {
+  pending?:string|null;account?:BrokerAccount;live?:React.ReactNode;quote:React.ReactNode;
+  brief?:React.ReactNode;snapshotAt?:number;available?:number|null;historyWarning?:string;
+}) {
   const masked=state.preferences.mask;
-  const {usd}=formatters(masked);
+  const {usd,pct}=formatters(masked);
   const [range,setRange]=useState(0);
   const [showBasis,setShowBasis]=useState(false);
-  const stats=useMemo(()=>{
-    const entries=state.ledger??[];
-    const valuation=market??{price:0,at:'',source:'',marks:[],splits:state.ledgerSplits??[]};
-    const b=value(entries,valuation,market?{at:market.at,price:market.price}:null);
-    const points=history(entries,market);
-    const peaks=profitPeaks(entries,valuation,points);
-    // A completed sale can change the cumulative return after the last quote.
-    const latest=entries.findLast(t=>t.kind==='sell'||t.kind==='dividend'||t.kind==='income');
-    if (latest && b.total!==null && b.bought>0 && Date.parse(latest.at)>Date.parse(points.at(-1)?.at??'1970-01-01')) {
-      const day=beijingDay(latest.at);
-      if (points.at(-1)?.day===day) points.pop();
-      points.push({...b,day,at:latest.at});
-    }
-    const daily=periods(points.slice(-2),'day',entries).at(-1);
-    const curve=points.filter(p=>p.bought>0).map(p=>({day:p.day,n:p.total}));
-    return {b,peaks,curve,daily:daily?.complete && b.bought>0 && b.total!==null?daily:null};
-  },[state.ledger,state.ledgerSplits,market]);
+  const stats=useMemo(()=>portfolioStats(state.ledger??[],market,state.ledgerSplits),
+    [state.ledger,state.ledgerSplits,market]);
   const {b,peaks,curve,daily}=stats;
   const held=b.positions.filter(p=>p.shares>0);
   const closedCost=b.bought-b.cost;
   const end=curve.at(-1)?.day;
-  const visible=range && end ? curve.filter(p=>Date.parse(p.day)>Date.parse(end)-range*86400000) : curve;
+  const visible=range===1 ? curve.slice(-2) : range && end ? curve.filter(p=>Date.parse(p.day)>Date.parse(end)-range*86400000) : curve;
+  const total=account ? account.liquidation : pending ? null : b.totalAssets;
+  const stock=account ? account.positions.every(p=>p.value!==null) ? account.positions.reduce((n,p)=>n+p.value!,0) : null : pending ? null : b.marketValue;
+  const oldest=held.length?Math.min(...held.map(p=>Date.parse(marketFor(market,p.symbol)?.at??''))):NaN;
   return <>
     <h1 className="visually-hidden">投资总览</h1>
     <LegacyNotice state={state}/>
@@ -50,29 +43,37 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
       <section className="card account-summary" aria-label="账户概况">
         <div className="balance-line">
           <div><div className="account-label">{account?'账户净值':'总资产'} <span>USD</span></div>
-            <div className="value-big num">{usd(account ? account.liquidation : pending ? null : b.totalAssets)}</div>
+            <div className="value-big num">{usd(total)}</div>
+            {snapshotAt && <small className="source-stamp">快照 {stamp(snapshotAt)}</small>}
           </div>
           {daily && <div className="daily-change">
             <div className="account-label">{daily.key.slice(5).replace('-','/')} 收益</div>
             <div className={`num ${tone(daily.pnl,masked)}`}>{signed(daily.pnl,masked)} {daily.rate!==null && <span>{signed(daily.rate,masked,true)}</span>}</div>
           </div>}
+          {!daily && !pending && b.bought>0 && <small>日收益待估值</small>}
         </div>
         <div className="balance-detail">
-          <div><small>持仓市值</small><strong className="num">{usd(account ? account.positions.every(p=>p.value!==null) ? account.positions.reduce((n,p)=>n+p.value!,0) : null : pending ? null : b.marketValue)}</strong></div>
+          <div><small>持仓市值</small><strong className="num">{usd(stock)}</strong></div>
           <div><small>现金余额</small><strong className="num">{usd(account ? account.cash : pending ? null : b.cash)}</strong></div>
+          {account && <><div><small>可用现金</small><strong className="num">{usd(available)}</strong></div>
+          <div><small>持仓占比</small><strong className="num">{pct(total && total>0 && stock!==null?stock/total*100:null)}</strong></div></>}
         </div>
+        {brief}
+        {historyWarning && <p className="notice">{historyWarning}</p>}
         {pending ? <p className="small">对账完成后显示收益和持仓成本。</p> : <>
         {b.cash===null && <p className="small">等待账户资金信息</p>}
-        {b.cash!==null && b.cash<0 && <p className="small negative">现金余额为负，请核对入金记录</p>}
+        {!masked && b.cash!==null && b.cash<0 && <p className="small negative">现金余额为负，请核对入金记录</p>}
         <div className="curve-top">
           <div>
             <h2>累计收益</h2>
             <div className={`total-gain num ${tone(b.total,masked)}`}>{signed(b.total,masked)} {b.rate!==null && <span>{signed(b.rate,masked,true)}</span>}</div>
+            {account && held.length>0 && <small className="source-stamp">{Number.isFinite(oldest)?(held.length>1?'持仓最早报价 ':'估算报价 ')+stamp(oldest):'持仓报价不全'}</small>}
           </div>
           {!masked && curve.length>1 && <div className="range-picker" role="group" aria-label="收益曲线时间">
             {windows.map(([days,title])=><button key={days} onClick={()=>setRange(days)} aria-pressed={days===range}>{title}</button>)}
           </div>}
         </div>
+        {!masked && range===1 && curve.length>1 && <p className="section-note">最近两次日估值 · 北京时间</p>}
         {!masked && (curve.length>1 ? <ProfitChart curve={visible} metric="amount" year="" label="累计收益走势" compact/> :
           visible.length===1?<p className="section-note">当前区间只有一天数据，累计两天后显示收益曲线。</p>:
           <div className="empty chart-empty"><Icon name="chart" size={32}/><p>{b.bought ? '等待持仓估值' : '还没有收益记录'}</p></div>)}
@@ -82,6 +83,7 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
         {quote}
         {live}
         <button type="button" className="analysis-link" data-action="analysis" onClick={()=>onAction('analysis')}><Icon name="spark" size={17}/>查看 AI 分析<Icon name="chevron" size={16}/></button>
+        {!quote && <button type="button" className="analysis-link" data-action="strategies" onClick={()=>onAction('strategies')}><Icon name="chart" size={17}/>模拟策略表现<Icon name="chevron" size={16}/></button>}
       </div>
       {!pending && <section className="card return-card">
         <div className="between">
@@ -92,6 +94,7 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
           <p>浮盈率按持仓成本计算，成交收益率按已卖出部分的成本计算，均计入手续费。</p>
           <p>浮盈高点取自每日估值，成交高点按每笔卖出更新。金额和比率分别取最高值。</p>
           <p>累计收益含净分红和现金调账，收益率按累计买入支出计算。日收益率按期初市值加当日买入支出计算。</p>
+          {account && <p>净值和持仓占比按嘉信快照，持仓占比为持仓净市值除以账户净值。可用现金已扣风控额外预留。收益按持仓报价估算，时间均为北京。</p>}
         </div>
         <table className="returns-table num">
           <thead><tr><th scope="col">项目</th><th scope="col">金额</th><th scope="col">收益率</th></tr></thead>
@@ -102,13 +105,14 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
             <ReturnRow name="累计最高成交收益" result={peaks.realized} masked={masked}/>
           </tbody>
         </table>
+        <button type="button" className="text-button review-shortcut" onClick={()=>onAction('review')}>查看收益日历与复盘<Icon name="chevron" size={14}/></button>
       </section>}
-    </div>
     {held.length>0 && <section className="card overview-holdings">
       <div className="between"><h2>当前持仓</h2>
         <button className="text-button" onClick={()=>onAction('holdings')}>成交记录<Icon name="chevron" size={15}/></button>
       </div>
       <Positions positions={held} masked={masked}/>
     </section>}
+    </div>
   </>;
 }

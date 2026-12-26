@@ -12,6 +12,12 @@ export function useBrokerStream(enabled:boolean,sync:ReturnType<typeof useSchwab
     set(offline);
     if(!enabled) return;
     let current:AbortController|undefined,failures=0;
+    let buffered:Prices={},flush:ReturnType<typeof setTimeout>|undefined;
+    function clearQuotes() {
+      clearTimeout(flush);
+      flush=undefined;
+      buffered={};
+    }
     let retry:ReturnType<typeof setTimeout>,refresh:ReturnType<typeof setTimeout>|undefined,
       check:ReturnType<typeof setTimeout>,watch:ReturnType<typeof setTimeout>;
     function update(e:StreamEvent) {
@@ -19,7 +25,13 @@ export function useBrokerStream(enabled:boolean,sync:ReturnType<typeof useSchwab
         if(e.quotes && e.orders) failures=0;
         set(s=>({...s,quotes:e.quotes,orders:e.orders}));
       } else if(e.type==='quote') {
-        set(s=>({...s,prices:{...s.prices,[e.symbol]:e.quote}}));
+        // Coalesce bursts of quote ticks only. Order events bypass the buffer.
+        if(!buffered[e.symbol] || e.quote.at>=buffered[e.symbol].at) buffered[e.symbol]=e.quote;
+        if(!flush) flush=setTimeout(()=>{
+          const batch=buffered;
+          buffered={};flush=undefined;
+          set(s=>({...s,prices:advanceStream(s.prices,batch)}));
+        },200);
       } else if(e.type==='activity'){
         const activity={label:e.label,at:Date.now()};
         set(s=>({...s,activity}));
@@ -56,14 +68,14 @@ export function useBrokerStream(enabled:boolean,sync:ReturnType<typeof useSchwab
       finally {
         c.abort();
         if(current===c) {
-          current=undefined;clearTimeout(watch);
+          current=undefined;clearTimeout(watch);clearQuotes();
           set(s=>({...offline,activity:s.activity}));
           retry=setTimeout(start,renew?250:Math.min(60000,3000*2**Math.min(failures++,5)));
         }
       }
     }
     function stop(){
-      clearTimeout(retry);clearTimeout(watch);
+      clearTimeout(retry);clearTimeout(watch);clearQuotes();
       current?.abort();current=undefined;
     }
     function visible(){
@@ -80,6 +92,14 @@ export function useBrokerStream(enabled:boolean,sync:ReturnType<typeof useSchwab
     };
   },[enabled,sync]);
   return enabled?state:offline as Stream;
+}
+
+export function advanceStream(previous:Prices,batch:Prices) {
+  const prices={...previous};
+  for(const [key,q] of Object.entries(batch)) {
+    if(!prices[key] || q.at>=prices[key].at) prices[key]=q;
+  }
+  return prices;
 }
 
 export function mergedPrices(poll:Prices,stream:Prices) {

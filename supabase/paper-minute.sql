@@ -54,19 +54,40 @@ create or replace function public.ethan_paper_minute(op text, owner text, token 
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare
   result jsonb;
+  latest timestamptz;
+  successes jsonb;
+  completed jsonb;
 begin
   if owner is null or btrim(owner)='' then return null; end if;
   if op='status' then
     -- Ignore probes, closed sessions and callbacks still in flight. A timeout
     -- after claiming remains visible even if the function never reported back.
-    select jsonb_build_object('at',dispatched,
+    select dispatched,jsonb_build_object('at',dispatched,
       'status',case when status='running' then 'failed' else status end,
-      'summary',summary) into result
+      'summary',summary) into latest,result
       from ethan_minute.runs where account=owner and slot is not null and
         (status in ('ok','partial','failed') or (status='running' and dispatched<now()-interval '75 seconds'))
       order by dispatched desc limit 1;
+    -- Never include task tickets, account IDs, or the raw HTTP response.
+    -- An idle position check is a success. Waiting for a seed is not.
+    select jsonb_object_agg(k,at) into successes from (
+      select k,max(dispatched) as at
+      from ethan_minute.runs cross join unnest(array['paper','short','derivatives',
+        'portfolio','portfolioShort','portfolioDerivatives']) as keys(k)
+      where account=owner and slot is not null and status in ('ok','partial')
+        and dispatched>=now()-interval '7 days'
+        and summary->>k in ('saved','idle','duplicate')
+      group by k
+    ) as last_seen;
+    -- Return only completed UTC minute numbers in the latest observed session.
+    -- The app uses its trading calendar to check coverage, including early closes.
+    select jsonb_agg(slot order by slot) into completed from ethan_minute.runs
+      where account=owner and slot is not null and status in ('ok','partial')
+        and dispatched >= (date_trunc('day',latest at time zone 'America/New_York') at time zone 'America/New_York')
+        and dispatched<=latest;
     return jsonb_build_object('enabled',exists(
-      select 1 from cron.job where jobname='ethan-paper-minute-v1' and active))
+      select 1 from cron.job where jobname='ethan-paper-minute-v1' and active),
+      'lastSuccess',coalesce(successes,'{}'::jsonb),'completed',coalesce(completed,'[]'::jsonb))
       || coalesce(result,'{"at":null,"status":null,"summary":null}'::jsonb);
   elsif op='claim' then
     update ethan_minute.runs set status='running',account=owner

@@ -15,7 +15,8 @@ type Account={cash:number;equity:number;signal?:Signal;holding?:Position;note:st
 export type Session={day:string;slot:string;now:number;anchor:Quotes;stock:Account;option:Account;
   waitingForOpen?:boolean;monitoring?:boolean};
 export type Tick=PaperObservation & {quotes:Quotes};
-export type ShortPoint={day:string;equity:Record<Leg,number>;gaps:Record<Leg,boolean>;closed:boolean};
+export type ShortPoint={day:string;equity:Record<Leg,number>;gaps:Record<Leg,boolean>;closed:boolean;
+  trades?:Record<Leg,number>;fees?:Record<Leg,number>};
 export type ShortHistory={points:ShortPoint[];details:Session[]};
 const cents=(n:number)=>Math.round(n*100)/100;
 const mid=(q:Book)=>(q.bid+q.ask)/2;

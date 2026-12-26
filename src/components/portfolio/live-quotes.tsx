@@ -11,12 +11,13 @@ export function LiveQuotes({ prices, masked, failed, streaming }: { streaming?:b
     <div className="quote-columns"><span>证券</span><span>最新价</span><span>涨跌幅</span></div>
     {Object.entries(prices).map(([symbol, q]) => {
       const change = q.close && q.close > 0 ? (q.price / q.close - 1) * 100 : null;
+      const source=withQuote(null,q)?.source;
       return <details key={symbol} name="quote-symbol">
         <summary>
-          <span>{symbol}{!q.realtime && <em>延迟</em>}</span><strong>{usd(q.price)}</strong>
+          <span>{symbol}{source!=='嘉信实时' && <em>{!q.realtime?'延迟':source==='嘉信旧报价'?'旧报价':'盘外'}</em>}</span><strong>{usd(q.price)}</strong>
           <span className={tone(change, masked)}>{signed(change,masked,true)}</span>
         </summary>
-        <small>{withQuote(null,q)?.source} · {new Date(q.at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})}</small>
+        <small>{source} · {new Date(q.at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})}</small>
         <small>买 {usd(q.bid)} · 卖 {usd(q.ask)} · 成交量 {q.volume == null ? '—' : qty(q.volume)}</small>
       </details>;
     })}

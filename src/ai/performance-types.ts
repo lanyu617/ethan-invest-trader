@@ -15,13 +15,23 @@ export interface PaperOrigin {
   shares:number;
   initial:number;
 }
+export const minuteGroups = ['paper','short','derivatives','portfolio','portfolioShort','portfolioDerivatives'] as const;
+export const minuteOutcomes = ['saved','duplicate','idle','skipped','waiting','pending','partial','stale','conflict','failed'] as const;
+export type MinuteGroup = typeof minuteGroups[number];
+export type MinuteOutcome = typeof minuteOutcomes[number];
 export interface MinuteStatus {
   enabled:boolean;
   at:string|null;
   status:'ok'|'partial'|'failed'|null;
+  summary?:Partial<Record<MinuteGroup,MinuteOutcome>>;
+  lastSuccess?:Partial<Record<MinuteGroup,string>>;
+  coverage?:{day:string;expected:number;completed:number};
 }
 
 export interface PaperPoint {
+  version?:string;
+  reviewModel?:string;
+  fees?:Balances<number>;
   satellite?:PaperSatellite;
   initial?:number;
   lab?:import('./strategy-lab').LabPoint;

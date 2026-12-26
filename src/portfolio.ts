@@ -1,3 +1,6 @@
+import { earlyClose, marketTime, newYorkDay } from './ai/market-clock.mjs';
+import { isTradingDay, nextDay } from './ai/market-session';
+
 export interface Entry {id:string;kind:'buy'|'sell'|'dividend'|'split'|'cash'|'cash-out'|'income';at:string;price:number;shares:number;fee:number;note:string;symbol?:string;amount?:number;tradeDate?:string;datePrecision?:'day'}
 export const isCash = (kind: Entry['kind']) => kind === 'cash' || kind === 'cash-out';
 export const symbolOf = (entry: Entry) => entry.symbol ?? 'TQQQ';
@@ -27,16 +30,25 @@ export function bookEvents(entries:Entry[],market?:Market|null):Entry[]{
  const events=[...entries,...(market?.splits??[]).filter(s=>Date.parse(s.at)>first&&!entries.some(t=>t.kind==='split'&&beijingDay(t.at)===beijingDay(s.at))).map(s=>({id:'split-'+s.at,kind:'split' as const,at:s.at,price:s.ratio,shares:1,fee:0,note:''}))].sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)||a.id.localeCompare(b.id));
  return events;
 }
-type Sale = {entry:Entry; profit:number; cost:number};
-function singleBook(entries:Entry[],market?:Market|null,until=Infinity,sales?:Sale[]){
+export type Sale = {entry:Entry; profit:number; cost:number; daysHeld:number};
+// Each cursor is private to a single, chronologically ordered replay. Advance a
+// holding once for all its valuation dates, using the same rules as a single NAV.
+function bookCursor(entries:Entry[],market?:Market|null,sales?:Sale[]){
+ const events=bookEvents(entries,market);
+ let index=0,acquired=0,lastTrade=-Infinity;
  let shares=0,cost=0,realized=0,bought=0,fees=0,dividends=0,sold=0,deposits=0,withdrawals=0,cashRecorded=false;
- for(const t of bookEvents(entries,market)){if(Date.parse(t.at)>until)break;
-  if(t.kind==='buy'){const payment=t.amount??(t.shares*t.price+t.fee);cost+=payment;bought+=payment;shares+=t.shares;fees+=t.fee;}
+ function advance(until:number){
+ for(;index<events.length;index++){const t=events[index],at=Date.parse(t.at);if(at>until)break;
+  if(t.kind==='buy'||t.kind==='sell'||t.kind==='split')lastTrade=at;
+  if(t.kind==='buy'){
+   acquired=(acquired*shares+at*t.shares)/(shares+t.shares);
+   const payment=t.amount??(t.shares*t.price+t.fee);cost+=payment;bought+=payment;shares+=t.shares;fees+=t.fee;
+  }
   else if(t.kind==='sell'){
    if(t.shares>shares+1e-7)throw Error('卖出数量超过当时持仓，请补录较早的买入或核对拆股。');
    const removed=shares?cost*t.shares/shares:0;
    const proceeds=t.amount??(t.shares*t.price-t.fee);
-   sales?.push({entry:t,profit:proceeds-removed,cost:removed});
+   sales?.push({entry:t,profit:proceeds-removed,cost:removed,daysHeld:Math.max(0,at-acquired)/86400000});
    realized+=proceeds-removed;sold+=proceeds;cost-=removed;shares-=t.shares;fees+=t.fee;
    if(Math.abs(shares)<1e-7){shares=0;cost=0;}
   }
@@ -49,9 +61,11 @@ function singleBook(entries:Entry[],market?:Market|null,until=Infinity,sales?:Sa
  // Older ledgers have no funding records: do not invent an opening balance.
  const cash=cashRecorded||(!bought&&!sold&&!dividends)?deposits-withdrawals-bought+sold+dividends:null;
  return {shares,cost,average:shares?cost/shares:null,realized,bought,fees,dividends,sold,cash,deposits,withdrawals};
+ }
+ return {advance,get lastTrade(){return lastTrade;},get funded(){return cashRecorded;}};
 }
-function singleValue(entries:Entry[],market:Market|null,mark:Mark|null,until=Infinity){
- const b=singleBook(entries,market,until);const valid=mark&&Date.parse(mark.at)<=until&&!entries.some(t=>Date.parse(t.at)>Date.parse(mark.at)&&Date.parse(t.at)<=until&&(t.kind==='buy'||t.kind==='sell'||t.kind==='split'));
+function singleValue(book:ReturnType<typeof bookCursor>,mark:Mark|null,until:number){
+ const b=book.advance(until);const valid=mark&&Date.parse(mark.at)<=until&&book.lastTrade<=Date.parse(mark.at);
  const unrealized=b.shares===0?0:valid?b.shares*mark!.price-b.cost:null;
  const total=unrealized===null?null:b.realized+b.dividends+unrealized;
  const marketValue=unrealized===null?null:b.cost+unrealized;
@@ -68,44 +82,146 @@ function groups(entries:Entry[]){
  return [...result];
 }
 export function book(entries:Entry[],market?:Market|null,until=Infinity){
- const base=singleBook(entries.filter(e=>isCash(e.kind)||e.kind==='income'),null,until);
- const positions=groups(entries).map(([symbol,rows])=>({symbol,...singleBook(rows,marketFor(market,symbol),until)}));
+ const cash=bookCursor(entries.filter(e=>isCash(e.kind)||e.kind==='income'));
+ const positions=groups(entries).map(([symbol,rows])=>({symbol,...bookCursor(rows,marketFor(market,symbol)).advance(until)}));
+ return aggregate(cash,positions,until);
+}
+function aggregate<T extends ReturnType<ReturnType<typeof bookCursor>['advance']>>(cash:ReturnType<typeof bookCursor>,positions:T[],until:number){
+ const base=cash.advance(until);
  for(const p of positions)for(const key of ['shares','cost','realized','bought','fees','dividends','sold'] as const)base[key]+=p[key];
  base.average=positions.length===1?positions[0].average:null;
- const funded=entries.some(e=>isCash(e.kind)&&Date.parse(e.at)<=until);
- base.cash=funded||(!base.bought&&!base.sold&&!base.dividends)?base.deposits-base.withdrawals-base.bought+base.sold+base.dividends:null;
+ base.cash=cash.funded||(!base.bought&&!base.sold&&!base.dividends)?base.deposits-base.withdrawals-base.bought+base.sold+base.dividends:null;
  return {...base,positions};
 }
-const markSeries=new WeakMap<Market,Mark[]>();
-function latestMark(market:Market|null,until:number):Mark|null {
- if(!market)return null;
- let series=markSeries.get(market);
- if(!series){series=[...market.marks,{at:market.at,price:market.price}].filter(m=>m.price>0&&Number.isFinite(Date.parse(m.at))).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));markSeries.set(market,series);}
+const markSeries=new WeakMap<Mark[],Mark[]>();
+function latestDaily(market:Market,until:number):Mark|null {
+ let series=markSeries.get(market.marks);
+ if(!series){series=market.marks.filter(m=>m.price>0&&Number.isFinite(Date.parse(m.at))).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));markSeries.set(market.marks,series);}
  let lo=0,hi=series.length;
  while(lo<hi){const mid=(lo+hi)>>>1;if(Date.parse(series[mid].at)<=until)lo=mid+1;else hi=mid;}
  return series[lo-1]??null;
 }
-export function value(entries:Entry[],market:Market|null,mark:Mark|null,until=Infinity){
- const b=book(entries,market,until);
- const positions=groups(entries).map(([symbol,rows])=>{
+function latestMark(market:Market|null,until:number):Mark|null {
+ if(!market)return null;
+ const prior=latestDaily(market,until),live=Date.parse(market.at);
+ return market.price>0&&live<=until&&(!prior||live>=Date.parse(prior.at))?market:prior??null;
+}
+const brokerFeed=(q:Market)=>q.source!=='Manual quote' &&
+  (q.dailySource==='Schwab'||q.source?.startsWith('嘉信')||q.source==='Schwab');
+// Schwab's completed bars share the exact exchange close (including early
+// closes). Live trades arrive asynchronously; tolerate the same two-minute
+// skew as the quote display, but never carry a price over a missing close.
+function minimumPriceTime(feeds:Market[],until:number){
+ let close=-Infinity,live=-Infinity;
+ for(const q of feeds){
+  const daily=latestDaily(q,until);
+  if(daily)close=Math.max(close,Date.parse(daily.at));
+  const at=Date.parse(q.at);
+  if(q.price>0&&at<=until)live=Math.max(live,at);
+ }
+ return Math.max(close,live-120000);
+}
+function valuationCursor(entries:Entry[],market:Market|null){
+ const cash=bookCursor(entries.filter(e=>isCash(e.kind)||e.kind==='income'));
+ const feeds=market?[market,...Object.values(market.assets??{})].filter(brokerFeed):[];
+ const assets=groups(entries).map(([symbol,rows])=>{
   const quote=marketFor(market,symbol);
-  const estimate=mark&&mark.price>0&&(mark.symbol??'TQQQ')===symbol?mark:latestMark(quote,until);
-  return {symbol,...singleValue(rows,quote,estimate,until)};
+  return {symbol,quote,book:bookCursor(rows,quote)};
  });
+ return (mark:Mark|null,until:number)=>{
+ const minimum=minimumPriceTime(feeds,until);
+ const positions=assets.map(({symbol,quote,book})=>{
+  const estimate=mark&&mark.price>0&&(mark.symbol??'TQQQ')===symbol?mark:latestMark(quote,until);
+  const usable=estimate && (quote?.source==='Manual quote'||Date.parse(estimate.at)>=minimum);
+  return {symbol,...singleValue(book,usable?estimate:null,until)};
+ });
+ const b=aggregate(cash,positions,until);
  const known=positions.every(p=>p.unrealized!==null);
  const unrealized=known?positions.reduce((n,p)=>n+p.unrealized!,0):null;
  const total=unrealized===null?null:b.realized+b.dividends+unrealized;
  const marketValue=unrealized===null?null:b.cost+unrealized;
  return {...b,positions,unrealized,total,rate:total!==null&&b.bought?total/b.bought*100:null,marketValue,totalAssets:b.cash===null||marketValue===null?null:b.cash+marketValue};
+ };
 }
-export function history(entries:Entry[],market:Market|null){
+export function value(entries:Entry[],market:Market|null,mark:Mark|null,until=Infinity){
+ return valuationCursor(entries,market)(mark,until);
+}
+
+type Point=ReturnType<typeof value>&{day:string;at:string;missingPriorClose?:true};
+type DailyCache={quotes:[string,Market][];dates:Map<string,string>;points:Point[];includeEvents:boolean};
+const previousCloses=new Map<string,number>();
+function priorClose(time:number){
+ const day=newYorkDay(time);
+ const cached=previousCloses.get(day);
+ if(cached!==undefined)return cached;
+ let previous=nextDay(day,-1);
+ while(!isTradingDay(previous))previous=nextDay(previous,-1);
+ const at=Date.parse(marketTime(previous,earlyClose(previous)?13:16));
+ previousCloses.set(day,at);
+ return at;
+}
+// Ledger, split and daily arrays are immutable snapshots. They are replaced by
+// the owner on edits/sync. Keep just one timeline per ledger, only in memory.
+const dailyCache=new WeakMap<Entry[],DailyCache>();
+export function history(entries:Entry[],market:Market|null,includeEvents=false):Point[]{
  if(!entries.length||!market)return [];
  const first=Math.min(...entries.map(t=>Date.parse(t.at)));
- const quotes=[market,...Object.values(market.assets??{})];
- const timestamps=[...new Set(quotes.flatMap(q=>[...q.marks,{at:q.at,price:q.price}].map(m=>m.at)))].filter(at=>Date.parse(at)>=first).sort((a,b)=>Date.parse(a)-Date.parse(b));
- const days=new Map<string,ReturnType<typeof value>&{day:string;at:string}>();
- for(const at of timestamps)days.set(beijingDay(at),{...value(entries,market,latestMark(market,Date.parse(at)),Date.parse(at)),day:beijingDay(at),at});
- return [...days.values()];
+ const quotes:[string,Market][]=[['TQQQ',market],...Object.entries(market.assets??{})];
+ const cache=dailyCache.get(entries);
+ const reuse=cache && cache.includeEvents===includeEvents && quotes.length===cache.quotes.length && quotes.every(([s,q],i)=>{
+  const [name,prev]=cache.quotes[i];
+  return s===name && brokerFeed(q)===brokerFeed(prev) && (q.marks===prev.marks||(!q.marks.length&&!prev.marks.length)) &&
+    (q.splits===prev.splits||(!q.splits.length&&!prev.splits.length));
+ });
+ function include(dates:Map<string,string>,at:string){
+  const time=Date.parse(at);
+  if(!(time>=first))return;
+  const day=beijingDay(at),prior=dates.get(day);
+  if(!prior||time>Date.parse(prior))dates.set(day,at);
+ }
+ const dates=reuse?cache.dates:new Map<string,string>();
+ if(!reuse){
+  for(const [,q] of quotes)for(const m of q.marks)include(dates,m.at);
+  // Keep separate days when multiple closes or dividends arrive between
+  // quotes. Partial sales require a subsequent price, even on a split day.
+  if(includeEvents){
+   for(const e of entries)if(!isCash(e.kind))include(dates,e.at);
+   for(const [symbol,rows] of groups(entries)){
+    const quote=marketFor(market,symbol);
+    if(quote?.splits.length)for(const event of bookEvents(rows,quote))if(event.kind==='split')include(dates,event.at);
+   }
+  }
+ }
+ const days=new Map(dates);
+ let changed=reuse?Infinity:-Infinity;
+ for(const [i,[,q]] of quotes.entries()){
+  include(days,q.at);
+  if(!reuse)continue;
+  const old=cache.quotes[i][1];
+  if(q.at!==old.at||q.price!==old.price){
+   for(const at of [q.at,old.at])if(at)changed=Math.min(changed,Date.parse(at));
+  }
+ }
+ const points=reuse?cache.points.filter(p=>Date.parse(p.at)<changed && days.get(p.day)===p.at):[];
+ const cutoff=points.at(-1)?.day??'';
+ const pending=[...days.keys()].filter(day=>day>cutoff).sort();
+ if(pending.length){
+  const advance=valuationCursor(entries,market);
+  const feeds=quotes.map(([,q])=>q).filter(brokerFeed);
+  for(const day of pending){
+   const at=days.get(day)!;
+   const time=Date.parse(at), point=advance(null,time);
+   // A complete outage produces no timestamp at all. Check the US calendar
+   // before merging adjacent Beijing dates into a one-day gain. Do not require
+   // an equity close when the entire portfolio held only cash.
+   const expected=feeds.length?priorClose(time):-Infinity;
+   const missing=expected>=first && !feeds.some(q=>Date.parse(latestMark(q,expected)?.at??'')===expected)
+     && (points.at(-1)?.shares??point.shares)>0;
+   points.push({...point,day,at,...(missing?{missingPriorClose:true as const}:{})});
+  }
+ }
+ dailyCache.set(entries,{quotes,dates,points:points.slice(),includeEvents});
+ return points;
 }
 type Peak = {amount:number|null; rate:number|null};
 function recordPeak(peak:Peak,profit:number|null,cost:number){
@@ -114,7 +230,12 @@ function recordPeak(peak:Peak,profit:number|null,cost:number){
  if(peak.amount===null||profit>peak.amount)peak.amount=profit;
  if(peak.rate===null||rate>peak.rate)peak.rate=rate;
 }
-export function profitPeaks(entries:Entry[],market:Market|null,points=history(entries,market)){
+export function saleResults(entries:Entry[],market:Market|null){
+ const sales:Sale[]=[];
+ for(const [symbol,rows] of groups(entries))bookCursor(rows,marketFor(market,symbol),sales).advance(Infinity);
+ return sales.sort(({entry:a},{entry:b})=>Date.parse(a.at)-Date.parse(b.at)||a.id.localeCompare(b.id));
+}
+export function profitPeaks(entries:Entry[],market:Market|null,points=history(entries,market),sales=saleResults(entries,market)){
  const floating:Peak={amount:null,rate:null}, realized:Peak={amount:null,rate:null};
  for(const point of points){
   if(point.shares>0)recordPeak(floating,point.unrealized,point.cost);
@@ -122,9 +243,6 @@ export function profitPeaks(entries:Entry[],market:Market|null,points=history(en
 
  // Use each symbol's weighted costs, then replay its sale results in account
  // order. Daily valuations alone would miss sales on the same or unpriced days.
- const sales:Sale[]=[];
- for(const [symbol,rows] of groups(entries))singleBook(rows,marketFor(market,symbol),Infinity,sales);
- sales.sort(({entry:a},{entry:b})=>Date.parse(a.at)-Date.parse(b.at)||a.id.localeCompare(b.id));
  let profit=0, soldCost=0;
  for(const sale of sales){
   profit+=sale.profit;
@@ -140,15 +258,26 @@ export function periodKey(day:string,period:string){
 export function periods(points:ReturnType<typeof history>,period:string,entries:Entry[]){
  // Open periods accumulate through the latest available valuation; complete refers
  // to valuation coverage, not whether the calendar day/week/month/year has ended.
- const groups=new Map<string,{key:string;pnl:number;rate:number|null;complete:boolean}>();
- for(const p of points){const key=periodKey(p.day,period);let g=groups.get(key);if(!g){g={key,pnl:0,rate:null,complete:true};groups.set(key,g);}
+ const groups=new Map<string,{key:string;pnl:number|null;rate:number|null;complete:boolean}>();
+ const first=entries.length?beijingDay(entries[0].at):'';
+ let earlier:Point|undefined;
+ for(const [i,p] of points.entries()){const key=periodKey(p.day,period);let g=groups.get(key);if(!g){
+  earlier=points[i-1];
+  g={key,pnl:null,rate:null,complete:true};groups.set(key,g);
+ }
   // Period return uses beginning market value plus gross purchases during the period (not annualized/TWR).
-  const earlier=points.filter(x=>periodKey(x.day,period)<key).at(-1);
   const opening=earlier?.marketValue??0;const buys=p.bought-(earlier?.bought??0);
-  const start=earlier?.total??0;g.pnl=p.total===null?0:p.total-start;g.rate=p.total!==null&&opening+buys>0?g.pnl/(opening+buys)*100:null;
   const boundary=period==='year'?key+'-01-01':period==='month'?key+'-01':key.slice(0,10);
-  const startedHere=entries.length>0&&beijingDay(entries[0].at)>=boundary;
-  const hasOpening=earlier&&Date.parse(boundary+'T00:00:00+08:00')-Date.parse(earlier.at)<=4*86400000;
-  if(p.total===null||(!startedHere&&!hasOpening))g.complete=false;
+  const startedHere=!earlier&&first>=boundary;
+  const hasOpening=earlier&&earlier.total!==null&&earlier.marketValue!==null&&Date.parse(boundary+'T00:00:00+08:00')-Date.parse(earlier.at)<=4*86400000;
+  // An interior gap leaves a break in the curve. The period P&L depends on
+  // the two endpoints, so a later valid close can restore a month or year.
+  const gap=period==='day' && p.missingPriorClose;
+  g.complete=!gap && p.total!==null && !!(startedHere||hasOpening);
+  // Keep the first observed cumulative amount available to callers, with
+  // complete=false where its opening date is unknown. Never substitute zero
+  // for a recorded but unpriced opening position.
+  g.pnl=gap||p.total===null||earlier?.total===null?null:p.total-(earlier?.total??0);
+  g.rate=g.complete&&g.pnl!==null&&opening+buys>0?g.pnl/(opening+buys)*100:null;
  }return [...groups.values()];
 }

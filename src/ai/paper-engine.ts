@@ -343,7 +343,10 @@ export function settle(state:PaperState):{ledger:Ledgers;row:StoredDay}|null {
   if(!signals.length) notes.push('等待有效信号');
   else if(signals[0].status==='paused') notes.push('QQQ 暂停新增');
   if(closed && !decision) notes.push('未取得定时复核');
-  const point:PaperPoint={day,price,equity,closed,incomplete,impact,reviewed,deferred:canceled.length>0,utilization,trades};
+  // Keep light-weight comparison inputs once the latest 30 details roll off.
+  const fees=byAccount(a=>orders.reduce((n,o)=>n+(o.account===a && o.fill?o.fill.fee:0),0));
+  const point:PaperPoint={day,price,equity,closed,incomplete,impact,reviewed,deferred:canceled.length>0,
+    utilization,trades,fees,version,...(reviewed && decision?.model ? {reviewModel:decision.model}:{})};
   if(state.origin) point.initial=state.origin.initial;
   if(frame.satellite) point.satellite=frame.satellite;
   if(decision?.costMicros!=null) point.reviewCostMicros=decision.costMicros;

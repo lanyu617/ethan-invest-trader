@@ -4,9 +4,11 @@ import { brokerMarket, type Source } from './broker-market';
 import { brokerPortfolio } from '../lib/broker-portfolio';
 import { cloudSchwab } from './schwab';
 import { store } from '../../server/store.mjs';
-import { alertMessage, alertSlot, isReviewSlot } from '../ai/market-alert';
+import { alertMessage, alertSlot, isReviewSlot, ALERT_MINUTES } from '../ai/market-alert';
+import { alertHit, parseAlerts, shouldNotify } from '../lib/alert-rules';
 import { sameRisk } from '../ai/day-plan';
 import { marketTime, newYorkDay } from '../ai/market-clock.mjs';
+import { isTradingDay, nextDay } from '../ai/market-session';
 import { indicators } from '../ai/metrics';
 import { DEFAULT_RISK_SETTINGS, portfolioFingerprint, type AnalysisReport, type RiskSettings, type ResearchPreview } from '../ai/types';
 import { decodeState, freshState } from '../core';
@@ -78,15 +80,22 @@ export async function scanMarket(settings:Preferences|null, inputs?: Source & { 
   }
   const decision:{model?:string;reason?:string;costMicros?:number}={};
   const orderFeed=source.broker?.snapshot?.accounts[0]?.orderFeed;
-  return {data,masked,orderFeed,quote:quotes.TQQQ,qqq:quotes.QQQ,review,recheck,decision};
+  return {data,masked,alerts:parseAlerts(saved?.state?.preferences?.alerts),orderFeed,quote:quotes.TQQQ,qqq:quotes.QQQ,review,recheck,decision};
 }
 
-export function summarize(slot:Slot,claim:Claim,scan:Awaited<ReturnType<typeof scanMarket>>|null,now:number) {
-  const quote=scan?.quote;
+export function summarize(slot:Slot,claim:Claim,scan:Awaited<ReturnType<typeof scanMarket>>|null,now:number,sampledAt=now) {
+  const raw=scan?.quote;
+  // A trade after the bell is not the closing print. Prefer the verified
+  // session bar, and wait for it on the existing retry schedule otherwise.
+  const close=slot.close && raw?.dailySource==='Schwab' && Date.parse(slot.end)<=sampledAt
+    ? raw.marks.findLast(m=>m.price>0 && Date.parse(m.at)===Date.parse(slot.end)) : null;
+  const quote=close && raw ? {...raw,at:close.at,price:close.price}:raw;
   const quoteAt=quote?.at??'';
   const time=Date.parse(quoteAt);
   const fresh=!!quote && time>=Date.parse(marketTime(slot.day,9,30)) && time<=now+60000 && time>now-1200000;
-  const prior=quote?indicators(quote,now).recentCloses.filter(c=>newYorkDay(Date.parse(c.at))<slot.day).at(-1)?.price:null;
+  let previous=nextDay(slot.day,-1);
+  while(!isTradingDay(previous)) previous=nextDay(previous,-1);
+  const prior=quote?indicators(quote,now).recentCloses.findLast(c=>newYorkDay(Date.parse(c.at))===previous)?.price:null;
   const prefs=claim.preferences?.day===slot.day?claim.preferences:null;
   const plan=scan?.data.dayPlan;
   const usable=plan && Date.parse(plan.expiresAt)>now && !prefs?.conflict && !slot.close;
@@ -94,8 +103,12 @@ export function summarize(slot:Slot,claim:Claim,scan:Awaited<ReturnType<typeof s
     price:fresh?quote.price:0,quoteAt,previous:claim.previous,prior:prior??null,
     plan:usable?plan:undefined,masked:scan?.masked??true,handledIds:plan && scan?.orderFeed ? heldIds(plan,scan.orderFeed,now) : prefs?.handledIds??[],holdBuys:!!prefs?.holdBuys
   });
-  const wait=!fresh || (slot.close?time<Date.parse(slot.end):!plan || (plan.blocked && /时段|报价|日线/.test(plan.reason??'')));
-  return {message,price:fresh?quote.price:null,retry:wait && now<Date.parse(slot.at)+4*60000};
+  const wait=!fresh || (slot.close?time!==Date.parse(slot.end):!plan || (plan.blocked && /时段|报价|日线/.test(plan.reason??'')));
+  const eligible=slot.close ? !!close || (time===Date.parse(slot.end) && quote?.source==='嘉信休市 / 盘外') : quote?.source==='嘉信实时';
+  const hit=scan?.alerts && fresh && (!!close || time>sampledAt-120000) && time<=sampledAt && eligible
+    ? alertHit(scan.alerts,quote.price,prior) : '';
+  if(hit && !scan?.masked) message.title+=' · '+hit;
+  return {message,hit,quoteAt,price:fresh?quote.price:null,retry:wait && now<Date.parse(slot.at)+4*60000};
 }
 
 interface Watch {
@@ -105,6 +118,7 @@ interface Watch {
   derivatives?:(tick:Parameters<typeof recordDerivatives>[1])=>Promise<string>;
   streamCheck?:()=>Promise<object>;
   paperReady?:()=>Promise<boolean>;
+  fallbackRules?:()=>Promise<ReturnType<typeof parseAlerts>>;
   seal:(report:AnalysisReport)=>string;
   send:(device:PushSubscription,msg:Message)=>Promise<'sent'|'failed'|'expired'>;
   remove:(endpoint:string)=>Promise<unknown>;
@@ -169,7 +183,7 @@ export async function runWatch(deps:Watch) {
     return 200;
   }
   if(!slot) return 200;
-  const initial=summarize(slot,claim,reading,now());
+  const initial=summarize(slot,claim,reading,observed);
   if(initial.retry) { await work('retry'); return 200; }
   // Start the separate experiment on the claimed slot before a news review
   // can delay sampling. Only the public index ETF snapshot is shared.
@@ -191,13 +205,12 @@ export async function runWatch(deps:Watch) {
     model:reading?.decision?.model??'',canceled:0,
     applied:eligible && (verdict==='avoid'||verdict==='observe'||verdict==='consider')
   }:null;
-  const {message,price}=scheduled?summarize(slot,claim,reading,now()):initial;
+  const {message,price,hit,quoteAt}=scheduled?summarize(slot,claim,reading,now(),observed):initial;
   if(outcome && reading && !reading.masked) {
     const label={consider:'AI 已复核',observe:'AI 建议观察',avoid:'AI 建议暂缓',skipped:'AI 未运行',
       failed:'AI 未完成',changed:'计划有变',expired:'AI 报价已过期'}[outcome];
     message.title+=' · '+label;
   }
-  const quoteAt=reading?.quote?.at;
   const observation=price!==null && quoteAt?{quoteAt}:{};
   const devices=await work('record',{...message,price,at:slot.at,...observation}) as PushSubscription[]|null;
   if(!devices) { await Promise.all([experiment,shortTask]); return 200; }
@@ -205,7 +218,12 @@ export async function runWatch(deps:Watch) {
   // Neither the price provider nor a simulation failure can block push delivery.
   const tracking=deps.track?.({day:slot.day,slot:slot.key,observed,now:now(),
     tqqq:reading?.quote,qqq:reading?.qqq,decision}).catch(()=>'failed');
-  const outcomes=await Promise.all(devices.map(async device=>{
+  // Keep recording every slot, including unnotified ones. A failed scan cannot
+  // turn a threshold-only subscription back into eight daily notifications.
+  const rules=reading?.alerts ?? (!reading && deps.fallbackRules ? await deps.fallbackRules().catch(()=>null) : parseAlerts(undefined));
+  const first=Date.parse(slot.at)===Date.parse(marketTime(slot.day,9,30+ALERT_MINUTES[0]));
+  const targets=rules && shouldNotify(rules,hit,first,slot.close)?devices:[];
+  const outcomes=await Promise.all(targets.map(async device=>{
     const outcome=await send(device,message).catch(()=>'failed');
     if(outcome==='expired') await remove(device.endpoint).catch(()=>{});
     return outcome;
@@ -222,6 +240,7 @@ export async function marketWatch(token:string) {
   const owner=config().accountKey;
   return runWatch({
     now:Date.now,work:marketWork(owner,token),scan:scanMarket,send:sendMarketPush,
+    fallbackRules:async()=>parseAlerts((await store('state_get'))?.state?.preferences?.alerts),
     seal:report=>sealReview(owner,report),
     ...scheduledPaper(owner),
     async streamCheck(){

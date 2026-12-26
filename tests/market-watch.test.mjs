@@ -42,6 +42,25 @@ function setup() {
   return {events,messages,deps};
 }
 
+test('threshold-only push filters delivery, preserves recording, paper runs and privacy',async()=>{
+  for(const [above,masked,source,expected] of [[102,false,'嘉信实时',0],[101,false,'嘉信实时',3],[101,true,'嘉信实时',3],[101,false,'嘉信延迟',0]]){
+    const {deps,events,messages}=setup();
+    const reading=data();
+    reading.alerts={mode:'hits',above,below:null,move:null};
+    reading.quote.source=source;
+    reading.masked=masked;
+    deps.scan=async()=>reading;
+    let tracked=0;
+    deps.track=async()=>{tracked++;return 'saved';};
+    assert.equal(await runWatch(deps),200);
+    assert.equal(tracked,1);
+    assert.equal(messages.length,expected);
+    assert(events.some(e=>e.op==='record'));
+    assert.equal(events.at(-1).op,'done');
+    if(expected) assert.equal(messages[0].title.includes('达到上方价格'),!masked);
+  }
+});
+
 test('automatic scan reads the ledger once, uses the free research plan and never reserves model spend',async t=>{
   t.mock.method(Date,'now',()=>at);
   const calls=[],state=freshState(),{quote}=data();
@@ -284,4 +303,27 @@ test('closing summary compares the previous day even if today has closed, and ne
   assert.match(summary.message.title,/收盘.*\+1.00%/);
   assert.doesNotMatch(summary.message.body,/待挂/);
   assert(summarize(close,claim,data(closeTime-1000),closeTime).retry);
+});
+
+test('threshold uses original sampling time, excludes stale baselines and post-close trades',()=>{
+  const scan=data();
+  scan.alerts={mode:'hits',above:null,below:null,move:1};
+  scan.quote.source='嘉信实时';
+  assert.equal(summarize(slot,claim,scan,at+150000,at).hit,'涨跌幅达标');
+  scan.masked=true;
+  assert.doesNotMatch(summarize(slot,claim,scan,at+150000,at).message.title,/达标/);
+  scan.quote.marks.pop();
+  assert.equal(summarize(slot,claim,scan,at).hit,'');
+  const end=Date.parse(day+'T21:00:00Z'),close=alertSlot(end);
+  scan.quote={...scan.quote,at:new Date(end+1000).toISOString(),source:'嘉信休市 / 盘外',dailySource:'Schwab'};
+  scan.alerts.above=100;
+  const after=summarize(close,claim,scan,end+10000);
+  assert.equal(after.retry,true);
+  assert.equal(after.hit,'');
+  assert.doesNotMatch(after.message.title,/收盘/);
+  scan.quote.marks.push({at:close.at,price:102});
+  const official=summarize(close,claim,scan,end+180000);
+  assert.equal(official.hit,'达到上方价格');
+  assert.equal(official.price,102);
+  assert.equal(official.quoteAt,close.at);
 });

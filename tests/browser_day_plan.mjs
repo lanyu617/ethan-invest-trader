@@ -191,7 +191,7 @@ export async function checkDayPlan(browser, base, login) {
     await page.evaluate(()=>{
       const day='2026-12-09',at=day+'T15:33:00Z';
       const intraday={TQQQ:{through:at,count:63,windows:[],vwap:47,vsVwapPct:1.5,rsi14:55,atr14:.1,volumeDays:5,relativeVolume:1.1,maxCloseDrawdownPct:-1}};
-      const plan={id:'live',dataSource:'schwab',day,asOf:at,expiresAt:day+'T15:44:00Z',quote:48,quoteAt:at,
+      const plan={id:'live',accountRef:'example',dataSource:'schwab',day,asOf:at,expiresAt:day+'T15:44:00Z',quote:48,quoteAt:at,
         risk:{maxPositionPct:100,maxLossPct:30,reserveCash:0},intraday,
         orders:[{id:'buy-4680',side:'buy',price:46.8,shares:2,allocations:[{sleeve:1,shares:2}]}]};
       localStorage.setItem('ethan-day-v1:test-owner',JSON.stringify({plan,marked:{}}));
@@ -212,6 +212,18 @@ export async function checkDayPlan(browser, base, login) {
     await page.setViewportSize({width:320,height:844});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await card.screenshot({path:'.local-data/test-evidence/auto-orders.png'});
+    const recheck=page.waitForResponse(r=>r.url().endsWith('/api/ai') && r.request().method()==='POST');
+    await context.route('**/api/ai',route=>route.fulfill({status:503,json:{error:'测试期间暂不可用'}}));
+    await page.evaluate(()=>{
+      const key='ethan-day-v1:test-owner';
+      const saved=JSON.parse(localStorage.getItem(key));
+      saved.plan.accountRef='another-account';
+      localStorage.setItem(key,JSON.stringify(saved));
+      window.dispatchEvent(new StorageEvent('storage',{key}));
+    });
+    await card.locator('small').filter({hasText:'部分成交 1/2'}).waitFor({state:'hidden'});
+    assert.equal((await recheck).request().postDataJSON().preview,true);
+    assert.equal(await card.getByText('$46.80',{exact:true}).count(),0);
     assert.deepEqual(errors, []);
     console.log('PASS: opening fallback, scheduled report, manual priority, local deletion, marks, privacy and expiry');
   } finally {

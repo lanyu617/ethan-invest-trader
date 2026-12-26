@@ -1,0 +1,51 @@
+.board { container:board / inline-size }
+.heading,.controls,.line { display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap }
+.heading select { background:var(--card); padding:5px 8px; min-height:36px; border:1px solid var(--line); border-radius:9px; font-size:13px }
+.controls { margin:6px 0 }
+.controls label { display:flex; align-items:center; gap:5px; font-size:13px; color:var(--muted); min-height:34px }
+.controls input { accent-color:var(--accent); width:16px; height:16px }
+.periods { display:flex; margin:10px 0; gap:3px; background:var(--surface); padding:3px; border-radius:11px; max-width:340px }
+.controls .periods { flex:auto; margin:0 }
+.periods button { flex:1; border-radius:8px; color:var(--muted); min-height:36px; font-size:13px; white-space:nowrap }
+.periods button[aria-pressed=true] { background:var(--card); color:var(--accent); box-shadow:0 1px 3px #15295d19; font-weight:600 }
+.note,.alert,.explain p,.monitor summary { font-size:13px; line-height:1.65; color:var(--muted) }
+.alert { color:var(--amber) }
+.ok { color:var(--positive) }
+.note+.heading,.alert+.heading { margin-top:16px }
+.note+.note,.alert+.note,.explain p+p { margin-top:6px }
+.empty { padding:16px 0; font-size:14px }
+.ranks { list-style:none; padding:0; margin:12px 0 0; display:grid; gap:10px }
+.ranks li { border:1px solid var(--line); border-radius:13px; padding:12px; min-width:0 }
+.ranks li:first-child { background:#f5f8ff; border-color:#c4d6ff }
+.ranks .note { margin-top:6px; font-size:12px }
+.line strong:last-child { margin-left:auto; font-size:17px }
+.index { display:inline-grid; min-width:23px; height:23px; place-content:center; border-radius:7px; background:var(--surface); color:var(--muted); font-weight:600; font-size:12px }
+.ranks li:first-child .index { background:var(--accent); color:white }
+.measures,.numbers { display:grid; gap:6px; color:var(--muted); font-size:12px; margin-top:10px }
+.measures { grid-template-columns:1.2fr 1fr .75fr 1.08fr }
+.measures span:last-child { text-align:right }
+.measures b { display:block; color:var(--ink); font-size:13px; font-weight:500; margin-top:2px }
+.numbers { grid-template-columns:1.2fr 1fr; background:var(--surface); border-radius:12px; margin:10px 0; padding:12px }
+.numbers strong { display:block; font-size:20px; margin-top:2px }
+.numbers span:last-child { color:var(--ink); text-align:right }
+.explain { border-top:1px solid var(--line); padding:12px 0 0; margin-top:14px }
+.explain summary { color:var(--muted); font-size:13px }
+.explain .heading { min-height:30px; font-size:13px }
+.breakdown,.health { margin:8px 0; font-size:12px; overflow-wrap:anywhere }
+.breakdown>div,.health>div { display:grid; align-items:center; gap:6px; padding:9px 0; text-align:right; border-bottom:1px solid var(--line) }
+.breakdown>div { grid-template-columns:1fr .45fr .75fr 1.1fr }
+.health>div { grid-template-columns:1.2fr .9fr 1.1fr }
+.health>div>:first-child,.breakdown>div>:first-child { text-align:left }
+.health>div:first-child,.breakdown>div:first-child { color:var(--muted) }
+.monitor { margin:0 0 12px; max-width:640px }
+.monitor[open] { background:var(--card); border-radius:14px; padding:12px; border:1px solid var(--line) }
+.monitor summary { min-height:32px; padding:6px 0; margin:0 }
+.monitor summary>span { display:inline-block; margin-right:8px }
+@container board (min-width:690px) {
+  .ranks { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@container board (max-width:305px) {
+  .ranks li { padding:10px }
+  .measures { gap:4px }
+  .measures b { font-size:12px }
+}

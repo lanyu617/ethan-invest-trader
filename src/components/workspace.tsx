@@ -1,7 +1,7 @@
 'use client';
 import { mergedPrices } from '../hooks/use-broker-stream';
 import { authorizationClock } from '../lib/account-risk';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { decodeState, freshState, type AppState } from '../core';
 import { LEGACY_KEY, useWorkspace, type WorkspaceModel } from '../hooks/use-workspace';
 import { usePwa } from '../hooks/use-pwa';
@@ -16,11 +16,12 @@ import { Button, Icon } from './ui';
 import { MarkForm, SaveForm, StrategyForm, TradeForm } from './forms';
 import { Overview } from './portfolio/overview';
 import { Transactions } from './portfolio/transactions';
-import { Performance } from './portfolio/performance';
+import { Performance, useJournalDraft } from './portfolio/performance';
 import { Quote } from './portfolio/shared';
 import { Settings } from './settings';
 import { BrandMark } from './brand-mark';
-import { AiAnalysis } from './ai-analysis';
+import { AiAnalysis, type PlanSummary } from './ai-analysis';
+import { DailyBrief } from './portfolio/daily-brief';
 
 type Page = 'decision' | 'holdings' | 'review' | 'analysis' | 'settings';
 type Dialog = { kind: 'trade'; id?: string } | { kind: 'mark' | 'strategy' | 'privacy' | 'install' | 'reset' } | { kind: 'delete'; id: string } | { kind: 'restore'; state: AppState; legacy?: boolean };
@@ -49,18 +50,28 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage }: {
 }) {
   const [page, setPage] = useState<Page>('decision'); const [dialog, setDialog] = useState<Dialog | null>(null);
   const schwab = useSchwab();
+  const journal=useJournalDraft(model.state.reviewNote);
+  const [summary,setSummary]=useState<PlanSummary>();
+  const [jump,setJump]=useState<{target:'plan'|'strategies'}|null>(null);
   const managed = model.brokerOnly || process.env.NODE_ENV === 'production' || !!schwab.view?.snapshot || schwab.view?.status === 'connected';
-  const broker = managed ? brokerPortfolio(model.state, schwab.view) : null;
+  // A quote update alone does not change the ledger, account limits or AI fingerprint.
+  const expired=!!schwab.view?.snapshot && Date.now()-schwab.view.snapshot.at>720000;
+  const broker = useMemo(()=>managed ? brokerPortfolio(model.state, schwab.view) : null,[managed,model.state,schwab.view,expired]);
   const displayed = broker?.state ?? model.state;
+  const orderFeed=!broker?.reason?broker?.account?.orderFeed:undefined;
+  const plan=broker?.account && summary?.latest?.accountRef===broker.account.id?summary.latest:undefined;
   const poll = useLivePrices(schwab.view?.status === 'connected', schwab.view?.snapshot?.at);
-  const prices=mergedPrices(poll.prices,schwab.stream.prices);
+  const prices=useMemo(()=>mergedPrices(poll.prices,schwab.stream.prices),[poll.prices,schwab.stream.prices]);
   const feed={prices,failed:poll.failed && !prices.TQQQ,streaming:schwab.stream.quotes};
   const auth=authorizationClock(schwab.view?.authorized);
-  const market = managed ? (schwab.view?.status === 'connected' ? applyPrices(model.automaticMarket, feed.prices, feed.failed) : null) : model.market;
+  const market = useMemo(()=>managed ? (schwab.view?.status === 'connected' ? applyPrices(model.automaticMarket, prices, feed.failed) : null) : model.market,
+    [managed,schwab.view?.status,model.automaticMarket,prices,feed.failed,model.market]);
   useEffect(() => {
     if (!requestedPage) return;
     setPage(requestedPage);
     window.scrollTo({ top: 0 });
+    if(requestedPage==='analysis') setJump({target:'plan'});
+    if(requestedPage==='settings') requestAnimationFrame(()=>document.getElementById('broker-account')?.scrollIntoView({block:'start'}));
     setRequestedPage(null);
   }, [requestedPage, setRequestedPage]);
   const [toast, setToast] = useState(''); const timer = useRef<ReturnType<typeof setTimeout> | null>(null); const fileInput = useRef<HTMLInputElement>(null);
@@ -69,6 +80,10 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage }: {
   const run = (task: () => Promise<unknown>) => { void task().catch(error => notify(errorMessage(error))); };
   const close = () => { if (!model.saving) setDialog(null); };
   const done = (message = '已保存。') => { setDialog(null); notify(message); };
+  const refreshAll=async()=>{
+    if(managed) await schwab.sync('refresh');
+    await model.refreshMarket();
+  };
   const exportBackup = () => {
     const url = URL.createObjectURL(new Blob([JSON.stringify(model.state, null, 2)], { type: 'application/json' }));
     const a = document.createElement('a'); a.href = url; a.download = `ETHAN_TRADER_${new Date().toISOString().slice(0, 10)}.backup.json`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 3000); notify('备份已导出。');
@@ -81,7 +96,7 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage }: {
     switch (action) {
       case 'record-trade': setDialog({ kind: 'trade' }); break;
       case 'manual-price': setDialog({ kind: 'mark' }); break;
-      case 'market-refresh': run(model.refreshMarket); if (managed) void schwab.sync('refresh'); break;
+      case 'market-refresh': run(refreshAll); break;
       case 'mask': run(() => model.save(draft => { draft.preferences.mask = !draft.preferences.mask; })); break;
       case 'logout': run(model.logout); break;
       case 'reload-cloud': run(async () => { await model.load(); notify('已重新载入。'); }); break;
@@ -91,6 +106,8 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage }: {
       case 'install': run(async () => { if (!await pwa.install()) setDialog({ kind: 'install' }); }); break;
       case 'holdings': setPage('holdings'); window.scrollTo({ top: 0 }); break;
       case 'analysis': setPage('analysis'); window.scrollTo({ top: 0 }); break;
+      case 'plan': case 'strategies': setPage('analysis');setJump({target:action});window.scrollTo({top:0});break;
+      case 'review': setPage('review');window.scrollTo({top:0});break;
       case 'privacy': case 'strategy': case 'reset': setDialog({ kind: action }); break;
     }
   };
@@ -133,14 +150,14 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage }: {
       </nav>
       <div className="header-actions">
         <button className="icon-button" data-action="mask" aria-label={model.state.preferences.mask ? '显示金额' : '隐藏金额'} disabled={model.saving} onClick={() => onAction('mask')}><Icon name={model.state.preferences.mask ? 'eyeoff' : 'eye'}/></button>
-        {managed ? <Button action="sync-broker" disabled={schwab.busy} onClick={()=>{void schwab.sync('refresh'); run(model.refreshMarket);}}><Icon name="refresh" size={16}/>{schwab.busy?'同步中':'同步嘉信'}</Button> : <Button action="record-trade" disabled={model.saving} onClick={()=>onAction('record-trade')}><Icon name="plus" size={17}/>记一笔</Button>}
+        {managed ? <Button action="sync-broker" disabled={schwab.busy||model.refreshing} onClick={()=>run(refreshAll)}><Icon name="refresh" size={16}/>{schwab.busy||model.refreshing?'同步中':'同步嘉信'}</Button> : <Button action="record-trade" disabled={model.saving} onClick={()=>onAction('record-trade')}><Icon name="plus" size={17}/>记一笔</Button>}
       </div>
     </div></header>
     <main id="main" className={`page page-${page}`}><div id="network-status" className={`offline-bar ${pwa.online ? 'hidden' : ''}`}>当前离线 · 恢复网络后才能保存</div>
       {broker && page!=='settings' && (page==='decision'||broker.block) && <div className={'broker-status'+(broker.reason?' warning':'')}>
         <div className="broker-health">
           <span className="health-label">{broker.reason || '嘉信已对账'}{schwab.view?.snapshot && ' · '+new Date(schwab.view.snapshot.at).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})}</span>
-          <button className="text-button" onClick={()=>openSettings(schwab.view?.status==='setup'?'broker-account':'risk-center')}>{broker.block?'计划暂停 · 查看原因':'风控中心'} <Icon name="chevron" size={14}/></button>
+          <button className="text-button" onClick={()=>openSettings(schwab.view?.status==='setup'?'broker-account':'risk-center')}>{broker.block && page!=='decision'?'计划暂停 · 查看原因':'风控中心'} <Icon name="chevron" size={14}/></button>
         </div>
         {page==='decision' && <button className="broker-orders" onClick={()=>openSettings('broker-account')}>
           <span>{schwab.stream.orders?'订单推送已连接':'订单定时同步'}{schwab.stream.activity && ' · '+schwab.stream.activity.label+' '+new Date(schwab.stream.activity.at).toLocaleTimeString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})}</span>
@@ -148,8 +165,18 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage }: {
         </button>}
       </div>}
       {page!=='settings' && auth?.stage && <p className="notice">嘉信授权{auth.hours<=0?'已到预计续期时间':'预计还剩 '+auth.hours+' 小时'}，请在电脑上重新授权。</p>}
-      <div hidden={page !== 'analysis'}><AiAnalysis orderFeed={!broker?.reason?broker?.account?.orderFeed:undefined} brokerOnly={model.brokerOnly} state={displayed} owner={model.user!.username} active={page === 'analysis'}/></div>
-      {page === 'decision' && <Overview {...props} quote={managed && prices.TQQQ && !feed.failed?null:quote} pending={broker?.mismatch} account={broker?.account} live={<LiveQuotes {...feed} masked={displayed.preferences.mask}/>}/>}{page === 'holdings' && (broker?.mismatch ? <p>待嘉信流水对账完成后显示交易记录。</p> : <Transactions {...props}/>)}{page === 'review' && (broker?.mismatch ? <p>待嘉信流水对账完成后显示收益。</p> : <Performance {...props} quote={quote} saving={model.saving} onSaveNote={note => run(async () => { await model.save(draft => { draft.reviewNote = note; }); notify('笔记已保存。'); })}/>)}{page === 'settings' && <Settings managed={managed} model={model} onAction={onAction} schwab={schwab}/>}
+      <div hidden={page !== 'analysis'}><AiAnalysis orderFeed={orderFeed} accountRef={broker?.account?.id} brokerOnly={model.brokerOnly}
+        jump={jump} onSummary={setSummary} state={displayed} owner={model.user!.username} active={page === 'analysis'}/></div>
+      {page === 'decision' && <Overview {...props} quote={managed && prices.TQQQ && !feed.failed?null:quote}
+        snapshotAt={schwab.view?.snapshot?.at} available={broker?.available} historyWarning={managed?model.marketError:''}
+        pending={broker?.mismatch} account={broker?.account} live={<LiveQuotes {...feed} masked={displayed.preferences.mask}/>}
+        brief={managed && <DailyBrief summary={summary} block={broker?.block} masked={displayed.preferences.mask}
+          live={prices.TQQQ} rules={displayed.preferences.alerts} onAction={onAction}/>}/>}
+      {page === 'holdings' && (broker?.mismatch ? <p>待嘉信流水对账完成后显示交易记录。</p> : <Transactions {...props}/>)}
+      {page === 'review' && (broker?.mismatch ? <p>待嘉信流水对账完成后显示收益。</p> :
+        <Performance {...props} journal={journal} plan={plan} orderFeed={orderFeed} quote={quote} saving={model.saving}
+          onSaveNote={note => run(async () => { await model.save(draft => { draft.reviewNote = note; }); notify('笔记已保存。'); })}/>)}
+      {page === 'settings' && <Settings managed={managed} model={model} onAction={onAction} schwab={schwab}/>}
     </main>
     {modal}<div id="toast" className={`toast ${toast ? 'visible' : ''}`} role="status" aria-live="polite">{toast}</div>
     {!managed && <input type="file" id="backup-input" ref={fileInput} accept="application/json,.json" hidden onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (!file || model.saving) return; run(async () => { if (file.size > 4_000_000) throw new Error('备份超过 4 MB。'); setDialog({ kind: 'restore', state: decodeState(await file.text()) }); }); }}/>}

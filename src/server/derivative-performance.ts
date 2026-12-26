@@ -24,7 +24,8 @@ function stored(detail:DerivativeState,bars:DerivativeTick[]) {
   const {day,closed}=detail;
   const values=<T,>(fn:(a:DerivativeAccount)=>T)=>balances(k=>fn(detail[k]));
   const point:DerivativePoint={day,closed,paired:detail.paired,equity:values(a=>a.equity),
-    incomplete:values(a=>a.incomplete),trades:values(a=>a.fills.length)};
+    incomplete:values(a=>a.incomplete),trades:values(a=>a.fills.length),
+    fees:values(a=>a.fills.reduce((sum,f)=>sum+f.fee,0))};
   return {day,detail,point,bars};
 }
 

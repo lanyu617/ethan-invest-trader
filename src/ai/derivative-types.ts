@@ -37,6 +37,7 @@ export type DerivativeState = {
   paired?:PairedResults;
 };
 export type DerivativePoint = {
+  fees?:Record<DerivativeKey,number>;
   day:string; closed:boolean; equity:Record<DerivativeKey,number>;
   incomplete:Record<DerivativeKey,boolean>; trades:Record<DerivativeKey,number>;
   paired?:PairedResults;

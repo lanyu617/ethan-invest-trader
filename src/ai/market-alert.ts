@@ -68,7 +68,7 @@ function orderSummary(slot: AlertSlot, data: AlertData, quoteAt: number) {
 export function alertMessage(slot: AlertSlot, data: AlertData): { title: string; body: string; tag: string } {
   const tag = 'tqqq-' + slot.day + '-' + slot.key.replace(':', '');
   const quoteAt = Date.parse(data.quoteAt), at = Date.parse(slot.at);
-  const label = slot.close ? (quoteAt >= at ? 'TQQQ 收盘' : 'TQQQ 最新报价') : 'TQQQ';
+  const label = slot.close ? (quoteAt === at ? 'TQQQ 收盘' : 'TQQQ 最新报价') : 'TQQQ';
   if (!Number.isFinite(data.price) || data.price <= 0 || !Number.isFinite(quoteAt) ||
       quoteAt < Date.parse(marketTime(slot.day, 9, 30)) || quoteAt <= at - 20 * minute || quoteAt >= at + retries) {
     return { tag, title: 'TQQQ', body: slot.close ? '收盘价待更新。' : '报价待更新。' };
@@ -76,6 +76,6 @@ export function alertMessage(slot: AlertSlot, data: AlertData): { title: string;
   const title = [label + ' ' + usd(data.price), change(data.price, data.prior, '较昨收')].filter(Boolean).join(' · ');
   const stamp = '北京 ' + beijing.format(quoteAt) + ' 报价';
   const movement = [stamp, change(data.price, data.previous, '较上次')].filter(Boolean).join(' · ');
-  const delayed = slot.close && quoteAt < at ? '收盘价待更新。' : '';
+  const delayed = slot.close && quoteAt !== at ? '收盘价待更新。' : '';
   return { title, body: [movement, delayed + orderSummary(slot, data, quoteAt)].filter(Boolean).join('\n'), tag };
 }

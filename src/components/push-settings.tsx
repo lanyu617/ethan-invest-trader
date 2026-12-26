@@ -61,6 +61,7 @@ function ScheduledAnalysis({ at }: { at: string }) {
     try {
       const result = await api<{ enabled: boolean }>('market-alerts/ai', 'POST', { enabled: !enabled });
       setEnabled(result.enabled);
+      window.dispatchEvent(new CustomEvent('ethan-review-schedule',{detail:result.enabled}));
     } catch {
       setFailed(true);
     } finally {

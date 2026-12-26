@@ -1,0 +1,43 @@
+'use client';
+import { useState } from 'react';
+import { parseAlerts, type AlertRules } from '../lib/alert-rules';
+import type { WorkspaceModel } from '../hooks/use-workspace';
+import { errorMessage } from '../lib/client-api';
+import { Field } from './ui';
+import css from './push-settings.module.css';
+
+export function AlertSettings({model}:{model:WorkspaceModel}) {
+  const [status,setStatus]=useState('');
+  const rules=parseAlerts(model.state.preferences.alerts);
+  async function save(data:FormData) {
+    const read=(key:string)=>data.get(key)===''?null:Number(data.get(key));
+    setStatus('');
+    try {
+      const next=parseAlerts({mode:data.get('mode') as AlertRules['mode'],above:read('above'),below:read('below'),move:read('move')});
+      await model.save(draft=>{draft.preferences.alerts=next;});
+      setStatus('已更新所有订阅设备的提醒条件。');
+    } catch (e) { setStatus(errorMessage(e)); }
+  }
+  return <section className={'card '+css.card} aria-label="自定义行情提醒">
+    <div className="between"><h2>自定义行情提醒</h2><small>TQQQ</small></div>
+    {model.state.preferences.mask?<p>显示金额后可查看和修改提醒条件。</p>:<>
+      <p>先开启本设备推送。云端按上方时刻采样，每次满足任一条件时提醒。两次采样间的触价可能错过。</p>
+      <form key={JSON.stringify(rules)} onChange={()=>setStatus('')}
+        onSubmit={e=>{e.preventDefault();void save(new FormData(e.currentTarget));}} className={css.rules}>
+        <label className="field"><span>推送频率</span>
+          <select name="mode" defaultValue={rules.mode}>
+            <option value="all">全部时段</option>
+            <option value="edges">开盘、收盘及条件触发时</option>
+            <option value="hits">仅条件触发时</option>
+          </select>
+        </label>
+        <Field label="价格达到或高于（美元）" min={.01} step=".01" name="above" defaultValue={rules.above??''} placeholder="不限"/>
+        <Field label="价格达到或低于（美元）" min={.01} step=".01" name="below" defaultValue={rules.below??''} placeholder="不限"/>
+        <Field label="较昨收涨跌幅的绝对值（%）" min={.01} step=".01" name="move" defaultValue={rules.move??''} placeholder="不限"/>
+        <p>留空可取消该条件。仅筛选行情推送，定时 AI 复核、模拟盘与授权提醒继续运行。</p>
+        <button type="submit" className="button secondary full" disabled={model.saving}>保存提醒条件</button>
+        {status && <p role="status">{status}</p>}
+      </form>
+    </>}
+  </section>;
+}

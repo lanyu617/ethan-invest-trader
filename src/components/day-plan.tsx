@@ -64,7 +64,7 @@ export function DayPlanCard({desk,masked,fingerprint,risk,previewId}:{
   const review=pending.filter(o=>o.review);
   const status=!open?'休市':plan?.blocked?'仅观察':stale?'待更新':plan?.verdict
     ?(plan.id===desk.review?.id?'定时 AI 已复核':'AI 已复核'):plan?'策略计算':'常规盘';
-  return <section className={'card '+css.card} aria-label="今日交易计划">
+  return <section id="today-plan" tabIndex={-1} className={'card '+css.card} aria-label="今日交易计划">
     <div className={styles.line}>
       <h2>今日交易计划</h2>
       <span className={stale?styles.warn:open?styles.tag:css.closed}>{status}</span>

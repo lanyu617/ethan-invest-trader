@@ -2,7 +2,7 @@ import { store } from '../../../../server/store.mjs';
 import { readOrigin, money } from '@/server/paper-origin';
 import { snapshotOwner } from '@/server/paper-storage';
 import { portfolioDetail, portfolioReport, derivativeDetail } from '@/server/paper-report';
-import type { MinuteStatus } from '@/ai/performance-types';
+import { minuteHealth } from '@/server/minute-health';
 import { shortHistory } from '@/server/short-performance';
 import { cloudSchwab } from '@/server/schwab';
 import { closedDays } from '@/ai/strategy-lab';
@@ -33,16 +33,17 @@ export const GET=endpoint(async request=>{
     if(rows.length<71) throw new HttpError(503,'连续日线不足，暂时无法回测。');
     return {rows};
   }
+  const health=day || offline?null:store('paper_minute',{op:'status',owner:accountKey,token:null,payload:{}})
+    .then(minuteHealth).catch(()=>null);
   const origin=snapshot && !offline?(await readOrigin(accountKey))?.origin:null;
   if(!day) {
-    const minute=offline?null:await store('paper_minute',{op:'status',owner:accountKey,token:null,payload:{}})
-      .then(({enabled,at,status}:MinuteStatus)=>({enabled,at,status})).catch(()=>null);
-    if(snapshot && !origin) return {pending:true,minute};
+    if(snapshot && !origin) return {pending:true,minute:await health};
     const empty={points:[],details:[]};
-    const [funds,derivatives,short]=await Promise.all([
+    const [funds,derivatives,short,minute]=await Promise.all([
       offline?summarizePerformance(empty):performanceHistory(owner),
       offline?summarizeDerivatives(empty):derivativeHistory(owner).catch(()=>null),
       offline?empty:shortHistory(owner).catch(()=>null),
+      health,
     ]);
     const base={...funds,derivatives,short};
     return {...(origin?portfolioReport(base,origin):base),minute};
