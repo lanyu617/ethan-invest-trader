@@ -1,13 +1,14 @@
 'use client';
 
 import { legs, type Leg } from '../ai/intraday-paper';
-import { labKeys, labNames, labRules, labStats, marketPeriods, replay, seed, type LabDay, type LabKey } from '../ai/strategy-lab';
+import { labKeys, labNames, labRules, labStats, marketPeriods, seed, type LabKey } from '../ai/strategy-lab';
+import { loadHistory, sourceReasons, supportsResearch, type HistoryResult } from './research-history';
 import { minuteSlot } from '../ai/derivative-clock';
 import { newYorkDay } from '../ai/market-clock.mjs';
 import { createContext, useContext, useEffect, useMemo, useState, type PointerEvent, type ReactNode } from 'react';
 import { accounts, type PaperAccount, type PaperDetail, type PaperOrder, type PaperOrigin, type MinuteStatus, type Performance } from '../ai/performance-types';
 import { derivativeKeys, type DerivativeKey, type DerivativePerformance, type DerivativeState, type DerivativeTick } from '../ai/derivative-types';
-import { api } from '../lib/client-api';
+import { api, ApiError } from '../lib/client-api';
 import { Icon } from './ui';
 import { CheckStatus, ReviewImpact, StrategyBoard } from './strategy-insights';
 import css from './strategy-performance.module.css';
@@ -491,39 +492,48 @@ function ShortStrategies({data,initial}:{data:Performance['short'];initial:numbe
   </section>;
 }
 
-function StrategyLab({history,refresh}:{history:Performance['points'];refresh:number}) {
-  const all=history.flatMap(p=>p.lab?[p.lab]:[]);
+function StrategyLab({history,forward,setForward}:{
+  history?:Performance['points'];forward:boolean;setForward:(value:boolean)=>void;
+}) {
+  const all=(history??[]).flatMap(p=>p.lab?[p.lab]:[]);
   const start=all.findIndex(p=>p.equity.recovery!=null);
   const snapshot=useContext(Snapshot);
-  const [forward,setForward]=useState(snapshot);
-  const [rows,setRows]=useState<LabDay[]|null>(null);
-  const [error,setError]=useState(false);
+  const [manual,setManual]=useState(false);
   const [attempt,retry]=useState(0);
   const [length,range]=useState(126);
   const [preferred,select]=useState<LabKey>('trend');
   const choice=forward && preferred==='recovery' && start<0?'volatility':preferred;
   const [sort,sortBy]=useState<'gain'|'drawdown'|'trades'>('gain');
+  // The identity also changes on A → B → A, so a late result cannot reappear.
+  const request=useMemo(()=>({forward,length,manual,attempt}),[forward,length,manual,attempt]);
+  const [response,setResponse]=useState<{request:typeof request;value:HistoryResult|string}>();
+  const current=response?.request===request?response.value:undefined;
+  const result=typeof current==='string'?undefined:current;
+  const research=result?.kind==='research'?result:null;
   useEffect(()=>{
-    if(forward) return;
-    let stale=false;
-    setError(false);setRows(null);
-    void api<{rows:LabDay[]}>('performance?series=lab').then(data=>{
-      if(!Array.isArray(data.rows) || data.rows.length<71) throw Error('Missing prices');
-      if(!stale) {
-        setRows(data.rows);
-        range(n=>n+50<=data.rows.length?n:21);
-      }
-    }).catch(()=>{if(!stale)setError(true);});
-    return ()=>{stale=true;};
-  },[forward,refresh,attempt]);
-  const backtest=useMemo(()=>rows?replay(rows,length===-1?rows.length-50:length):[],[length,rows]);
+    if(request.forward) return;
+    const controller=new AbortController();
+    const {signal}=controller;
+    const update=(value:HistoryResult|string)=>{
+      if(!signal.aborted) setResponse({request,value});
+    };
+    // React development mode immediately cleans up the first effect.
+    queueMicrotask(()=>{
+      if(signal.aborted) return;
+      void loadHistory(request.length,request.manual,signal,reason=>update(sourceReasons[reason]))
+        .then(update).catch(()=>update({kind:'failed',reason:'offline'}));
+    });
+    return ()=>controller.abort();
+  },[request]);
   const available=labKeys.filter(k=>!forward || k!=='recovery' || start>=0);
-  const points=forward?all:backtest;
-  const stats=labStats(points);
-  const selected=stats[choice],last=points.at(-1);
-  const series=forward && choice==='recovery' && start>0?points.slice(start):points;
+  const points=forward?all:result?.kind==='daily'?result.points:[];
+  const stats=research?.stats??labStats(points);
+  const selected=stats[choice];
+  const series=research?.points??(forward && choice==='recovery' && start>0?points.slice(start):points);
+  const last=series.at(-1);
+  const periods=research?.byKey[choice].periods??marketPeriods(points,choice);
   const initial=points[0]?.initial??seed;
-  const baseline=series===points?initial:all[start-1].equity.passive;
+  const baseline=forward && choice==='recovery' && start>0?all[start-1].equity.passive:initial;
   const benchmark=last?rates(last.equity.passive,baseline):0;
   const delta=selected.gain-benchmark;
   const ordered=available.slice().sort((a,b)=>sort==='trades'?stats[a].trades-stats[b].trades:stats[b][sort]-stats[a][sort]);
@@ -532,19 +542,37 @@ function StrategyLab({history,refresh}:{history:Performance['points'];refresh:nu
   return <section aria-label="策略实验室" className={css.lab}>
     {snapshot?<p className={css.meta}>从嘉信持仓起点开始跟踪。历史回测可在 $10,000 模拟盘查看。</p>:<div className={css.mode}>
       <div role="group" aria-label="实验数据来源" className={css.picker}>
-        <button aria-pressed={!forward} onClick={()=>setForward(false)}>历史回测</button>
+        <button aria-pressed={!forward} onClick={()=>{if(forward) setManual(false);setForward(false);}}>历史回测</button>
         <button aria-pressed={forward} onClick={()=>setForward(true)}>上线后跟踪</button>
       </div>
-      {!forward && rows && <select aria-label="回测窗口" value={length} onChange={e=>range(Number(e.target.value))}>
-        {[21,63,126,252,504,756,1260].map(n=><option key={n} disabled={rows.length<n+50} value={n}>近 {n} 日</option>)}
+      {!forward && <select aria-label="回测窗口" value={length} onChange={e=>{setManual(false);range(Number(e.target.value));}}>
+        {[21,63,126,252,504,756,1260].map(n=><option key={n} value={n}>近 {n} 日</option>)}
         <option value={-1}>全部可用日线</option>
       </select>}
     </div>}
-    {!forward && !rows && (error?<p className="notice" role="alert">无法读取连续的嘉信日线。<button className="text-button" onClick={()=>retry(n=>n+1)}>重新获取</button></p>:<p role="status">正在读取嘉信日线…</p>)}
-    {forward && !last && <section className={'card '+css.empty}>
+    {!forward && (!result?<p role="status">{typeof current==='string'
+      ?current+'正在读取原版嘉信日线…':'正在读取历史回测…'}</p>:<>
+      <div className={css.heading}>
+        {result.kind==='research'?<p className={css.meta} role="status">
+          Lab 研究快照 · 已按拆股调整 · 截至 {result.snapshot.asOfTradingDay}（美东）
+          <br/>模型 v{result.snapshot.modelVersion} · 修订 {result.snapshot.revision}
+        </p>:result.kind==='unauthorized'?<p className="notice" role="alert">无法验证登录身份，请重新登录后再试。</p>:
+        <p className={css.meta} role="status">{sourceReasons[result.reason]}{result.kind==='daily'?'当前使用原版嘉信日线回测。':'原版使用嘉信日线。'}</p>}
+        <button type="button" className="text-button" onClick={()=>{setManual(false);retry(n=>n+1);}}>
+          <Icon name="refresh" size={15}/>{research?'刷新':result.kind==='unauthorized'?'重试':supportsResearch(length)?'重试研究快照':'重新获取'}
+        </button>
+      </div>
+      {research?.status==='stale' && <p role="alert" className="notice">
+        研究快照已过期，仅显示截至 {research.snapshot.asOfTradingDay} 的上次结果。
+        <button type="button" className="text-button" onClick={()=>setManual(true)}>切换到原版回测</button>
+      </p>}
+      {result.kind==='failed' && <p className="notice" role="alert">无法读取连续的嘉信日线，暂时无法回测。</p>}
+      {result.kind==='short' && <p className="notice" role="alert">扣除 50 日预热后仅有 {result.available} 个交易日，请选择较短窗口或全部可用日线。</p>}
+    </>)}
+    {forward && history && !last && <section className={'card '+css.empty}>
       <Icon name="chart" size={32}/><h2>等待下一次盘中采样</h2>
       <p>跟踪从上线后首个有效交易时点开始。历史回测独立展示，不计入跟踪结果。</p>
-      {!snapshot && <button className="text-button" onClick={()=>setForward(false)}>先看历史回测</button>}
+      {!snapshot && <button className="text-button" onClick={()=>{setManual(false);setForward(false);}}>先看历史回测</button>}
     </section>}
     {last && <>
       <div className={css.period}>{series[0].day} 至 {last.day} · {series.length} 个交易日 · TQQQ</div>
@@ -567,10 +595,10 @@ function StrategyLab({history,refresh}:{history:Performance['points'];refresh:nu
           {!forward && <section className="card">
             <div className={css.heading}><h2>不同市况下的表现</h2><small>每段 21 个交易日</small></div>
             <div className={css.regime}><small>市况</small><small>样本</small><small>{labels[choice]}</small><small>长持</small></div>
-            {marketPeriods(points,choice).map(r=><div className={css.regime} key={r.name}>
+            {periods.map(r=><div className={css.regime} key={r.name}>
               <span>{r.name}</span><span>{r.n} 段</span>
-              <b className={tone(r.strategy)}>{r.n?pct(r.strategy,true):'—'}</b>
-              <span>{r.n?pct(r.base,true):'—'}</span>
+              <b className={r.n && r.strategy!==null?tone(r.strategy):''}>{r.n && r.strategy!==null?pct(r.strategy,true):'—'}</b>
+              <span>{r.n && r.base!==null?pct(r.base,true):'—'}</span>
             </div>)}
             <p className={css.meta}>从末日往前分段，不重叠。以长持收益分组，涨跌达到 5% 记为上涨或下跌，其余归入震荡。段内先跌至少 10% 再从低点回升至少 10% 至期末，优先归入急跌反弹。表中为各段平均收益，分类仅用于回顾。</p>
           </section>}
@@ -588,7 +616,7 @@ function StrategyLab({history,refresh}:{history:Performance['points'];refresh:nu
                 <option value="gain">收益从高到低</option><option value="drawdown">回撤从小到大</option><option value="trades">交易从少到多</option>
               </select>
             </div>
-            <p className={css.meta}>点选策略可查看走势、调仓规则和最近成交。</p>
+            <p className={css.meta}>点选策略可查看走势、调仓规则{research?'和不同市况下的表现':'和最近成交'}。</p>
             <div className={css.ranks}>
               {ordered.map(k=><button key={k} aria-pressed={k===choice} onClick={()=>{
                 select(k);
@@ -600,14 +628,18 @@ function StrategyLab({history,refresh}:{history:Performance['points'];refresh:nu
               </button>)}
             </div>
           </section>
-          <section className="card">
+          {research?<section className="card">
+            <h2>{labels[choice]} · 模拟成交</h2>
+            <p className={css.meta}>研究快照只记录成交笔数。切换后将按嘉信日线重新回测，区间和结果可能不同。</p>
+            <button type="button" className="text-button" onClick={()=>setManual(true)}>切换到原版查看最近成交</button>
+          </section>:<section className="card">
             <div className={css.heading}><h2>{labels[choice]} · 最近成交</h2><small>美东日期</small></div>
             {!trades.length && <p className={css.meta}>区间内没有模拟成交，未交易的资金保留为现金。</p>}
             {trades.slice(0,5).map(p=><div className={css.trade} key={p.day}>
               <small>{p.day}</small><span>{p.delta[choice]>0?'买入':'卖出'} {Math.abs(p.delta[choice])} 股</span>
               <b>{dollars.format(p.fill!)}</b>
             </div>)}
-          </section>
+          </section>}
         </div>
       </div>
     </>}
@@ -660,6 +692,8 @@ export function StrategyPerformance() {
 
 function Simulation({group,setGroup}:{group:Group;setGroup:(group:Group)=>void}) {
   const snapshot=useContext(Snapshot);
+  const [forward,setForward]=useState(snapshot);
+  const historical=group==='lab' && !snapshot && !forward;
   const [result,setData]=useState<Performance|Pending|null>(null);
   const pending=result && 'pending' in result;
   const data=pending?null:result;
@@ -667,30 +701,42 @@ function Simulation({group,setGroup}:{group:Group;setGroup:(group:Group)=>void})
   const [error,setError]=useState(false);
   const [refresh,setRefresh]=useState(0);
   useEffect(()=>{
+    // Cash history has its own refresh and identity checks. Never show an old
+    // simulation after switching back, or poll the account while viewing it.
+    if(historical) {
+      setData(null);setBusy(false);setError(false);
+      return;
+    }
     let stop=false;
     setBusy(true);setError(false);
     let reading=false;
     const read=async()=>{
-      if(reading) return;
+      if(reading || stop) return;
       reading=true;
       try {
         const value=await api<Performance|Pending>(snapshot?'performance?origin=schwab':'performance');
         if(snapshot && !('pending' in value) && !value.origin) throw Error('Unknown simulation');
         if(!stop){setData(value);setError(false);}
-      } catch {if(!stop)setError(true);}
+      } catch (error) {
+        if(!stop) {
+          if(error instanceof ApiError && (error.status===401 || error.status===403)) setData(null);
+          setError(true);
+        }
+      }
       finally {reading=false;if(!stop)setBusy(false);}
     };
-    void read();
+    queueMicrotask(read);
     const timer=setInterval(()=>{
       if(!document.hidden && minuteSlot(Date.now()-60000)) void read();
     },60000);
     const show=()=>{if(!document.hidden) void read();};
     document.addEventListener('visibilitychange',show);
     return ()=>{stop=true;clearInterval(timer);document.removeEventListener('visibilitychange',show);};
-  },[snapshot,refresh]);
+  },[snapshot,refresh,historical]);
   const count=data?.points.length??0;
   const derivatives=data?.derivatives;
-  return <div id="simulation" role="tabpanel" aria-labelledby={'origin-'+Number(snapshot)} aria-busy={busy}>
+  return <div id="simulation" role="tabpanel" aria-labelledby={'origin-'+Number(snapshot)} aria-busy={!historical && busy}>
+    {!historical && <>
     <div className={css.heading}>
       <span className={css.meta}>{snapshot?'嘉信行情 · 仅模拟':group==='short'?'嘉信实时盘口 · 仅模拟':group==='lab'?'嘉信日线与分钟线 · 仅模拟':'嘉信行情 · 早期模拟含 Yahoo 数据'}</span>
       <button type="button" className="text-button" onClick={()=>setRefresh(n=>n+1)} disabled={busy}>
@@ -705,9 +751,10 @@ function Simulation({group,setGroup}:{group:Group;setGroup:(group:Group)=>void})
       <p>常规交易时段内，账户同步、流水对账和持仓报价齐全后自动建立。请确认嘉信授权仍有效。</p>
     </section>}
     {data?.origin && <OriginSummary origin={data.origin} group={group}/>}
-    {data && <div className={css.groups} role="group" aria-label="模拟账户分组">
+    </>}
+    {(data || !snapshot) && <div className={css.groups} role="group" aria-label="模拟账户分组">
       <button type="button" aria-pressed={group==='tqqq'} onClick={()=>setGroup('tqqq')}>TQQQ</button>
-      <button type="button" aria-pressed={group==='lab'} onClick={()=>setGroup('lab')}>策略实验室</button>
+      <button type="button" aria-pressed={group==='lab'} onClick={()=>{if(group!=='lab') setForward(snapshot);setGroup('lab');}}>策略实验室</button>
       <button type="button" aria-pressed={group==='derivatives'} onClick={()=>setGroup('derivatives')} aria-label="纳指期权与期货">期权期货</button>
       <button type="button" aria-pressed={group==='short'} onClick={()=>setGroup('short')}>短线</button>
       <button type="button" aria-pressed={group==='common'} onClick={()=>setGroup('common')}>同期对比</button>
@@ -715,7 +762,7 @@ function Simulation({group,setGroup}:{group:Group;setGroup:(group:Group)=>void})
     </div>}
     {data && group==='board' && <StrategyBoard data={data}/>}
     {data && group==='short' && <ShortStrategies data={data.short} initial={data.initial}/>}
-    {data && group==='lab' && <StrategyLab history={data.points} refresh={refresh}/>}
+    {(data || !snapshot) && group==='lab' && <StrategyLab history={data?.points} forward={forward} setForward={setForward}/>}
     {data && (group==='common'||group==='derivatives') && (!derivatives?<p role="alert" className="notice">暂时无法读取期权和期货账户，请刷新重试。</p>:
       group==='derivatives'?<Derivatives data={derivatives}/>:<CommonReturns base={data} other={derivatives}/>)}
     {data && group==='tqqq' && (count===0?<section className={'card '+css.empty}>
