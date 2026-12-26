@@ -8,6 +8,7 @@ next-env.d.ts
 .DS_Store
 *.backup.json
 .local-data/
+/README.md
 
 # Generated reports and local diagnostics
 docs/test-evidence/

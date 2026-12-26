@@ -1,5 +1,6 @@
 .env*
 .local-data/
+/README.md
 *.backup.json
 docs/
 tests/
