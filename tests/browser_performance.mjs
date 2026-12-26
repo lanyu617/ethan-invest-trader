@@ -1,6 +1,7 @@
 import {isTradingDay,nextDay} from '../src/ai/market-session.ts';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {researchFixture} from './fixtures/research-snapshot.mjs';
 
 function stats(){
   const initial=10000,version='test-policy';
@@ -42,7 +43,7 @@ export async function checkPerformance(browser,base,login){
   try {
     const page=await context.newPage();
     await page.clock.setFixedTime(new Date('2026-12-13T13:00:00Z'));
-    const requests=[],errors=[],model=[],days=[],imports=[];
+    const requests=[],errors=[],model=[],days=[],imports=[],research=[],daily=[];
     let mode='empty';
     page.on('pageerror',e=>errors.push(e.message));
     await context.route('**/api/market',route=>route.fulfill({status:503,json:{}}));
@@ -56,10 +57,17 @@ export async function checkPerformance(browser,base,login){
       const {state,version}=route.request().postDataJSON();
       return route.fulfill({json:{state,version:version+1}});
     });
+    await context.route('**/api/research/v1/latest*',route=>{
+      const window=Number(new URL(route.request().url()).searchParams.get('window'));
+      research.push(window);
+      return route.fulfill({json:window===21||window===63?
+        {status:window===21?'ready':'stale',snapshot:researchFixture(window)}:{status:'empty',snapshot:null}});
+    });
     await context.route('**/api/performance*',route=>{
       requests.push(route.request().method());
       if(mode==='error')return route.fulfill({status:503,json:{}});
       if(new URL(route.request().url()).searchParams.get('series')==='lab') {
+        daily.push(true);
         const rows=[];
         for(let day='2026-12-11';rows.length<302;day=nextDay(day,-1)) {
           if(!isTradingDay(day)) continue;
@@ -221,13 +229,37 @@ export async function checkPerformance(browser,base,login){
       assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth && document.documentElement.scrollWidth<=innerWidth));
       await page.screenshot({path:'.local-data/test-evidence/ui/short'+width+'.png',fullPage:true});
     }
-    await tab('策略实验室');
+    assert.deepEqual(research,[]);
+    const sections=page.getByRole('group',{name:'分析分区'});
+    const toLab=sections.getByRole('button',{name:'策略实验室'});
+    await toLab.click();
     const lab=panel.getByRole('region',{name:'策略实验室'});
+    const source=lab.getByRole('group',{name:'回测数据来源'});
+    await source.getByText('嘉信日线 · 本机回测').waitFor();
+    await source.getByText(/暂无 Lab 研究快照/).waitFor();
     await lab.getByText(/126 个交易日/).waitFor();
+    assert.deepEqual(research,[126]);
+    assert.equal(daily.length,1);
     await lab.getByRole('button',{name:/区间突破/}).click();
     await lab.getByText('区间突破 · 最近成交').waitFor();
     await lab.getByLabel('回测窗口').selectOption('21');
     await lab.getByText(/· 21 个交易日 · TQQQ/).waitFor();
+    await source.getByText('Lab 研究快照',{exact:true}).waitFor();
+    await source.getByText(/生成于北京时间/).waitFor();
+    await lab.getByText(/未提供逐笔明细/).waitFor();
+    assert.equal(daily.length,1);
+    await page.setViewportSize({width:390,height:844});
+    await page.evaluate(()=>window.scrollTo(0,0));
+    await page.screenshot({path:'.local-data/test-evidence/ui/lab-research-demo.png'});
+    await lab.getByText('数据来源与计算口径',{exact:true}).click();
+    await lab.getByText(/刷新只读取已发布的结果/).waitFor();
+    await lab.getByRole('button',{name:'用嘉信日线重算模拟成交'}).click();
+    await source.getByText(/同一组交易日重算/).waitFor();
+    assert.equal(daily.length,2);
+    await lab.getByLabel('回测窗口').selectOption('63');
+    await source.getByText('已过期',{exact:true}).waitFor();
+    await lab.getByRole('alert').filter({hasText:/研究快照已过期/}).waitFor();
+    assert.equal(daily.length,2);
     await lab.getByLabel('策略排序').selectOption('drawdown');
     await lab.getByLabel('回测窗口').selectOption('252');
     await lab.getByLabel('查看策略').selectOption('recovery');
@@ -250,6 +282,7 @@ export async function checkPerformance(browser,base,login){
     await lab.getByRole('button',{name:'上线后跟踪'}).click();
     await lab.getByRole('region',{name:'独立模拟跟踪'}).waitFor();
     await lab.getByText('等待下一次盘中采样').waitFor();
+    await view.click();
     await tab('同期对比');
     const common=panel.getByRole('slider',{name:'五组同期收益率'});
     await common.press('Home');
@@ -280,9 +313,10 @@ export async function checkPerformance(browser,base,login){
     assert.equal(imports.at(-1),'2026-12-11');
     await tab('短线');
     await panel.getByText('+1.00%',{exact:true}).first().waitFor();
-    await tab('策略实验室');
+    await toLab.click();
     await lab.getByText('等待下一次盘中采样').waitFor();
     assert.equal(await lab.getByRole('button',{name:'历史回测'}).count(),0);
+    await view.click();
     await tab('TQQQ');
     for(const width of [320,390,1100]){
       await page.setViewportSize({width,height:880});
@@ -301,8 +335,9 @@ export async function checkPerformance(browser,base,login){
     assert.equal(await page.getByText('测试复核依据').count(),0);
     await page.getByRole('button',{name:'显示金额'}).click();
     await chart.waitFor();
-    await page.getByRole('button',{name:'返回分析',exact:true}).click();
+    await sections.getByRole('button',{name:'今日分析'}).click();
     assert(await group.getByRole('radio',{name:'固定跌幅'}).isChecked());
+    assert.deepEqual(research,[126,21,63,252]);
     assert.deepEqual(errors,[]);
     assert.deepEqual(model,[]);
     assert(requests.length>=4 && requests.every(m=>m==='GET'));

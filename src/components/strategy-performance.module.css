@@ -10,9 +10,11 @@
 }
 .heading,.row { flex-wrap:wrap; justify-content:space-between; }
 .panel [role=tabpanel]>.heading { margin:0 2px 8px; }
-.origins { display:flex; gap:20px; border-bottom:1px solid var(--line); margin-bottom:12px; }
-.origins button { flex:1; min-height:44px; color:var(--muted); font-weight:600; border-bottom:3px solid transparent; }
-.origins button[aria-selected=true] { border-color:#2154d9; color:#2154d9; }
+.origins { display:flex; align-items:center; gap:6px; margin:0 0 12px; }
+.origins span { font-size:13px; color:var(--muted); margin-right:6px; }
+.origins button { min-height:36px; padding:5px 13px; border-radius:20px; font-size:13px; font-weight:500;
+  color:#53647c; background:var(--card); border:1px solid var(--line); }
+.origins button[aria-selected=true] { background:var(--soft-blue); border-color:#bdd2ff; color:#154fbd; font-weight:600; }
 .panel .origin { margin:12px 0; padding:var(--pad); }
 .origin h2 { font-size:16px; }
 .origin p { margin:8px 0 0; line-height:1.55; }
@@ -21,7 +23,7 @@
 .panel .heading small,.meta,.panel .impacts small { font-size:13px; color:var(--muted); }
 .badge { color:#2154d9; background:var(--soft-blue); padding:3px 7px; border-radius:5px; font-size:12px; }
 .groups {
-  display:grid; gap:2px; grid-template-columns:.95fr 1.32fr 1.08fr .68fr 1.08fr 1fr;
+  display:grid; gap:2px; grid-template-columns:1fr 1.18fr .78fr 1.18fr 1fr;
   max-width:600px; margin:12px 0 var(--gap); padding:4px; border-radius:12px; background:#e8edf5;
 }
 .groups button { min-height:38px; border-radius:9px; color:#4c586a; white-space:nowrap; font-size:clamp(13px,3.55cqw,14px); }
@@ -128,7 +130,17 @@
   .stats b { font-size:13px; }
 }
 
-.lab {scroll-margin-top:74px}
+.lab {scroll-margin-top:calc(var(--mast-height,67px) + 58px + env(safe-area-inset-top,0px))}
+.source {
+  padding:11px 14px;display:flex;align-items:flex-start;gap:8px;
+  border:1px solid var(--line);background:var(--card);border-radius:12px;
+}
+.source p {flex:1;min-width:0;margin:0;font-size:13px}
+.source strong {color:var(--ink);font-size:14px}
+.source span {display:inline-block;margin-left:8px;color:var(--muted);font-size:12px}
+.source small {display:block;margin-top:3px;line-height:1.55}
+.source button {flex:none;min-height:32px}
+.source+p {margin-top:10px}
 .regime {display:grid;grid-template-columns:1fr .8fr 1.15fr 1fr;text-align:right;align-items:center;font-size:13px;gap:4px;padding:11px 0;border-bottom:1px solid var(--line)}
 .regime>:first-child {text-align:left}
 .regime small {color:var(--muted)}
@@ -175,8 +187,12 @@
 .lab .mode select {padding-left:6px}
 .lab .mode {margin:0 0 12px}
 @container analysis (max-width:460px) {
-  .groups {margin:8px 0 12px;padding:3px;gap:2px;grid-template-columns:repeat(3,minmax(0,1fr))}
-  .groups button {font-size:13px;min-height:38px}
+  .groups {margin:8px 0 12px;padding:3px;gap:2px}
+  .groups button {font-size:clamp(12px,3.6cqw,13px);min-height:38px}
+  .origins button {padding-inline:9px;flex:1}
+  .source {padding:10px 11px}
+  .panel .source small {font-size:12px}
+  .source button {font-size:12px}
   .panel>.heading {margin-bottom:0}
   .mode {gap:6px}
   .mode .picker button {min-height:32px}

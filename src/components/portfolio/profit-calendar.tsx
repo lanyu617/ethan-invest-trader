@@ -86,7 +86,13 @@ export function ProfitCalendar({ points, entries, masked, sales, openNote, today
       <strong aria-live="polite">{period === 'year' ? firstYear+' 年起' : `${month.slice(0, 4)} 年${monthly ? ` ${Number(month.slice(5))} 月` : ''}`}</strong>
       {period !== 'year' && <button type="button" aria-label={monthly ? '下个月' : '下一年'} disabled={!canNext} onClick={() => move(1)}>›</button>}
     </div>
-    <div className="calendar-meta"><span>{metric === 'amount' ? '收益金额 · USD' : '净值回报 · %'}</span><span>{period === 'week' ? '美东周一至周日' : '美东交易日'}</span></div>
+    <div className="calendar-meta">
+      <span>{metric === 'amount' ? '收益金额 · USD' : '净值回报 · %'}</span>
+      {canNext&&period!=='year'&&<button type="button" className="text-button" onClick={()=>{select('');setMonth('');}}>
+        {monthly?'回到本月':'回到今年'}
+      </button>}
+      <span>{period === 'week' ? '美东周一至周日' : '美东交易日'}</span>
+    </div>
     {period === 'day' && <div className="calendar-weekdays" aria-hidden="true">{['日', '一', '二', '三', '四', '五', '六'].map(day => <span key={day}>{day}</span>)}</div>}
     <div className={`calendar-grid calendar-grid-${period}`}>
       {period === 'day' && Array.from({ length: new Date(`${month}-01T00:00:00Z`).getUTCDay() }, (_, i) => <div key={`blank-${i}`} aria-hidden="true"/>)}

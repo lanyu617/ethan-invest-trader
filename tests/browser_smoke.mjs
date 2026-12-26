@@ -66,6 +66,7 @@ try{
  await page.reload();await page.waitForSelector('.bottom-nav');
  await checkPerformance(browser,base,login);
  const nav=page.locator('.bottom-nav');
+ const section=(label,name,screen=page)=>screen.getByRole('group',{name:label+'分区'}).getByRole('button',{name,exact:true}).click();
  const tabs=['decision','holdings','review','analysis','settings'];
  for(const width of [1366,810,320,390,393,430]){
   await page.setViewportSize({width,height:width===393?852:844});
@@ -79,6 +80,7 @@ try{
    assert(await nav.evaluate(el=>el.getBoundingClientRect().bottom<=el.closest('header').getBoundingClientRect().bottom),`Desktop navigation at ${width}px`);
    continue;
   }
+  await section('设置','数据管理');
   await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
   assert(await nav.evaluate(el=>{
    const bar=el.getBoundingClientRect();
@@ -140,6 +142,13 @@ try{
  assert.deepEqual(await peakRow('累计最高成交收益').allTextContents(),['••••','••']);
  await page.locator('[data-action="mask"]').click();await curve.waitFor();
  await page.getByRole('button',{name:'成交记录',exact:true}).click();
+ await section('成交','历史清仓');
+ await page.getByText(/暂无已清仓证券/).waitFor();
+ await section('成交','当前持仓');
+ await page.screenshot({path:'.local-data/test-evidence/ui/positions390.png'});
+ await page.getByRole('button',{name:'查看 TQQQ 交易流水'}).click();
+ assert.equal(await page.locator('.trade-row').count(),2);
+ await page.getByRole('button',{name:'清除证券筛选 TQQQ'}).click();
  await page.getByRole('button',{name:'出入金',exact:true}).click();
  assert.equal(await page.locator('.trade-row').count(),1);
  await page.getByRole('group',{name:'筛选记录'}).getByText('全部').click();
@@ -152,10 +161,14 @@ try{
  await page.setViewportSize({width:320,height:810});
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await page.locator('[data-action="nav-settings"]').click();
+ await section('设置','账户偏好');
+ await page.screenshot({path:'.local-data/test-evidence/ui/account320.png'});
  const custom=page.getByRole('region',{name:'自定义首页'});
  await custom.getByLabel('收益表现',{exact:true}).uncheck();
  await custom.getByRole('button',{name:'上移实时行情'}).click();
+ await section('设置','数据管理');
  await page.getByRole('region',{name:'数据健康中心'}).waitFor();
+ await section('设置','消息通知');
  const rules=page.getByRole('region',{name:'自定义行情提醒'});
  await rules.getByLabel('推送频率').selectOption('minute');
  assert.equal(await rules.locator('[name=cooldown]').inputValue(),'15');
@@ -165,6 +178,7 @@ try{
  const rateSelector=page.getByLabel('累计收益率口径');
  for(const v of ['twr','xirr','cost','nav'])await rateSelector.selectOption(v);
  await page.locator('[data-action="nav-settings"]').click();
+ await section('设置','账户偏好');
  await custom.getByRole('button',{name:'恢复默认'}).click();
  await page.locator('[data-action="nav-holdings"]').click();
  await page.getByText(/组合筛选 ·/).click();
@@ -236,26 +250,36 @@ try{
  assert.equal(await page.getByText('LEGACY NONSHORT ADVICE',{exact:true}).count(),0);
  assert.equal(await page.getByText('LEGACY NEXT STEP',{exact:true}).count(),0);
  await page.getByRole('heading',{name:'短线方案',exact:true}).waitFor();
+ await section('分析','决策档案');
  await page.getByRole('button',{name:'清除本机报告',exact:true}).click();await page.getByRole('button',{name:'确认清除',exact:true}).click();await page.getByRole('heading',{name:'短线方案',exact:true}).waitFor({state:'hidden'});
  console.log('PASS: AI navigation, local report persistence/export/delete, masking and 320px layout; no paid API calls');
  await page.locator('[data-action="nav-decision"]').click();
  await fs.mkdir('.local-data/test-evidence/portfolio',{recursive:true});await page.screenshot({path:'.local-data/test-evidence/portfolio/overview.png',fullPage:true});
  await page.locator('.bottom-nav [data-action="nav-review"]').click();
  const calendar=page.getByRole('region',{name:'收益日历'});
- assert.match(await calendar.locator('.calendar-meta').innerText(),/美东交易日/);
  await page.locator('#profit-year').selectOption('2026');
+ const plot=page.locator('.performance-curve').getByRole('slider');
+ await plot.press('Home');
+ await page.getByRole('button',{name:/2026-01-05 · 查看明细/}).click();
+ await calendar.getByRole('heading',{name:'2026-01-05'}).waitFor();
+ assert.match(await calendar.locator('.calendar-meta').innerText(),/美东交易日/);
+ await section('收益','收益归因');
  const investment=page.getByRole('region',{name:'投资报告'});
  for(const name of ['日报','月报','年报'])await investment.getByRole('button',{name,exact:true}).click();
+ await page.evaluate(()=>window.scrollTo(0,0));
+ await page.screenshot({path:'.local-data/test-evidence/ui/attribution390.png'});
  await investment.getByText('个股收益贡献',{exact:true}).waitFor();
  const exportReport=page.waitForEvent('download');
  await investment.getByRole('button',{name:'下载报告'}).click();
  assert.match((await exportReport).suggestedFilename(),/^ETHAN-year-.*\.txt$/);
+ await section('收益','交易复盘');
  const execution=page.getByRole('region',{name:'执行档案'});
  await execution.getByRole('button',{name:'卖出后走势'}).click();
  await execution.getByText(/2026-01-06 · TQQQ/).waitFor();
  await execution.getByRole('button',{name:'未成交模拟'}).click();
  await execution.getByRole('checkbox',{name:/无匹配回执/}).check();
  await execution.getByText(/无法确认是否成交/).waitFor();
+ await section('收益','收益走势');
  const comparisons=page.getByRole('region',{name:'实盘与基准对比'});
  await comparisons.getByLabel('基准对比区间').selectOption('30');
  await comparisons.getByRole('button',{name:'SPY'}).click();
@@ -263,6 +287,10 @@ try{
  await page.locator('#profit-metric').selectOption('amount');
  console.log('PASS: intraday, layout, saved filters, report download, benchmark choices and trade follow-up');
  assert.match(await page.locator('.performance-curve').innerText(),gap);
+ await page.locator('.performance-curve').getByRole('button',{name:'查看当日'}).first().click();
+ await calendar.getByRole('heading',{name:'2026-01-06'}).waitFor();
+ if(await calendar.getByRole('button',{name:'下个月',exact:true}).isEnabled())
+   await calendar.getByRole('button',{name:'回到本月',exact:true}).click();
  for(const width of [320,390]){
    await page.setViewportSize({width,height:844});
    for(const period of ['day','week','month','year']){
@@ -288,14 +316,17 @@ try{
  assert.equal(await notes.locator('textarea').inputValue(),'date draft');
  await notes.locator('textarea').fill('');
  await notes.getByText('总笔记',{exact:true}).click();
+ await section('收益','收益归因');
  const risk=page.getByRole('region',{name:'组合风险'});
  await risk.getByText('持仓涨跌情景').click();
  await risk.getByRole('slider').press('ArrowRight');
  await risk.getByText(/假设涨跌 -4%/).waitFor();
+ await section('收益','交易复盘');
  await page.getByRole('region',{name:'交易复盘'}).getByText(/全部交易统计/).click();
  await page.getByText('最长连亏',{exact:true}).waitFor();
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  console.log('PASS: calendar details, dated drafts, weekly review and portfolio scenario');
+ await section('收益','收益日历');
  const initialMonth=await calendar.locator('.calendar-navigation strong').textContent();
  assert(await calendar.getByRole('button',{name:'下个月',exact:true}).isDisabled());
  await calendar.getByRole('button',{name:'上个月',exact:true}).click();
@@ -307,10 +338,13 @@ try{
  await page.locator('[data-action="profit-period:year"]').click();
  await page.locator('[data-action="mask"]').click();
  await page.waitForFunction(()=>!document.querySelector('.profit-calendar .calendar-cell.positive,.profit-calendar .calendar-cell.negative'));
- assert.doesNotMatch(await page.locator('.performance-curve').innerText(),gap);
  assert.equal(await page.locator('#review-note').count(),0);
- assert.equal(await risk.count(),0);
  assert.equal(await calendar.locator('.calendar-cell.positive,.calendar-cell.negative').count(),0);
+ await section('收益','收益走势');
+ assert.doesNotMatch(await page.locator('.performance-curve').innerText(),gap);
+ await section('收益','收益归因');
+ assert.equal(await risk.count(),0);
+ await section('收益','收益日历');
  await page.locator('[data-action="mask"]').click();
  await page.locator('#review-note').waitFor();
  await page.evaluate(()=>window.scrollTo(0,0));
@@ -320,11 +354,14 @@ try{
  await page.locator('[data-action="nav-decision"]').click();
  await page.locator('[data-action="nav-review"]').click();
  assert.equal(await page.locator('#review-note').inputValue(),'Private test note <script>not executable</script>');
+ await section('收益','收益走势');
  await page.locator('[data-action="market-refresh"]').click();await page.waitForFunction(()=>!document.querySelector('[data-action="market-refresh"]').disabled);
+ await section('收益','收益日历');
  assert.equal(await page.locator('#review-note').inputValue(),'Private test note <script>not executable</script>');
  await page.locator('[data-action="save-note"]').click();await page.waitForFunction(()=>document.querySelector('#toast')?.textContent==='笔记已保存。');
  assert.equal(await page.evaluate(()=>localStorage.getItem('ethan-invest-trader.local.v1')),null);
  const tab=await context.newPage();await tab.goto(base);await tab.waitForSelector('.bottom-nav');await tab.locator('.bottom-nav [data-action="nav-review"]').click();
+ await section('收益','收益日历',tab);
  assert.equal(await tab.locator('#review-note').inputValue(),'Private test note <script>not executable</script>');
  await tab.locator('#review-note').fill('newer note');await tab.locator('[data-action="save-note"]').click();await tab.waitForFunction(()=>document.querySelector('#toast')?.textContent==='笔记已保存。');
  await page.locator('#review-note').fill('stale note');await page.locator('[data-action="save-note"]').click();await page.waitForFunction(()=>document.querySelector('#toast')?.textContent.includes('其他窗口'));
@@ -332,12 +369,13 @@ try{
  assert.equal(await page.locator('#review-note').inputValue(),'stale note');
  await context.setOffline(true);assert.equal(await page.locator('#review-note').inputValue(),'stale note');await context.setOffline(false);assert.equal(await page.locator('#review-note').inputValue(),'stale note');
  await tab.locator('.bottom-nav [data-action="nav-settings"]').click();
+ await section('设置','数据管理',tab);
  const download=tab.waitForEvent('download');await tab.locator('[data-action="export"]').click();await(await download).saveAs('.local-data/browser.backup.json');
  await tab.locator('[data-action="reset"]').click();await tab.locator('#reset-form [type=submit]').click();await tab.waitForSelector('#sheet',{state:'hidden'});
  await tab.locator('#backup-input').setInputFiles('.local-data/browser.backup.json');await tab.locator('#restore-form [type=submit]').click();await tab.waitForSelector('#sheet',{state:'hidden'});
  assert.equal((await(await tab.request.get(base+'/api/state')).json()).state.reviewNote,'newer note');
  const capturedCookie=(await context.cookies()).map(c=>`${c.name}=${c.value}`).join('; ');
- await tab.locator('.bottom-nav [data-action="nav-settings"]').click();await tab.locator('[data-action="logout"]').click();await tab.waitForSelector('#login-form');await page.waitForSelector('#login-form');
+ await tab.locator('.bottom-nav [data-action="nav-settings"]').click();await section('设置','账户偏好',tab);await tab.locator('[data-action="logout"]').click();await tab.waitForSelector('#login-form');await page.waitForSelector('#login-form');
  assert.equal((await fetch(base+'/api/state',{headers:{cookie:capturedCookie}})).status,401);
  await page.reload();await page.waitForSelector('#login-form');assert.equal(await page.locator('.account-card').count(),0);
  await login(page);await context.setOffline(true);await page.reload();await page.getByRole('heading',{name:'当前离线'}).waitFor();assert.equal(await page.locator('.bottom-nav').count(),0);

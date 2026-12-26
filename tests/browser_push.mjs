@@ -104,6 +104,7 @@ export async function checkPush(browser, base, login) {
     await analysis.waitFor();
     const settings = page.locator('[data-action="nav-settings"]');
     await settings.click();
+    await page.getByRole('group',{name:'设置分区'}).getByRole('button',{name:'消息通知'}).click();
     const card = page.getByRole('region', { name: '开盘提醒' });
     const toggle = card.getByRole('switch', { name: '本设备推送' });
     const review = page.getByRole('region', { name: '定时 AI 分析' });

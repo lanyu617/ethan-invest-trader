@@ -4,11 +4,11 @@ import { formatters } from '../../lib/format';
 import styles from './profit-chart.module.css';
 
 export interface CurvePoint { day: string; n: number | null; gapReason?: string }
-interface ChartProps { curve: CurvePoint[]; year?: string; metric: string; label?: string; compact?: boolean }
+interface ChartProps { curve: CurvePoint[]; year?: string; metric: string; label?: string; compact?: boolean; onReview?:(day:string)=>void }
 const et = new Intl.DateTimeFormat('zh-CN',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const pointLabel = (day:string)=>day.includes('T')?et.format(Date.parse(day)):day;
 
-function GapNotice({curve}:{curve:CurvePoint[]}) {
+function GapNotice({curve,onReview}:Pick<ChartProps,'curve'|'onReview'>) {
   const ranges:{start:string;end:string;reason:string}[]=[];
   let count=0;
   for(const [index,p] of curve.entries()){
@@ -21,10 +21,11 @@ function GapNotice({curve}:{curve:CurvePoint[]}) {
   if(!count)return null;
   const text=({start,end,reason}:typeof ranges[number])=>
     (start===end?pointLabel(start):pointLabel(start)+' 至 '+pointLabel(end))+' · '+reason;
-  if(ranges.length===1)return <p className={styles.gaps}>估值缺口 · {text(ranges[0])}</p>;
+  const action=(day:string)=>onReview&&<button type="button" className={styles.inspect} onClick={()=>onReview(day)}>查看当日</button>;
+  if(ranges.length===1)return <p className={styles.gaps}>估值缺口 · {text(ranges[0])} {action(ranges[0].start)}</p>;
   return <details className={styles.gaps}>
     <summary>估值缺口 · 共 {count} {curve[0].day.includes('T')?'分钟':'天'}，查看时间和原因</summary>
-    {ranges.map(range=><div key={range.start}>{text(range)}</div>)}
+    {ranges.map(range=><div key={range.start}>{text(range)} {action(range.start)}</div>)}
   </details>;
 }
 
@@ -95,11 +96,12 @@ function chartLayout(curve: CurvePoint[], width: number, height: number, rate: b
   return { points, top, bottom, left, right, ticks, dates, marker, line: segments.join(''), area: areas.join(''), singles };
 }
 
-export function ProfitChart({ curve, year, metric, label, compact }: ChartProps) {
+export function ProfitChart({ curve, year, metric, label, compact, onReview }: ChartProps) {
   const host = useRef<HTMLDivElement>(null);
   const fill = useId();
   const [size, setSize] = useState({ width: 330, height: 180 });
   const [selected, setSelected] = useState<string | null>(null);
+  const [pinned,pin]=useState<string|null>(null);
   const rate = metric === 'rate';
   const { width, height } = size;
   const chart = useMemo(() => chartLayout(curve, width, height, rate), [curve, width, height, rate]);
@@ -111,10 +113,11 @@ export function ProfitChart({ curve, year, metric, label, compact }: ChartProps)
     observer.observe(host.current!);
     return () => observer.disconnect();
   }, []);
-  if (!chart) return <div ref={host} className={styles.empty}>暂无收益数据<GapNotice curve={curve}/></div>;
+  if (!chart) return <div ref={host} className={styles.empty}>暂无收益数据<GapNotice curve={curve} onReview={onReview}/></div>;
   const { points, top, bottom, left, right, ticks, dates, marker } = chart;
   const last = points.at(-1)!;
-  const index = selected === null ? -1 : points.findIndex(p => p.day === selected);
+  const chosen=selected??pinned;
+  const index = chosen===null?-1:points.findIndex(p=>p.day===chosen);
   const active = points[index];
   const { usd, pct } = formatters(false);
   const value = (rate ? pct : usd)((active ?? last).n);
@@ -130,20 +133,24 @@ export function ProfitChart({ curve, year, metric, label, compact }: ChartProps)
       else hi = mid;
     }
     setSelected(points[lo].day);
+    if(onReview&&(event.buttons||event.type==='pointerdown'))pin(points[lo].day);
   }
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
     const position = index < 0 ? points.length - 1 : index;
     const moves: Record<string, number> = { ArrowLeft: position - 1, ArrowDown: position - 1,
       ArrowUp: position + 1, ArrowRight: position + 1, Home: 0, End: points.length - 1 };
-    if (event.key === 'Escape') return setSelected(null);
+    if (event.key === 'Escape') {pin(null);setSelected(null);return;}
+    if(onReview&&event.key==='Enter'){event.preventDefault();onReview(points[position].day);return;}
     if (!(event.key in moves)) return;
     event.preventDefault();
-    setSelected(points[Math.max(0, Math.min(moves[event.key], points.length - 1))].day);
+    const day=points[Math.max(0, Math.min(moves[event.key], points.length - 1))].day;
+    setSelected(day);
+    if(onReview)pin(day);
   }
   return <><div ref={host} className={compact ? styles.compact : styles.frame} role="slider" tabIndex={0}
     aria-label={name} aria-valuemin={1} aria-valuemax={points.length} aria-valuenow={index < 0 ? points.length : index + 1}
     aria-valuetext={pointLabel((active ?? last).day) + ' ' + value} onKeyDown={navigate} onBlur={() => setSelected(null)}
-    onPointerDown={inspect} onPointerMove={inspect} onPointerCancel={() => setSelected(null)}
+    onPointerDown={inspect} onPointerMove={inspect} onPointerCancel={() => {setSelected(null);pin(null);}}
     onPointerLeave={event => { if (event.pointerType !== 'touch') setSelected(null); }}>
     <svg className={`profit-chart ${styles.plot}`} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={name}>
       <defs><linearGradient id={fill} x1="0" y1={top} x2="0" y2={bottom} gradientUnits="userSpaceOnUse">
@@ -172,5 +179,12 @@ export function ProfitChart({ curve, year, metric, label, compact }: ChartProps)
     {active && <div className={styles.tooltip} style={active.x < right / 2 ? { right: width - right + 6 } : { left: 4 }}>
       <span>{pointLabel(active.day)}</span><strong>{value}</strong>
     </div>}
-  </div><GapNotice curve={curve}/></>;
+  </div>
+  {onReview&&<div className={styles.drill}>
+    <small>{pinned && points.some(p=>p.day===pinned)?'已选日期':'点选曲线查看某天'}</small>
+    <button type="button" className="text-button" onClick={()=>onReview((active??last).day)}>
+      {(active??last).day} · 查看明细 <span aria-hidden="true">›</span>
+    </button>
+  </div>}
+  <GapNotice curve={curve} onReview={onReview}/></>;
 }

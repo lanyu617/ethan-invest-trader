@@ -7,6 +7,7 @@ import { MAX_LOTS, STANDARD_RULE } from '../ai/snowball';
 import { clearLocalReports, downloadReport, localReports, saveLocalReport } from '../ai/local-reports';
 import { api, errorMessage } from '../lib/client-api';
 import { Button, Field, Icon } from './ui';
+import { SectionNav } from './section-nav';
 import type { ResearchPreview } from '../ai/types';
 import { ResearchPanel } from './research-panel';
 import { DayPlanCard } from './day-plan';
@@ -231,23 +232,19 @@ export const AiAnalysis = memo(function AiAnalysis({ state, owner, active, broke
   accountRef?:string;
   onSummary:(s:PlanSummary)=>void; jump:{target:'plan'|'strategies'}|null;
 }) {
-  const [performance,setPerformance]=useState(false);
+  const [view,setView]=useState('today');
+  const performance=view==='strategies'||view==='lab';
+  const archive=view==='archive';
   useEffect(()=>{
-    if(!active) { setPerformance(false); return; }
-    if(!performance) return;
-    const worker=navigator.serviceWorker;
-    const open=(event:MessageEvent)=>{
-      if(worker.controller && event.source===worker.controller && event.data?.type==='OPEN_ANALYSIS') setPerformance(false);
-    };
-    worker?.addEventListener('message',open);
-    return ()=>worker?.removeEventListener('message',open);
-  },[active,performance]);
+    if(!active)setView('today');
+  },[active]);
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState(''); const [notice, setNotice] = useState('');
   const [news, setNews] = useState(true);
   const [strategy, setStrategy] = useState('research');
   const dual=strategy==='research';
-  const [preview,setPreview]=useState<ResearchPreview|null>(null);
+  const [calculation,setPreview]=useState<ResearchPreview|null>(null);
+  const preview=archive?null:calculation;
   const [initialRisk]=useState(()=>savedDayRisk(owner));
   const [maxPosition, setMaxPosition] = useState(String(initialRisk.maxPositionPct));
   const [maxLoss, setMaxLoss] = useState(String(initialRisk.maxLossPct));
@@ -269,10 +266,10 @@ export const AiAnalysis = memo(function AiAnalysis({ state, owner, active, broke
     if(!active || !jump || handled.current===jump) return;
     if(jump.target==='strategies') {
       handled.current=jump;
-      setPerformance(true);
+      setView('strategies');
       return;
     }
-    if(performance) {setPerformance(false);return;}
+    if(view!=='today') {setView('today');return;}
     if(!dual) {
       if(!busy) {setStrategy('research');setPreview(null);}
       return;
@@ -282,16 +279,20 @@ export const AiAnalysis = memo(function AiAnalysis({ state, owner, active, broke
     handled.current=jump;
     card.focus({preventScroll:true});
     card.scrollIntoView({block:'start'});
-  },[active,jump,performance,dual,busy]);
+  },[active,jump,view,dual,busy]);
   const [reports, setReports] = useState<SavedReport[]>([]);
   const memory=useDecisionMemory(owner,accountRef,brokerOnly,reports,market,executions,masked);
   const [historyReady,setHistoryReady]=useState(false);
   const [selectedId,setSelectedId]=useState('');
-  const selected=reports.find(r=>r.id===selectedId)??reports[0]??null;
+  const selected=(archive?reports.find(r=>r.id===selectedId):undefined)??reports[0]??null;
   const imported=useRef('');
   const report=preview?null:selected;
   const current=preview??report;
   const [confirmClear, setConfirmClear] = useState(false);
+  const [clearError,setClearError]=useState('');
+  useEffect(()=>{
+    if(!archive||masked){setConfirmClear(false);setClearError('');}
+  },[archive,masked]);
   const [expiredReport, setExpiredReport] = useState('');
   useEffect(() => {
     if (!current) return;
@@ -331,7 +332,8 @@ export const AiAnalysis = memo(function AiAnalysis({ state, owner, active, broke
     const cleared=memory.clear();
     const scheduled=reports.find(r=>r.scheduled);
     try { if(scheduled) localStorage.setItem(historyKey(owner),scheduled.id); } catch { /* current session only */ }
-    setReports([]);setSelectedId('');setConfirmClear(false);setNotice(cleared?'':'本机存储不可用，无法确认复盘摘要已清除。');
+    setReports([]);setSelectedId('');setConfirmClear(false);setNotice('');
+    setClearError(cleared?'':'本机存储不可用，无法确认复盘摘要已清除。');
   };
   const run = async (free=false) => {
     if (inFlight.current) return;
@@ -370,21 +372,42 @@ export const AiAnalysis = memo(function AiAnalysis({ state, owner, active, broke
   const superseded=report?.dayPlan && desk.verdictAt>Date.parse(report.dayPlan.asOf);
   const stale = current && (superseded || changed || expiredReport === current.id || current.portfolioFingerprint !== fingerprint || Date.parse(current.expiresAt) <= Date.now());
   const reserved = status ? (news ? status.reserveNews : status.reserveBasic) : 0;
-  return <section className={styles.page} aria-labelledby={performance?undefined:"ai-title"}>
+  const hasOutput=!!current || (dual&&!archive);
+  return <section className={styles.page} aria-labelledby="ai-title">
     <header className={'page-intro '+styles.line}>
-      <div className={styles.line}>
-        <h1 id="ai-title">{performance?'策略表现':'AI 分析'}</h1>{performance && <span className={styles.model}>模拟</span>}
-        {status?.configured && !performance && <span className={styles.model} title="请求模型">{status.model}</span>}
-      </div>
-      <button type="button" className="text-button performance-switch" onClick={()=>{setPerformance(!performance);window.scrollTo({top:0});}}>
-        <Icon name={performance?'spark':'chart'} size={17}/>{performance?'返回分析':'策略表现'}
-      </button>
+      <h1 id="ai-title">AI 分析</h1>
+      {performance?<span className={styles.model}>仅模拟</span>:archive?<span className={styles.model}>保存在本机</span>:
+        status?.configured&&<span className={styles.model} title="请求模型">{status.model}</span>}
     </header>
+    <SectionNav label="分析分区" items={[['today','今日分析'],['strategies','策略表现'],['lab','策略实验室'],['archive','决策档案']]}
+      value={view} onChange={setView}/>
     {performance && active && (masked?<section className="card empty"><p>策略表现已随隐私模式隐藏。</p></section>:
       <Suspense fallback={<p role="status">正在载入策略表现…</p>}><StrategyPerformance key={JSON.stringify([owner,accountRef])}
-        owner={owner} account={accountRef} entries={accountRef?state.ledger:undefined} market={market}/></Suspense>)}
-    <div hidden={performance} className={dual||current?styles.workspace:styles.start}>
-      <div className={styles.controls}>
+        lab={view==='lab'} owner={owner} account={accountRef} entries={accountRef?state.ledger:undefined} market={market}/></Suspense>)}
+    {archive && masked && <section className="card empty"><p>决策档案已随隐私模式隐藏。</p></section>}
+    <div hidden={performance||(archive&&masked)} className={hasOutput?styles.workspace:styles.start}>
+      {archive && !masked && <div className={styles.shelf}>
+        <section className="card" aria-label="本机报告">
+          <div className={styles.line}><h2>本机报告</h2><small>{reports.length} / 30 份</small></div>
+          {!historyReady?<p className={styles.note} role="status">正在读取本机报告…</p>:report?
+            <div className={styles.selectWrap}>
+              <select aria-label="本机历史" className={styles.selector} value={report.id}
+                onChange={e=>{setSelectedId(e.target.value);setConfirmClear(false);}}>
+                {reports.map(r=><option key={r.id} value={r.id}>{time(r.createdAt)} · {r.scheduled?'定时 · 两仓滚雪球':isLegacyReport(r)?'历史报告':r.research?'两仓滚雪球':'短线分析'}</option>)}
+              </select>
+            </div>:<p className={styles.note}>本机暂无报告。在「今日分析」生成报告后，可在此查看和下载。</p>}
+          {report&&<p className={styles.note}>按北京时间排列。切换报告不会改变今日交易计划。</p>}
+          {clearError&&<p role="alert" className="notice">{clearError}</p>}
+          {historyReady && (reports.length>0||memory.result.rows.length>0) && <div className={styles.history}>
+            {confirmClear?<><p className={styles.note}>删除本机报告和当前账户的决策摘要，保留费用记录。</p>
+              <Button kind="secondary" disabled={busy} onClick={()=>{void clearHistory().catch(e=>setClearError(errorMessage(e)));}}>确认清除</Button>
+              <button className="text-button" onClick={()=>setConfirmClear(false)}>取消</button></>
+            :<button className="text-button" disabled={busy} onClick={()=>setConfirmClear(true)}>清除本机报告</button>}
+          </div>}
+        </section>
+        <StrategyMemory memory={memory}/>
+      </div>}
+      <div hidden={archive} className={styles.controls}>
         <section className={'card '+styles.setup}>
           <div className={styles.line}>
             <strong>TQQQ</strong>
@@ -418,6 +441,10 @@ export const AiAnalysis = memo(function AiAnalysis({ state, owner, active, broke
           {status && !status.configured && <p className="notice">AI 服务暂未配置完成。</p>}
           {status?.configured && status.budget.remaining<reserved && <p className="notice">本月应用预算不足。</p>}
           {masked && <p className={styles.note}>显示金额后可调整参数、计算策略或手动生成分析。</p>}
+          {!masked&&memory.request&&<p className={styles.note}>
+            {memory.enabled?'手动分析将附带复盘计数。':'手动分析未附带复盘计数。'}
+            <button type="button" className="text-button" onClick={()=>{setView('archive');window.scrollTo({top:0});}}>查看决策档案</button>
+          </p>}
           <div className={styles.buttons}>
             {dual && <Button kind="secondary" disabled={busy||!validRisk||masked} onClick={()=>void run(true)}>策略计算</Button>}
             <Button kind="primary" onClick={()=>void run()} disabled={masked||busy||loading||!validRisk||!status?.configured||status.budget.remaining<reserved}>
@@ -428,12 +455,11 @@ export const AiAnalysis = memo(function AiAnalysis({ state, owner, active, broke
         </section>
         {notice && <p className={styles.status} role="status" aria-live="polite">{notice}</p>}
         <Usage status={status} dual={dual} news={news} busy={busy} refresh={refresh}/>
-        {!masked&&<StrategyMemory memory={memory}/>}
       </div>
-      {(dual||current) && <div className={styles.output}>
-        {dual && <DayPlanCard desk={desk} masked={masked} fingerprint={fingerprint} risk={risk} previewId={preview?.id}/>}
+      {hasOutput && <div className={styles.output}>
+        {!archive && dual && <DayPlanCard desk={desk} masked={masked} fingerprint={fingerprint} risk={risk} previewId={preview?.id}/>}
         {!masked && current?.intraday && !stale && <MinuteEvidence data={current.intraday}/>}
-        {!masked && (!current || stale) && dual && desk.today?.plan.intraday && <MinuteEvidence archived={invalid} data={desk.today.plan.intraday}/>}
+        {!archive && !masked && (!current || stale) && dual && desk.today?.plan.intraday && <MinuteEvidence archived={invalid} data={desk.today.plan.intraday}/>}
         {preview && <>
           <div className="section-heading">
             <h2>策略计算结果</h2>
@@ -449,14 +475,8 @@ export const AiAnalysis = memo(function AiAnalysis({ state, owner, active, broke
             <h2>{report.scheduled?'定时分析报告':'分析报告'}</h2>
             <button className="text-button" disabled={masked} onClick={()=>downloadReport(report)}>下载</button>
           </div>
-          {reports.length>1 && <div className={styles.selectWrap}>
-            <select aria-label="本机历史" className={styles.selector} value={report.id}
-              onChange={e=>{setSelectedId(e.target.value);setNotice('');}}>
-              {reports.map(r=><option key={r.id} value={r.id}>{time(r.createdAt)} · {r.scheduled?'定时 · 两仓滚雪球':isLegacyReport(r)?'历史报告':r.research?'两仓滚雪球':'短线分析'}</option>)}
-            </select>
-          </div>}
           <details className={styles.usage}>
-            <summary><span>{reports.length>1?report.model:time(report.createdAt)}</span><span>{money(report.cost)}</span></summary>
+            <summary><span>{time(report.createdAt)} 北京</span><span>{money(report.cost)}</span></summary>
             <p className={styles.note}>{report.model} · 输入 {report.inputTokens} / 输出 {report.outputTokens} token{report.searches?' · 检索 '+report.searches+' 次':''}</p>
           </details>
           {report.memoryUsed&&!masked&&<p className={styles.note}>本次手动分析已参考本机决策统计。</p>}
@@ -465,12 +485,6 @@ export const AiAnalysis = memo(function AiAnalysis({ state, owner, active, broke
           {masked?<div className="card empty"><p>报告包含持仓金额，已随隐私模式隐藏。</p></div>
             :<ReportBody report={report} stale={!!stale} legacy={legacy}/>}
         </>}
-        {reports.length>0 && !preview && <div className={styles.history}>
-          {confirmClear?<><p className={styles.note}>删除本机报告和当前账户的决策摘要，保留费用记录。</p>
-            <Button kind="secondary" onClick={()=>{void clearHistory().catch(e=>setError(errorMessage(e)));}}>确认清除</Button>
-            <button className="text-button" onClick={()=>setConfirmClear(false)}>取消</button></>
-          :<><small>本机保留最近 30 份</small><button className="text-button" onClick={()=>setConfirmClear(true)}>清除本机报告</button></>}
-        </div>}
       </div>}
     </div>
   </section>;

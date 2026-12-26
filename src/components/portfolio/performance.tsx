@@ -14,6 +14,7 @@ import {signed,tone,type PortfolioProps} from './shared';
 import { ProfitChart } from './profit-chart';
 import { ProfitCalendar } from './profit-calendar';
 import { ReviewPanel, RiskPanel } from './review-panels';
+import { SectionNav } from '../section-nav';
 import css from './review.module.css';
 
 // Keep drafts on the authenticated workspace, including while the page is
@@ -72,7 +73,9 @@ function JournalCard({journal,today,saving,onSaveNote}:SaveProps & {journal:Jour
   </section>;
 }
 
-export function Performance({ state, market, quote, onSaveNote, saving, journal, managed, plan, orderFeed, execution }: PortfolioProps & SaveProps & {
+const sections=[['trend','收益走势'],['calendar','收益日历'],['report','收益归因'],['review','交易复盘']] as const;
+
+export function Performance({ state, market, quote, onSaveNote, saving, journal, managed, plan, orderFeed, execution, onAction }: PortfolioProps & SaveProps & {
   quote:React.ReactNode;execution?:React.ReactNode;journal:Journal;plan?:DayPlan;orderFeed?:OrderFeed;
 }) {
   const today=newYorkDay(Date.now());
@@ -81,6 +84,11 @@ export function Performance({ state, market, quote, onSaveNote, saving, journal,
   const [selectedYear, setYear] = usePageState('performance.year','');
   const year=Number(selectedYear)>=firstYear?selectedYear:String(currentYear);
   const [metric, setMetric] = usePageState('performance.metric','amount');
+  const [section,select]=usePageState('performance.section','trend');
+  const inspectDay=(day:string)=>{
+    onAction('calendar:'+day);
+    select('calendar');
+  };
   const openNote=(day:string)=>{
     journal.update(prev=>({...prev,day}));
     requestAnimationFrame(()=>document.getElementById('review-note')?.focus());
@@ -93,24 +101,32 @@ export function Performance({ state, market, quote, onSaveNote, saving, journal,
     const curve=yearCurve(points,entries,year,metric);
     return { years, curve, points, annual: curve.at(-1)?.n ?? null };
   }, [state.ledger, stats, year, firstYear, currentYear, metric]);
-  return <><Intro>收益明细</Intro><div className="performance-grid">
+  return <><Intro>收益明细</Intro>
+    <SectionNav label="收益分区" items={sections} value={section} onChange={select}/>
+    <div className={'performance-grid view-'+section}>
+    {section==='trend' && <>
     <section className="card performance-curve">
     {quote}
     <div className="performance-controls"><label>年份 <select id="profit-year" value={year} onChange={e => setYear(e.target.value)}>{result.years.map(y => <option key={y}>{y}</option>)}</select></label><select id="profit-metric" aria-label="曲线指标" value={metric} onChange={e => setMetric(e.target.value)}><option value="amount">收益金额</option><option value="rate">净值回报</option><option value="twr">时间加权 TWR</option><option value="cost">原收益率</option></select></div>
     <small>{year} 年累计收益{metric==='amount'?'':'率'} · 美东交易日</small>
     <div className={`value-big num ${tone(result.annual,masked)}`}>{signed(result.annual,masked,metric!=='amount')}</div>
-    {!masked && <ProfitChart curve={result.curve} year={year} metric={metric==='amount'?'amount':'rate'}/>}
+    {!masked && <ProfitChart curve={result.curve} year={year} metric={metric==='amount'?'amount':'rate'} onReview={inspectDay}/>}
     {!masked && metric!=='amount' && <p className={css.note}>{metric==='cost'?'年度原口径按年初持仓市值加年内累计买入支出计算。':metric==='rate'?rateNotes.nav:rateNotes.twr}</p>}
     </section>
-    <ProfitCalendar points={result.points} entries={state.ledger ?? []} sales={stats.sales} masked={masked} openNote={openNote}
-      today={today} firstYear={Math.min(firstYear,2026)}/>
-    {masked?<p className="card journal">隐私模式已隐藏交易复盘、组合风险和笔记。</p>:<>
-      <BenchmarkPanel points={result.points} market={market} managed={managed}/>
+    {!masked&&<BenchmarkPanel points={result.points} market={market} managed={managed}/>}
+    </>}
+    {section==='calendar' && <ProfitCalendar points={result.points} entries={state.ledger ?? []} sales={stats.sales} masked={masked} openNote={openNote}
+      today={today} firstYear={Math.min(firstYear,2026)}/>}
+    {masked?<p className="card masked-explanation">隐私模式已隐藏收益对比、投资报告、交易复盘、组合风险和笔记。</p>:<>
+      {section==='report' && <>
       <InvestmentReport entries={state.ledger??[]} stats={stats} today={today}/>
+      <RiskPanel stats={stats} managed={managed}/>
+      </>}
+      {section==='review' && <>
       <ReviewPanel stats={stats} entries={state.ledger??[]} today={today} plan={plan} orderFeed={orderFeed}/>
       {execution}
-      <RiskPanel stats={stats} managed={managed}/>
-      <JournalCard journal={journal} today={today} saving={saving} onSaveNote={onSaveNote}/>
+      </>}
+      {(section==='calendar'||section==='review') && <JournalCard journal={journal} today={today} saving={saving} onSaveNote={onSaveNote}/>}
     </>}
   </div></>;
 }

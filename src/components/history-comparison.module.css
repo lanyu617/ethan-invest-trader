@@ -18,7 +18,7 @@
 .links { gap:16px; }
 .grid { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--gap,16px); }
 .stack { container:stack / inline-size; }
-.grid section,.grid details.method { margin:0; scroll-margin-top:78px; }
+.grid section,.grid details.method { margin:0; scroll-margin-top:var(--section-offset); }
 .grid section:focus:not(:focus-visible) { outline:none; }
 .grid section+section,.grid section+details { margin-top:var(--gap,16px); }
 .title h2,.fills h2 { font-size:16px; margin:0; }

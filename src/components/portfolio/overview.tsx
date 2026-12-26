@@ -55,6 +55,7 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
   const visible=range===1 ? curve.slice(-2) : range && end ? curve.filter(p=>Date.parse(p.day)>Date.parse(end)-range*86400000) : curve;
   const total=account ? account.liquidation : pending ? null : b.totalAssets;
   const stock=account ? account.positions.every(p=>p.value!==null) ? account.positions.reduce((n,p)=>n+p.value!,0) : null : pending ? null : b.marketValue;
+  const allocation=total && total>0 && stock!==null?stock/total*100:null;
   const oldest=held.length?Math.min(...held.map(p=>Date.parse(marketFor(market,p.symbol)?.at??''))):NaN;
   return <>
     <h1 className="visually-hidden">投资总览</h1>
@@ -64,7 +65,7 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
         <div className="balance-line">
           <div><div className="account-label">{account?'账户净值':'总资产'} <span>USD</span></div>
             <div className="value-big num">{usd(total)}</div>
-            {snapshotAt && <small className="source-stamp">快照 {stamp(snapshotAt)}</small>}
+            {snapshotAt && <small className="source-stamp">快照 {stamp(snapshotAt)} 北京</small>}
           </div>
           {daily && <div className="daily-change">
             <div className="account-label">美东 {daily.key.slice(5).replace('-','/')} 收益</div>
@@ -76,8 +77,10 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
           <div><small>持仓市值</small><strong className="num">{usd(stock)}</strong></div>
           <div><small>现金余额</small><strong className="num">{usd(account ? account.cash : pending ? null : b.cash)}</strong></div>
           {account && <><div><small>可用现金</small><strong className="num">{usd(available)}</strong></div>
-          <div><small>持仓占比</small><strong className="num">{pct(total && total>0 && stock!==null?stock/total*100:null)}</strong></div></>}
+          <div><small>持仓占比</small><strong className="num">{pct(allocation)}</strong></div></>}
         </div>
+        {account && !masked && allocation!==null && allocation>=0 && allocation<=100 &&
+          <div className="allocation-bar" aria-hidden="true"><span style={{width:allocation+'%'}}/></div>}
         {brief}
         {historyWarning && <p className="notice">{historyWarning}</p>}
         {pending ? <p className="small">对账完成后显示收益和持仓成本。</p> : <>
@@ -98,14 +101,14 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
             {windows.map(([days,title])=><button key={days} onClick={()=>setRange(days)} aria-pressed={days===range}>{title}</button>)}
           </div>}
         </div>
+        {!masked && !showIntraday && curve.length>1 && <p className="section-note">{range===1?'最近两次日估值 · ':''}美东交易日 · 盘中按最新报价估算</p>}
+        {!masked && (showIntraday ? intraday : curve.length>1 || visible[0]?.gapReason ? <ProfitChart curve={visible} metric="amount" year="" label="累计收益走势" compact onReview={day=>onAction('calendar:'+day)}/> :
+          visible.length===1?<p className="section-note">当前区间只有一天数据，累计两天后显示收益曲线。</p>:
+          <div className="empty chart-empty"><Icon name="chart" size={32}/><p>{b.bought ? '等待持仓估值' : '还没有收益记录'}</p></div>)}
         {!masked && (b.bought>0 || b.deposits>0) && <details className={css.formula}>
           <summary>{rate===null?'收益率待估值 · ':''}{rateNames[basis]}如何计算</summary>
           <p>{rateNotes[basis]}{rate===null&&basis!=='cost'?' 请核对资金流水、持仓报价及有效天数。':''}</p>
         </details>}
-        {!masked && !showIntraday && curve.length>1 && <p className="section-note">{range===1?'最近两次日估值 · ':''}美东交易日 · 盘中按最新报价估算</p>}
-        {!masked && (showIntraday ? intraday : curve.length>1 || visible[0]?.gapReason ? <ProfitChart curve={visible} metric="amount" year="" label="累计收益走势" compact/> :
-          visible.length===1?<p className="section-note">当前区间只有一天数据，累计两天后显示收益曲线。</p>:
-          <div className="empty chart-empty"><Icon name="chart" size={32}/><p>{b.bought ? '等待持仓估值' : '还没有收益记录'}</p></div>)}
         </>}
       </section>
       {!layout?.hidden.includes('market') && <div data-home="market" style={cardStyle('market')} className={'card market-card'+(!quote?' watchlist':'')}>

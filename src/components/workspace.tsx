@@ -54,6 +54,8 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage }: {
   model: WorkspaceModel; pwa: ReturnType<typeof usePwa>; requestedPage: Page|null; setRequestedPage: (open: Page|null) => void;
 }) {
   const [page, changePage] = useState<Page>('decision'); const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [settingsSection,selectSettings]=useState('account');
+  const [ledgerVersion,resetLedger]=useState(0);
   const home=useHomeLayout(model.user!.username);
   const schwab = useSchwab();
   const journal=useJournalDraft(model.state.reviewNote);
@@ -86,6 +88,7 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage }: {
     [managed,schwab.view?.status,model.automaticMarket,prices,feed.failed,model.market]);
   useEffect(() => {
     if (!requestedPage) return;
+    if(requestedPage==='settings')selectSettings('account');
     setPage(requestedPage);
     window.scrollTo({ top: 0 });
     if(requestedPage==='analysis') setJump({target:'plan'});
@@ -102,12 +105,30 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage }: {
     if(managed) await schwab.sync('refresh');
     await model.refreshMarket();
   };
+  const showLedger=()=>{
+    memory.set('transactions.section','ledger');
+    if(page==='holdings')resetLedger(n=>n+1);
+    setPage('holdings');
+    window.scrollTo({top:0});
+  };
   const exportBackup = () => {
     const url = URL.createObjectURL(new Blob([JSON.stringify(model.state, null, 2)], { type: 'application/json' }));
     const a = document.createElement('a'); a.href = url; a.download = `ETHAN_TRADER_${new Date().toISOString().slice(0, 10)}.backup.json`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 3000); notify('备份已导出。');
   };
   const onAction = (action: string) => {
     if (model.saving) { notify('正在保存，请稍候。'); return; }
+    if(action==='review'||action.startsWith('calendar:')){
+      const day=action.slice(9);
+      if(day){
+        memory.set('profit-calendar.period','day');
+        memory.set('profit-calendar.month',day.slice(0,7));
+        memory.set('profit-calendar.day',day);
+      }
+      memory.set('performance.section','calendar');
+      setPage('review');
+      window.scrollTo({top:0});
+      return;
+    }
     if (managed && (action.startsWith('ledger-') || ['manual-price','record-trade','import','import-legacy','export','reset'].includes(action))) return;
     if (action.startsWith('ledger-edit:')) { setDialog({ kind: 'trade', id: action.slice(12) }); return; }
     if (action.startsWith('ledger-delete:')) { setDialog({ kind: 'delete', id: action.slice(14) }); return; }
@@ -122,16 +143,20 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage }: {
       case 'import': fileInput.current?.click(); break;
       case 'import-legacy': try { const raw = localStorage.getItem(LEGACY_KEY); if (!raw) throw new Error('未找到旧版记录。'); setDialog({ kind: 'restore', state: decodeState(raw), legacy: true }); } catch (error) { notify(errorMessage(error)); } break;
       case 'install': run(async () => { if (!await pwa.install()) setDialog({ kind: 'install' }); }); break;
-      case 'holdings': setPage('holdings'); window.scrollTo({ top: 0 }); break;
+      case 'holdings': showLedger();break;
       case 'analysis': setPage('analysis'); window.scrollTo({ top: 0 }); break;
       case 'plan': case 'strategies': setPage('analysis');setJump({target:action});window.scrollTo({top:0});break;
-      case 'review': setPage('review');window.scrollTo({top:0});break;
       case 'privacy': case 'strategy': case 'reset': setDialog({ kind: action }); break;
     }
   };
   const openSettings=(anchor:string)=>{
+    selectSettings(anchor==='risk-center'?'risk':'account');
     setPage('settings');
-    requestAnimationFrame(()=>document.getElementById(anchor)?.scrollIntoView({block:'start'}));
+    requestAnimationFrame(()=>{
+      const target=document.getElementById(anchor);
+      if(target)target.scrollIntoView({block:'start'});
+      else window.scrollTo({top:0});
+    });
   };
   const quote = <Quote managed={managed} market={market} masked={model.state.preferences.mask} error={model.marketError} refreshing={model.refreshing} onAction={onAction}/>;
   const props = { state: displayed, market, onAction, managed };
@@ -140,7 +165,7 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage }: {
     const wrap = (title: string, subtitle: string, content: React.ReactNode) => <Modal key={dialog.kind + ('id' in dialog ? dialog.id ?? '' : '')} title={title} subtitle={subtitle} onClose={close} busy={model.saving}>{content}</Modal>;
     const formProps = { model, onCancel: close, onDone: () => done() };
     switch (dialog.kind) {
-      case 'trade': modal = wrap(dialog.id ? '编辑记录' : '记一笔', '', <TradeForm {...formProps} id={dialog.id} onDone={() => { done('记录已保存。'); setPage('holdings'); if (!dialog.id) window.scrollTo({top:0}); }}/>); break;
+      case 'trade': modal = wrap(dialog.id ? '编辑记录' : '记一笔', '', <TradeForm {...formProps} id={dialog.id} onDone={() => { done('记录已保存。'); if (!dialog.id) showLedger(); }}/>); break;
       case 'mark': modal = wrap('更新估值', '', <MarkForm {...formProps}/>); break;
       case 'strategy': modal = wrap('策略参数', '', <StrategyForm {...formProps}/>); break;
       case 'delete': modal = wrap('删除这条记录？', '', <SaveForm id="delete-form" label="确认删除" onCancel={close} onSave={async () => { await model.save(draft => { draft.ledger = (draft.ledger ?? []).filter(t => t.id !== dialog.id); }); done('记录已删除。'); }}/>); break;
@@ -192,13 +217,13 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage }: {
         pending={broker?.mismatch} account={broker?.account} live={<LiveQuotes {...feed} masked={displayed.preferences.mask}/>}
         brief={managed && <DailyBrief summary={summary} block={broker?.block} masked={displayed.preferences.mask}
           live={prices.TQQQ} rules={displayed.preferences.alerts} onAction={onAction}/>}/>}
-      {page === 'holdings' && (broker?.mismatch ? <p>待嘉信流水对账完成后显示交易记录。</p> : <Transactions {...props}/>)}
+      {page === 'holdings' && (broker?.mismatch ? <p>待嘉信流水对账完成后显示交易记录。</p> : <Transactions key={ledgerVersion} {...props}/>)}
       {page === 'review' && (broker?.mismatch ? <p>待嘉信流水对账完成后显示收益。</p> :
         <Performance {...props} journal={journal} plan={plan} orderFeed={orderFeed} quote={quote} saving={model.saving}
           execution={<ExecutionArchive {...archive} entries={displayed.ledger??[]} market={market}/>}
           onSaveNote={note => run(async () => { await model.save(draft => { draft.reviewNote = note; }); notify('笔记已保存。'); })}/>)}
       </PageMemory.Provider>
-      {page === 'settings' && <Settings homeEditor={home.editor} managed={managed} model={model} onAction={onAction} schwab={schwab}/>}
+      {page === 'settings' && <Settings section={settingsSection} select={selectSettings} homeEditor={home.editor} managed={managed} model={model} onAction={onAction} schwab={schwab}/>}
     </main>
     {modal}<div id="toast" className={`toast ${toast ? 'visible' : ''}`} role="status" aria-live="polite">{toast}</div>
     {!managed && <input type="file" id="backup-input" ref={fileInput} accept="application/json,.json" hidden onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (!file || model.saving) return; run(async () => { if (file.size > 4_000_000) throw new Error('备份超过 4 MB。'); setDialog({ kind: 'restore', state: decodeState(await file.text()) }); }); }}/>}

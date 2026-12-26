@@ -190,9 +190,9 @@ export function HistoryComparison({ data, left, right, onPair, sort, onSort, fal
           {data.kind === 'research' ? <>
             <h2>{labNames[left]} · 模拟成交</h2>
             <p className={styles.note}>研究快照记录了 {stats[left].trades} 笔模拟成交，未提供逐笔明细。切换后将按相同交易日用嘉信日线重算，结果可能不同。</p>
-            <button type="button" className="text-button" onClick={fallback}>切换到原版查看最近成交</button>
+            <button type="button" className="text-button" onClick={fallback}>用嘉信日线重算模拟成交</button>
           </> : <>
-            <div className={styles.title}><h2>{labNames[left]} · 最近成交</h2><small>美东日期</small></div>
+            <div className={styles.title}><h2>{labNames[left]} · 最近成交</h2><small>模拟 · 美东日期</small></div>
             {!recent.length && <p className={styles.note}>区间内没有模拟成交，资金保留为现金。</p>}
             {recent.map(p => <div className={styles.fill} key={p.day}>
               <small>{p.day}</small><span>{p.delta[left] > 0 ? '买入' : '卖出'} {Math.abs(p.delta[left])} 股</span>
@@ -203,8 +203,10 @@ export function HistoryComparison({ data, left, right, onPair, sort, onSort, fal
         <details className={'card ' + styles.method}>
           <summary>数据来源与计算口径</summary>
           <p>{data.kind === 'research' ?
-            'Lab 研究快照，按拆股调整。生成时间 ' + data.snapshot.computedAtUtc.slice(0, 16).replace('T', ' ') + ' UTC。' :
-            '原版嘉信日线，未沿用研究快照的复权标记。'}数据截至 {points[points.length - 1].day}（美东）。更换来源或区间后，重新比较同一批次的六组结果。</p>
+            '当前使用 Lab 提供的拆股调整后净值和指标。' :
+            '当前使用嘉信日线在本机重算，行情和复权方式可能与 Lab 不同。'}数据截至 {points[points.length - 1].day}（美东）。切换来源时，六组策略会一起更新。</p>
+          <p>Lab 预先计算并推送 21、63、126、252 日快照。刷新只读取已发布的结果。没有可用快照或选择较长区间时，Trader 会尝试用嘉信日线回测。</p>
+          <p>快照只含模拟成交笔数。查看逐笔明细需要在本机重算。历史回测与上线后跟踪、今日交易计划分别计算。</p>
           <p>每次回测均从 10,000 美元现金起步，用开始前 50 个交易日预热。只用上日及更早收盘价决定目标，目标变化后按次日开盘价模拟整股成交。买卖各扣 0.1%，不融资，不计分红、现金利息或税费。</p>
           <p>第一天与期初现金比较，之后按相邻收盘权益计算日收益。分段时从上一段末的权益接续，回撤从本段起点重新计算。最大回撤取权益较此前峰值的最大跌幅，最长未回本指连续低于此前峰值的最长交易日数。</p>
           <p>收益回撤比为区间收益除以最大回撤的绝对值，零回撤时留空。年化波动为日收益样本标准差乘以 √252。平均仓位按每日持仓市值占权益的比例计算。历史模拟不能预测未来表现。</p>

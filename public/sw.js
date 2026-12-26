@@ -1,5 +1,5 @@
 /* Only cache public offline resources. Never cache Next HTML, RSC, API or credentials. */
-const CACHE_NAME = 'ethan-trader-shell-1.0.0';
+const CACHE_NAME = 'ethan-trader-shell-1.1.0';
 const ROOT = new URL('./', self.location.href);
 const FILES = ['./offline.html', './manifest.webmanifest', './favicon.ico?v=5', './icons/brand.svg?v=5', './icons/icon-192.png?v=5', './icons/icon-512.png?v=5', './icons/maskable-512.png?v=5', './icons/apple-touch-icon.png?v=5'].map(path => new URL(path, ROOT).href);
 const ALLOWED = new Set(FILES);

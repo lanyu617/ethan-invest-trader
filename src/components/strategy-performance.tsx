@@ -12,6 +12,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type PointerEv
 import { accounts, type PaperAccount, type PaperDetail, type PaperOrder, type PaperOrigin, type MinuteStatus, type Performance } from '../ai/performance-types';
 import { derivativeKeys, type DerivativeKey, type DerivativePerformance, type DerivativeState, type DerivativeTick } from '../ai/derivative-types';
 import { api, ApiError } from '../lib/client-api';
+import { beijingTime } from '../lib/format';
 import { Icon } from './ui';
 import { CheckStatus, ReviewImpact, StrategyBoard } from './strategy-insights';
 import css from './strategy-performance.module.css';
@@ -559,22 +560,28 @@ function StrategyLab({history,forward,setForward}:{
       </select>}
     </div>}
     {!forward && (!result?<p role="status">{typeof current==='string'
-      ?current+'正在读取原版嘉信日线…':'正在读取历史回测…'}</p>:<>
-      <div className={css.heading}>
-        {result.kind==='research'?<p className={css.meta} role="status">
-          Lab 研究快照 · 已按拆股调整 · 截至 {result.snapshot.asOfTradingDay}（美东）
-          <br/>模型 v{result.snapshot.modelVersion} · 修订 {result.snapshot.revision}
+      ?current+'正在读取嘉信日线…':'正在读取历史回测…'}</p>:<>
+      <div className={css.source} aria-label="回测数据来源" role="group">
+        {result.kind==='research'?<p role="status">
+          <strong>Lab 研究快照</strong><span>{result.status==='stale'?'已过期':'已按拆股调整'}</span>
+          <small>美东 {result.snapshot.asOfTradingDay} 收盘 · 模型 v{result.snapshot.modelVersion} · 修订 {result.snapshot.revision}</small>
+          <small>生成于北京时间 {beijingTime(result.snapshot.computedAtUtc)}</small>
         </p>:result.kind==='unauthorized'?<p className="notice" role="alert">无法验证登录身份，请重新登录后再试。</p>:
         result.kind==='unaligned'?<p className="notice" role="alert">嘉信日线无法覆盖研究快照的全部日期及预热期。
           <button type="button" className="text-button" onClick={()=>setManual(true)}>改用最新日线区间</button></p>:
-        <p className={css.meta} role="status">{sourceReasons[result.reason]}{result.kind==='daily'?'当前使用原版嘉信日线回测。':'原版使用嘉信日线。'}</p>}
+        <p role="status">
+          <strong>{result.kind==='daily'?'嘉信日线 · 本机回测':'嘉信日线 · 暂无回测结果'}</strong>
+          {result.kind==='daily'&&<small>截至美东 {result.points.at(-1)?.day} · 模拟成交</small>}
+          <small>{result.reason==='empty'?'此窗口暂无 Lab 研究快照，已改用嘉信日线。':
+            result.reason==='long'?'该窗口不支持 Lab 研究快照。':sourceReasons[result.reason]}</small>
+        </p>}
         <button type="button" className="text-button" onClick={()=>{setManual(false);retry(n=>n+1);}}>
           <Icon name="refresh" size={15}/>{research?'刷新':result.kind==='unauthorized'?'重试':supportsResearch(length)?'重试研究快照':'重新获取'}
         </button>
       </div>
       {research?.status==='stale' && <p role="alert" className="notice">
         研究快照已过期，仅显示截至 {research.snapshot.asOfTradingDay} 的上次结果。
-        <button type="button" className="text-button" onClick={()=>setManual(true)}>切换到原版回测</button>
+        <button type="button" className="text-button" onClick={()=>setManual(true)}>改用嘉信日线回测</button>
       </p>}
       {result.kind==='failed' && <p className="notice" role="alert">无法读取连续的嘉信日线，暂时无法回测。</p>}
       {result.kind==='short' && <p className="notice" role="alert">扣除 50 日预热后仅有 {result.available} 个交易日，请选择较短窗口或全部可用日线。</p>}
@@ -679,11 +686,12 @@ function OriginSummary({origin:o,group}:{origin:PaperOrigin;group:Group}){
   </section>;
 }
 
-export function StrategyPerformance(scope:ReviewScope) {
+export function StrategyPerformance({lab,...scope}:ReviewScope & {lab:boolean}) {
   const [snapshot,change]=useState(false);
   const [group,setGroup]=useState<Group>('tqqq');
   return <section aria-label="策略表现" className={css.panel}>
     <div className={css.origins} role="tablist" aria-label="模拟盘起点">
+      <span aria-hidden="true">模拟盘</span>
       {['$10,000 起点','嘉信持仓起点'].map((name,i)=>{
         const selected=snapshot===!!i;
         return <button key={name} role="tab" id={'origin-'+i} aria-controls="simulation"
@@ -698,7 +706,7 @@ export function StrategyPerformance(scope:ReviewScope) {
       })}
     </div>
     <ReviewContext.Provider value={scope}><Snapshot.Provider value={snapshot}>
-      <Simulation key={String(snapshot)} group={group} setGroup={setGroup}/>
+      <Simulation key={String(snapshot)} group={lab?'lab':group} setGroup={setGroup}/>
     </Snapshot.Provider></ReviewContext.Provider>
   </section>;
 }
@@ -765,9 +773,8 @@ function Simulation({group,setGroup}:{group:Group;setGroup:(group:Group)=>void})
     </section>}
     {data?.origin && <OriginSummary origin={data.origin} group={group}/>}
     </>}
-    {(data || !snapshot) && <div className={css.groups} role="group" aria-label="模拟账户分组">
+    {group!=='lab' && (data || !snapshot) && <div className={css.groups} role="group" aria-label="模拟账户分组">
       <button type="button" aria-pressed={group==='tqqq'} onClick={()=>setGroup('tqqq')}>TQQQ</button>
-      <button type="button" aria-pressed={group==='lab'} onClick={()=>{if(group!=='lab') setForward(snapshot);setGroup('lab');}}>策略实验室</button>
       <button type="button" aria-pressed={group==='derivatives'} onClick={()=>setGroup('derivatives')} aria-label="纳指期权与期货">期权期货</button>
       <button type="button" aria-pressed={group==='short'} onClick={()=>setGroup('short')}>短线</button>
       <button type="button" aria-pressed={group==='common'} onClick={()=>setGroup('common')}>同期对比</button>

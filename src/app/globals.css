@@ -7,7 +7,9 @@
   --dim:#70798b;
   --line:#e0e8f2;
   --accent:#225edb;
-  --surface:#f5f7fa;
+  --surface:#f4f7fb;
+  --mast-height:67px;
+  --section-offset:calc(var(--mast-height) + 58px + env(safe-area-inset-top,0px));
   --bg:var(--surface);
   --card:#fff;
   --positive:#008575;
@@ -40,7 +42,7 @@ h2 { font-size:17px; line-height:1.45 }
 h3 { font-size:15px }
 p,small,.muted,.label { color:var(--muted) }
 small,.small,.label { font-size:13px }
-.num,.value-big,.info-row,.field input,.calendar-cell { font-variant-numeric:tabular-nums }
+.page,.num,.value-big,.info-row,.field input,.calendar-cell { font-variant-numeric:lining-nums tabular-nums }
 .num { overflow-wrap:anywhere }
 .positive { color:var(--positive) }
 .negative { color:var(--negative) }
@@ -50,7 +52,7 @@ small,.small,.label { font-size:13px }
 .between,.actions,.form-actions,.section-heading { display:flex; align-items:center; gap:12px }
 .between,.section-heading { justify-content:space-between }
 .section-heading { margin:20px 0 12px }
-.page-intro { margin-bottom:18px }
+.page-intro { margin:0 0 5px }
 .full { width:100% }
 .button,.text-button,.icon-button {
   display:inline-flex; align-items:center; justify-content:center; gap:6px;
@@ -208,6 +210,7 @@ details[open]>summary { margin-bottom:14px }
 .calendar-navigation button { width:38px; height:36px; border-radius:6px; font-size:24px; line-height:1 }
 .calendar-navigation button:disabled { opacity:.2 }
 .calendar-meta { color:var(--muted); margin:10px 0; font-size:12px }
+.calendar-meta .text-button {font-size:12px;min-height:32px;margin-block:-7px;flex:none}
 .calendar-grid,.calendar-weekdays { display:grid; gap:5px }
 .calendar-grid-day,.calendar-weekdays { grid-template-columns:repeat(7,minmax(0,1fr)) }
 .calendar-weekdays { color:var(--muted); font-size:12px; text-align:center; margin-bottom:8px }
@@ -282,14 +285,14 @@ input[type=datetime-local],input[type=date] { font-size:14px; text-align:left }
 
 @media(max-width:800px) {
   :root {
-    --gap:12px; --pad:16px;
+    --gap:12px; --pad:16px; --mast-height:56px;
     --nav-height:66px;
     --nav-bottom:max(14px,env(safe-area-inset-bottom,0px));
     --nav-clearance:calc(var(--nav-height) + var(--nav-bottom) + 16px);
     scroll-padding-bottom:var(--nav-clearance);
   }
   .page { max-width:620px; padding:16px 0 var(--nav-clearance) }
-  .page-intro { margin:2px 2px 14px }
+  .page-intro { margin:2px 2px 3px }
   h1 { font-size:22px }
   h2 { font-size:16px }
   .header-inner { height:55px; max-width:620px }
@@ -454,9 +457,8 @@ input[type=datetime-local],input[type=date] { font-size:14px; text-align:left }
 
 /* Account and market hierarchy */
 .header-actions [data-action="sync-broker"] {--accent:#2962ff}
-.header-actions [data-action="record-trade"],.performance-switch {color:#1852bc;background:#e9f1ff;border:1px solid #d7e6ff;min-height:36px;padding:6px 12px;border-radius:12px}
-.header-actions [data-action="record-trade"]:hover,.performance-switch:hover {color:#123f92;background:#dceaff}
-#risk-center,#broker-account {scroll-margin-top:calc(78px + env(safe-area-inset-top))}
+.header-actions [data-action="record-trade"] {color:#1852bc;background:#e9f1ff;border:1px solid #d7e6ff;min-height:36px;padding:6px 12px;border-radius:12px}
+.header-actions [data-action="record-trade"]:hover {color:#123f92;background:#dceaff}
 .broker-status {display:block;margin:0 3px 12px}
 .broker-health,.broker-orders {display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;font-size:13px}
 .broker-health .text-button,.broker-orders>span:last-child {flex-shrink:0}
@@ -525,7 +527,7 @@ input[type=datetime-local],input[type=date] { font-size:14px; text-align:left }
 
 /* The plan and balance share one card so the account's blocking state
    stays next to the action it affects, on both narrow and wide screens. */
-#today-plan,#broker-account,#risk-center {scroll-margin-top:calc(82px + env(safe-area-inset-top))}
+#today-plan,#broker-account,#risk-center,#review-note {scroll-margin-top:var(--section-offset)}
 #today-plan:focus {outline:2px solid #91afff;outline-offset:2px}
 .account-summary {justify-content:flex-start}
 .overview .overview-holdings {grid-column:1/-1;margin-top:0}
@@ -560,4 +562,71 @@ input[type=datetime-local],input[type=date] { font-size:14px; text-align:left }
   .overview .return-card {order:3}
   .overview .watchlist .analysis-link {width:100%}
   .overview .watchlist .between {flex-wrap:wrap;gap:4px}
+}
+
+/* Account, ledger and review views share the same hierarchy. */
+.page:has([data-section-nav]) :is(input,textarea,select,summary,button):not([data-section]) {
+  scroll-margin-top:var(--section-offset);
+}
+.app-header .button {border-radius:10px}
+.page-settings {max-width:1000px}
+.settings-grid>.card {margin-bottom:0}
+.settings-grid>.card:only-child {grid-column:1/-1}
+.settings-grid .setting-row {min-height:48px}
+.settings-grid .setting-row svg {color:#8a9ab2}
+.view-calendar .journal {grid-column:auto}
+.performance-grid .masked-explanation:only-child {grid-column:1/-1}
+.masked-explanation {font-size:14px;color:var(--muted)}
+.overview .account-summary {border-color:#d9e5f5}
+.balance-line {align-items:flex-start}
+.balance-line .value-big {font-size:clamp(32px,3.25vw,44px);letter-spacing:-.042em}
+.balance-line>.daily-change,.balance-line>.small {margin-top:3px}
+.daily-change .num {display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap}
+.daily-change .num span,.total-gain span {
+  display:inline-block;vertical-align:middle;letter-spacing:0;font-weight:600;
+  padding:2px 6px;border-radius:6px;line-height:1.4;
+}
+.total-gain .positive,.daily-change .positive span {background:#e4f7ef}
+.total-gain .negative,.daily-change .negative span {background:#fff0f2}
+.balance-detail {border-radius:10px;background:#f3f6fb;padding-block:14px}
+.balance-detail>div:nth-child(2n+1) {border-left:0}
+.balance-detail:has(+.allocation-bar) {border-radius:10px 10px 0 0;margin-bottom:0}
+.allocation-bar {background:#dfe7f1;height:4px;overflow:hidden;border-radius:0 0 4px 4px}
+.allocation-bar>span {display:block;background:#477edb;height:100%;border-radius:0 4px 4px 0}
+.daily-brief {border-radius:10px}
+.brief-title .brief-halt {padding:1px 7px;border-radius:5px;background:#ffefd2}
+.daily-brief .brief-detail {color:#4b607d}
+.overview .total-gain {font-size:24px}
+.overview .curve-top {align-items:flex-end;gap:10px}
+.overview .section-note {margin:0 0 8px}
+.account-summary .range-picker {margin-bottom:1px}
+.account-summary .range-picker button {min-height:32px}
+.account-summary .range-picker button[aria-pressed=true] {color:var(--accent)}
+.overview .curve-top select {min-height:30px;padding-block:3px}
+.overview .return-card {display:flex;flex-direction:column}
+.return-card .review-shortcut {margin-top:auto;padding-top:12px}
+.overview .card>h2,.settings-grid h2 {letter-spacing:-.012em}
+@media(min-width:1080px) {
+  .balance-detail>div:nth-child(3) {border-left:1px solid var(--line)}
+}
+@media(max-width:800px) {
+  .page .page-intro h1 {font-size:20px}
+  .overview .card {border-radius:16px}
+  .balance-detail {padding-block:11px}
+  .overview .curve-top {display:block;padding:0 0 7px;margin-top:15px}
+  .overview .curve-top>div:first-child {display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap}
+  .overview .curve-top .source-stamp {flex-basis:100%}
+  .overview .curve-top .range-picker {margin-top:9px}
+  .overview .total-gain {font-size:19px;line-height:1.35;margin:0}
+  .daily-change .num {flex-direction:column;align-items:flex-end;gap:3px}
+  .balance-line .value-big {font-size:clamp(25px,7.9vw,34px);line-height:1.18}
+  .broker-orders {min-height:32px}
+  .overview .review-shortcut {padding-top:8px}
+  .settings-grid .setting-row {font-size:14px}
+  .performance-controls {flex-wrap:wrap;gap:6px}
+  .performance-controls select {font-size:13px}
+}
+@media(max-width:360px) {
+  .overview .total-gain {font-size:17px}
+  .overview .curve-top select {font-size:12px}
 }

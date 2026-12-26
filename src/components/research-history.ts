@@ -5,8 +5,8 @@ const windows:readonly ResearchSnapshot['window'][]=[21,63,126,252];
 export const supportsResearch=(days:number)=>windows.some(n=>n===days);
 
 export const sourceReasons={
-  long:'这个窗口仅支持原版回测。',
-  manual:'已切换到原版回测，日期与研究快照可能不同。',
+  long:'这个区间使用嘉信日线。',
+  manual:'已选择嘉信日线，日期与研究快照可能不同。',
   aligned:'已按快照中的同一组交易日重算。数据源与复权方式可能不同，成交明细仅属于本次重算。',
   empty:'这个窗口暂无研究快照。',
   offline:'研究服务暂时不可用。',
