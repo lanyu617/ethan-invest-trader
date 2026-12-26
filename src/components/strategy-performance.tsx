@@ -1,7 +1,9 @@
 'use client';
 
 import { legs, type Leg } from '../ai/intraday-paper';
-import { labKeys, labNames, labRules, labStats, marketPeriods, seed, type LabKey } from '../ai/strategy-lab';
+import { labKeys, labNames, labRules, labStats, seed, type LabKey } from '../ai/strategy-lab';
+import type { ReviewSort } from '../ai/history-review';
+import { HistoryComparison } from './history-comparison';
 import { loadHistory, sourceReasons, supportsResearch, type HistoryResult } from './research-history';
 import { minuteSlot } from '../ai/derivative-clock';
 import { newYorkDay } from '../ai/market-clock.mjs';
@@ -502,6 +504,9 @@ function StrategyLab({history,forward,setForward}:{
   const [attempt,retry]=useState(0);
   const [length,range]=useState(126);
   const [preferred,select]=useState<LabKey>('trend');
+  const [comparison,compare]=useState<LabKey>('passive');
+  const [historySort,sortHistory]=useState<ReviewSort>('gain');
+  const rival=comparison===preferred?(preferred==='passive'?'trend':'passive'):comparison;
   const choice=forward && preferred==='recovery' && start<0?'volatility':preferred;
   const [sort,sortBy]=useState<'gain'|'drawdown'|'trades'>('gain');
   // The identity also changes on A → B → A, so a late result cannot reappear.
@@ -526,12 +531,11 @@ function StrategyLab({history,forward,setForward}:{
     return ()=>controller.abort();
   },[request]);
   const available=labKeys.filter(k=>!forward || k!=='recovery' || start>=0);
-  const points=forward?all:result?.kind==='daily'?result.points:[];
-  const stats=research?.stats??labStats(points);
+  const points=forward?all:[];
+  const stats=labStats(points);
   const selected=stats[choice];
-  const series=research?.points??(forward && choice==='recovery' && start>0?points.slice(start):points);
+  const series=forward && choice==='recovery' && start>0?points.slice(start):points;
   const last=series.at(-1);
-  const periods=research?.byKey[choice].periods??marketPeriods(points,choice);
   const initial=points[0]?.initial??seed;
   const baseline=forward && choice==='recovery' && start>0?all[start-1].equity.passive:initial;
   const benchmark=last?rates(last.equity.passive,baseline):0;
@@ -574,7 +578,13 @@ function StrategyLab({history,forward,setForward}:{
       <p>跟踪从上线后首个有效交易时点开始。历史回测独立展示，不计入跟踪结果。</p>
       {!snapshot && <button className="text-button" onClick={()=>{setManual(false);setForward(false);}}>先看历史回测</button>}
     </section>}
-    {last && <>
+    {!forward && (result?.kind==='research' || result?.kind==='daily') &&
+      <HistoryComparison data={result} left={preferred} right={rival}
+        onPair={(a,b)=>{select(a);compare(b);}} sort={historySort} onSort={sortHistory}
+        fallback={()=>setManual(true)}
+        chart={<ReturnChart<LabKey> key={preferred+rival+length} series={[preferred,rival]}
+          points={result.points} initial={seed} label="实验策略收益走势" title="收益走势"/>}/>}
+    {forward && last && <>
       <div className={css.period}>{series[0].day} 至 {last.day} · {series.length} 个交易日 · TQQQ</div>
       {forward && start>0 && <p className={css.meta}>分段回补自 {all[start].day} 起独立跟踪，排名按各自起点计算。选中它时，图中长持收益从同日起算。</p>}
       {gaps>0 && <p role="alert" className="notice">{gaps} 天数据不完整，缺失的成交未补算。</p>}
@@ -583,7 +593,7 @@ function StrategyLab({history,forward,setForward}:{
           <section className={'card '+css.focus}>
             <div className={css.heading}><select className={css.pickStrategy} aria-label="查看策略" value={choice} onChange={e=>select(e.target.value as LabKey)}>
                 {available.map(k=><option key={k} value={k}>{labNames[k]}</option>)}
-              </select><span className={css.badge}>{forward?'跟踪收益':'回测收益'}</span></div>
+              </select><span className={css.badge}>跟踪收益</span></div>
             <div className={css.gain}><strong className={tone(selected.gain)}>{pct(selected.gain,true)}</strong>
               <small>{choice==='passive'?'基准收益':Math.abs(delta)<.005?'与长持持平':(delta>=0?'领先长持 ':'落后长持 ')+Math.abs(delta).toFixed(2)+' 个百分点'}</small></div>
             <div className={css.stats}><span>最大回撤<b>{pct(selected.drawdown)}</b></span>
@@ -592,20 +602,10 @@ function StrategyLab({history,forward,setForward}:{
               points={series} initial={{...last.equity,[choice]:initial,passive:baseline}} label="实验策略收益走势" title="收益走势"/>
             <p className={css.rule}><strong>调仓规则</strong>　{labRules[choice]}</p>
           </section>
-          {!forward && <section className="card">
-            <div className={css.heading}><h2>不同市况下的表现</h2><small>每段 21 个交易日</small></div>
-            <div className={css.regime}><small>市况</small><small>样本</small><small>{labels[choice]}</small><small>长持</small></div>
-            {periods.map(r=><div className={css.regime} key={r.name}>
-              <span>{r.name}</span><span>{r.n} 段</span>
-              <b className={r.n && r.strategy!==null?tone(r.strategy):''}>{r.n && r.strategy!==null?pct(r.strategy,true):'—'}</b>
-              <span>{r.n && r.base!==null?pct(r.base,true):'—'}</span>
-            </div>)}
-            <p className={css.meta}>从末日往前分段，不重叠。以长持收益分组，涨跌达到 5% 记为上涨或下跌，其余归入震荡。段内先跌至少 10% 再从低点回升至少 10% 至期末，优先归入急跌反弹。表中为各段平均收益，分类仅用于回顾。</p>
-          </section>}
           <details className={'card '+css.method}>
             <summary>如何计算收益和回撤</summary>
             <p>各组独立从 {dollars.format(initial)} 起步，按整股交易，买卖各扣成交额的 0.1%。只在目标档位变化时调仓，不融资，不计分红、现金利息或税费。</p>
-            <p>信号只用上一交易日及更早的收盘价。{forward?'首次盘中信号确认后，按下一完整分钟的开盘价模拟成交。盘中结果可能变化。':'每次切换区间都从现金开始，用区间前 50 个交易日计算信号，按次日开盘价模拟成交。'}</p>
+            <p>信号只用上一交易日及更早的收盘价。首次盘中信号确认后，按下一完整分钟的开盘价模拟成交。盘中结果可能变化。</p>
             <p>最大回撤按每日净值相对先前高点的最大跌幅计算。平均仓位按每日持仓市值占净值的比例计算。历史模拟不能预测未来表现。</p>
           </details>
         </div>
@@ -616,7 +616,7 @@ function StrategyLab({history,forward,setForward}:{
                 <option value="gain">收益从高到低</option><option value="drawdown">回撤从小到大</option><option value="trades">交易从少到多</option>
               </select>
             </div>
-            <p className={css.meta}>点选策略可查看走势、调仓规则{research?'和不同市况下的表现':'和最近成交'}。</p>
+            <p className={css.meta}>点选策略可查看走势、调仓规则和最近成交。</p>
             <div className={css.ranks}>
               {ordered.map(k=><button key={k} aria-pressed={k===choice} onClick={()=>{
                 select(k);
@@ -628,18 +628,14 @@ function StrategyLab({history,forward,setForward}:{
               </button>)}
             </div>
           </section>
-          {research?<section className="card">
-            <h2>{labels[choice]} · 模拟成交</h2>
-            <p className={css.meta}>研究快照只记录成交笔数。切换后将按嘉信日线重新回测，区间和结果可能不同。</p>
-            <button type="button" className="text-button" onClick={()=>setManual(true)}>切换到原版查看最近成交</button>
-          </section>:<section className="card">
+          <section className="card">
             <div className={css.heading}><h2>{labels[choice]} · 最近成交</h2><small>美东日期</small></div>
             {!trades.length && <p className={css.meta}>区间内没有模拟成交，未交易的资金保留为现金。</p>}
             {trades.slice(0,5).map(p=><div className={css.trade} key={p.day}>
               <small>{p.day}</small><span>{p.delta[choice]>0?'买入':'卖出'} {Math.abs(p.delta[choice])} 股</span>
               <b>{dollars.format(p.fill!)}</b>
             </div>)}
-          </section>}
+          </section>
         </div>
       </div>
     </>}
