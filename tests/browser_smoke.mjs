@@ -95,7 +95,8 @@ try{
  await page.locator('[name=at]').fill('2026-01-05T22:30:00');await page.locator('#ledger-form [type=submit]').click();await page.waitForSelector('#sheet',{state:'hidden'});
  await page.locator('[data-action="record-trade"]').click();await page.locator('[name=kind]').selectOption('sell');
  for(const [name,value] of Object.entries({shares:'10',price:'60',fee:'1'}))await page.locator(`[name=${name}]`).fill(value);
- await page.locator('[name=at]').fill('2026-01-06T22:30:00');await page.locator('#ledger-form [type=submit]').click();await page.waitForSelector('#sheet',{state:'hidden'});
+ // Jan 6 afternoon in New York. The ledger must still display the Jan 7 Beijing timestamp.
+ await page.locator('[name=at]').fill('2026-01-07T03:30:00');await page.locator('#ledger-form [type=submit]').click();await page.waitForSelector('#sheet',{state:'hidden'});
  assert.equal((await (await page.request.get(base+'/api/state')).json()).state.ledger.length,2);
  await page.locator('[data-action^="ledger-edit:"]').first().click();await page.locator('[name=note]').fill('edited transaction');await page.locator('#ledger-form [type=submit]').click();await page.waitForSelector('#sheet',{state:'hidden'});
  assert.equal((await(await page.request.get(base+'/api/state')).json()).state.ledger.at(-1).note,'edited transaction');
@@ -125,10 +126,14 @@ try{
  assert.deepEqual(await peakRow('累计最高浮盈').allTextContents(),['+$900.00','+27.27%']);
  assert.deepEqual(await peakRow('累计最高成交收益').allTextContents(),['+$49.00','+8.91%']);
  const curve=page.getByRole('slider',{name:'累计收益走势'});
+ // The Jan 6 partial sale has no subsequent price in that session.
+ const gap=/估值缺口.*2026-01-06.*TQQQ/;
+ assert.match(await page.locator('.account-summary').innerText(),gap);
  await curve.press('Home');assert.match(await curve.getAttribute('aria-valuetext'),/2026-01-05.*900/);
  await curve.press('End');assert.match(await curve.getAttribute('aria-valuetext'),/549/);
  await page.getByRole('button',{name:'1月',exact:true}).click();
  assert.equal(await curve.getAttribute('aria-valuemax'),'1');
+ assert.doesNotMatch(await page.locator('.account-summary').innerText(),gap);
  await page.locator('[data-action="mask"]').click();
  await page.waitForSelector('.account-summary .profit-chart',{state:'hidden'});
  assert.deepEqual(await peakRow('累计最高浮盈').allTextContents(),['••••','••']);
@@ -208,6 +213,9 @@ try{
  await fs.mkdir('.local-data/test-evidence/portfolio',{recursive:true});await page.screenshot({path:'.local-data/test-evidence/portfolio/overview.png',fullPage:true});
  await page.locator('.bottom-nav [data-action="nav-review"]').click();
  const calendar=page.getByRole('region',{name:'收益日历'});
+ assert.match(await calendar.locator('.calendar-meta').innerText(),/美东交易日/);
+ await page.locator('#profit-year').selectOption('2026');
+ assert.match(await page.locator('.performance-curve').innerText(),gap);
  for(const width of [320,390]){
    await page.setViewportSize({width,height:844});
    for(const period of ['day','week','month','year']){
@@ -218,11 +226,14 @@ try{
      await calendar.screenshot({path:`.local-data/test-evidence/portfolio/calendar-${period}-${width}.png`});
    }
  }
+ await calendar.locator('.calendar-cell').first().click();
+ const detail=calendar.getByRole('region',{name:'区间明细'});
+ assert.match(await detail.innerText(),/北京时间\s*2026\/1\/7\s+0?3:30/);
  await page.locator('[data-action="profit-period:day"]').click();
  await calendar.locator('.calendar-cell.is-current').click();
  await calendar.getByText('查看或编写当日笔记').click();
  const notes=page.getByRole('region',{name:'复盘笔记'});
- await notes.getByLabel('笔记日期（北京）').waitFor();
+ await notes.getByLabel('笔记日期（美东）').waitFor();
  await notes.locator('textarea').fill('date draft');
  await notes.getByText('总笔记',{exact:true}).click();
  assert.equal(await notes.locator('textarea').inputValue(),'');
@@ -249,6 +260,7 @@ try{
  await page.locator('[data-action="profit-period:year"]').click();
  await page.locator('[data-action="mask"]').click();
  await page.waitForFunction(()=>!document.querySelector('.profit-calendar .calendar-cell.positive,.profit-calendar .calendar-cell.negative'));
+ assert.doesNotMatch(await page.locator('.performance-curve').innerText(),gap);
  assert.equal(await page.locator('#review-note').count(),0);
  assert.equal(await risk.count(),0);
  assert.equal(await calendar.locator('.calendar-cell.positive,.calendar-cell.negative').count(),0);

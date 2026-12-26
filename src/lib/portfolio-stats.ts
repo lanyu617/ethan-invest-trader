@@ -9,8 +9,8 @@ export function portfolioStats(entries: Entry[], market: Market | null, fallback
   const sales = saleResults(entries, valuation);
   const peaks = profitPeaks(entries, valuation, points, sales);
   const latestDay = periods(points.slice(-2), 'day', entries).at(-1);
-  const daily = latestDay?.complete && latestDay.pnl !== null && b.bought > 0 && b.total !== null
+  const daily = latestDay?.complete && latestDay.pnl !== null && b.bought > 0
     ? { ...latestDay, pnl: latestDay.pnl } : null;
-  const curve = points.filter(p => p.bought > 0).map(p => ({ day: p.day, n: p.total }));
+  const curve = points.filter(p => p.bought > 0).map(p => ({ day: p.day, n: p.total, gapReason:p.gapReason }));
   return { b, points, peaks, daily, curve, sales };
 }

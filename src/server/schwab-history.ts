@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { book, validSymbol, type Entry } from '../portfolio';
 import { newYorkDay } from '../ai/market-clock.mjs';
+import { newYorkDayAnchor } from '../lib/format';
 
 export const activityTypes = 'TRADE,RECEIVE_AND_DELIVER,DIVIDEND_OR_INTEREST,ACH_RECEIPT,ACH_DISBURSEMENT,CASH_RECEIPT,CASH_DISBURSEMENT,ELECTRONIC_FUND,WIRE_OUT,WIRE_IN,JOURNAL,MEMORANDUM,MARGIN_CALL,MONEY_MARKET,SMA_ADJUSTMENT';
 type Activity = {
@@ -26,14 +27,17 @@ export function activityBook(rows: Activity[], key: string, since: number, previ
   for (const r of rows) {
     if (paired.has(r) || r.status === 'CANCELED') continue;
     const net = r.netAmount;
-    const at = Date.parse(String(r.time ?? r.tradeDate));
+    const stamp = String(r.time ?? r.tradeDate);
+    const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(stamp) && Number.isFinite(Date.parse(stamp));
+    const at = Date.parse(dateOnly ? newYorkDayAnchor(stamp,transfers.has(String(r.type))?0:16) : stamp);
     if (r.status !== 'VALID' || typeof net !== 'number' || !Number.isFinite(net) || !Number.isFinite(at) ||
         !(Number.isSafeInteger(r.activityId) || (typeof r.activityId === 'string' && r.activityId))) {
       incomplete = true;
       continue;
     }
     const id = 'api-' + createHmac('sha256', key).update('activity:' + r.activityId).digest('hex').slice(0, 24);
-    const base = { id, at: new Date(at).toISOString(), shares: 0, fee: 0, price: Math.abs(net), note: '' };
+    const base = { id, at: new Date(at).toISOString(), shares: 0, fee: 0, price: Math.abs(net), note: '',
+      ...(dateOnly?{tradeDate:stamp,datePrecision:'day' as const}:{}) };
     const items = Array.isArray(r.transferItems) ? r.transferItems as Item[] : [];
     const legs = items.filter(i => !i.feeType && i.instrument?.assetType !== 'CURRENCY');
     if (r.type === 'TRADE') {

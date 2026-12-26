@@ -1,6 +1,6 @@
 import { earlyClose, marketTime, newYorkDay } from '../ai/market-clock.mjs';
 import { accounts, type PaperPoint } from '../ai/performance-types';
-import { beijingDay, periodKey, periods, type Entry, type Sale, type history } from '../portfolio';
+import { periodKey, periods, tradeDay, type Entry, type Sale, type history } from '../portfolio';
 
 type Point = ReturnType<typeof history>[number];
 const dayMs=86400000;
@@ -24,7 +24,7 @@ export function tradeStats(sales:Sale[]) {
 
 export function reviewPeriod(entries:Entry[], sales:Sale[], start:string, end:string) {
   const rows=entries.filter(e=>{
-    const day=beijingDay(e.at);
+    const day=tradeDay(e);
     return day>=start && day<=end;
   });
   const ids=new Set(rows.map(row=>row.id));
@@ -111,8 +111,8 @@ export function portfolioRisk(points:Point[]) {
     usage:points.map(p=>({day:p.day,n:allocation(p)}))};
 }
 
-// Merge only genuine US closes. Beijing calendar dates shift overnight;
-// neither a live intraday quote nor a stale previous close is a comparator.
+// Merge only genuine US closes. Neither a live intraday quote nor a stale
+// previous close is a comparator.
 export function commonRisk(points:Point[],simulated:PaperPoint[]) {
   const byDay=new Map(simulated.filter(p=>p.closed&&!p.incomplete).map(p=>[p.day,p]));
   const real:Point[]=[], paper:PaperPoint[]=[];

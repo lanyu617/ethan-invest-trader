@@ -6,7 +6,7 @@ import { api } from '../../lib/client-api';
 import { formatters } from '../../lib/format';
 import { afterDays, allocation, commonRisk, portfolioRisk, tradeStats, weeklyReport } from '../../lib/portfolio-review';
 import type { portfolioStats } from '../../lib/portfolio-stats';
-import { periodKey, type Entry } from '../../portfolio';
+import { periodKey, tradeDay, type Entry } from '../../portfolio';
 import { Icon } from '../ui';
 import { ProfitChart } from './profit-chart';
 import { signed, tone } from './shared';
@@ -46,20 +46,20 @@ export function ReviewPanel({entries,stats,today,plan,orderFeed}:{
   const {points,sales}=stats;
   const report=weeklyReport(entries,sales,points,week||today);
   const performance=tradeStats(sales);
-  const first=entries[0] && entries[0].at;
+  const first=entries[0] && tradeDay(entries[0]);
   const through=points.findLast(p=>p.day>=report.start&&p.day<=report.end)?.day;
   return <section className="card" aria-label="交易复盘">
     <div className={css.head}>
       <h2>每周复盘</h2>
       <div className={css.pager}>
-        <button type="button" aria-label="上一周" disabled={!first||Date.parse(report.start+'T00:00:00+08:00')<=Date.parse(first)}
+        <button type="button" aria-label="上一周" disabled={!first||report.start<=first}
           onClick={()=>select(afterDays(report.start,-7))}>‹</button>
         <button type="button" disabled={!week} onClick={()=>select('')}>本周</button>
         <button type="button" aria-label="下一周" disabled={report.start>=monday}
           onClick={()=>select(report.end>=afterDays(monday,-1)?'':afterDays(report.start,7))}>›</button>
       </div>
     </div>
-    <p className={css.note}>{report.start} 至 {report.end} · 北京时间{through?' · 估值截至 '+through.slice(5):''}</p>
+    <p className={css.note}>{report.start} 至 {report.end} · 美东时间{through?' · 估值截至 '+through.slice(5):''}</p>
     <div className={css.grid}>
       <Figure label="周收益"><Gain amount={report.pnl}/></Figure>
       <Figure label="卖出已实现"><Gain amount={report.realized}/></Figure>

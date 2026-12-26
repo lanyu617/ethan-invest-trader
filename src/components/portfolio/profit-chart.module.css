@@ -43,6 +43,19 @@
   pointer-events: none;
 }
 .tooltip span { display: block; font-size: 11px; color: #cbd5e1; }
+.gaps {
+  margin: 8px 0 0;
+  color: #835016;
+  background: #fff8ea;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.gaps summary { cursor: pointer; }
+.gaps[open] summary { margin-bottom: 4px; }
 .empty {
   padding: 32px 0;
   text-align: center;

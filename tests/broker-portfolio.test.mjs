@@ -19,6 +19,16 @@ const rows = [row('WIRE_IN', 500, 1), buy, row('JOURNAL', 100, 3, {subAccount:'C
 const history = activityBook(rows,'key',now-1);
 const positions = [{symbol:'TQQQ',long:2,short:0}];
 
+test('date-only activity uses the Eastern session close, but timed fills retain the actual instant',()=>{
+  const dated=activityBook([{...buy,time:undefined,tradeDate:'2026-12-24'}],'key',now-1).entries[0];
+  assert.equal(dated.at,'2026-12-24T18:00:00.000Z');
+  assert.equal(dated.tradeDate,'2026-12-24');
+  assert.equal(dated.datePrecision,'day');
+  const timed=activityBook([buy],'key',now-1).entries[0];
+  assert.equal(timed.at,new Date(time).toISOString());
+  assert.equal(timed.tradeDate,undefined);
+});
+
 test('broker history reconciles ETF net fees and signed income without counting internal sweeps', () => {
   assert.equal(history.entries.length,4);
   const b=book(history.entries);

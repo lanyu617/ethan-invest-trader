@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { history, periods, saleResults, value } from '../src/portfolio.ts';
+import { history, periods, saleResults, tradeDay, value } from '../src/portfolio.ts';
+import { isTradingDay, nextDay } from '../src/ai/market-session.ts';
+import { earlyClose, marketTime } from '../src/ai/market-clock.mjs';
 import { portfolioStats } from '../src/lib/portfolio-stats.ts';
 import { commonRisk, portfolioRisk, readNotes, reviewPeriod, tradeStats, weeklyReport, writeNotes } from '../src/lib/portfolio-review.ts';
 import { dayReceipts, matchReceipt } from '../src/ai/broker-orders.ts';
@@ -11,19 +13,111 @@ const quote=(day,price,marks=[],extra={})=>({at:stamp(day),source:'test',splits:
   marks:marks.map(([date,p])=>({at:stamp(date),price:p})),...extra});
 const near=(a,b)=>assert(Math.abs(a-b)<1e-9,a+' ≠ '+b);
 
-test('a Beijing midnight between buy and first close leaves a daily gap but intact week, month and year',()=>{
+test('a Beijing midnight between buy and first close keeps one New York trading day',()=>{
   const entries=[entry(7,'buy',10,10,{at:'2026-12-07T15:00:00Z'})];
   const m={...quote(7,11),at:'2026-12-07T21:00:00Z',dailySource:'Schwab'};
   const {points,daily,b}=portfolioStats(entries,m);
   assert.equal(b.total,10);
-  assert.equal(daily,null);
-  assert.deepEqual(points.map(p=>[p.day,p.total]),[['2026-12-07',null],['2026-12-08',10]]);
-  for(const kind of ['week','month','year']){
+  assert.equal(daily.pnl,10);
+  assert.deepEqual(points.map(p=>[p.day,p.total]),[['2026-12-07',10]]);
+  for(const kind of ['day','week','month','year']){
     const p=periods(points,kind,entries)[0];
     assert.equal(p.complete,true);
     assert.equal(p.pnl,10);
     assert.equal(p.rate,10);
   }
+});
+
+test('morning buys across daylight saving time use the same session close throughout the curve and calendar',()=>{
+  const buys=['2026-10-29','2026-10-30','2026-11-05','2026-11-25'];
+  const entries=buys.map((day,i)=>entry(i,'buy',10,1,{at:marketTime(day,10)}));
+  const marks=[],days=[];
+  for(let day=buys[0];day<='2026-11-27';day=nextDay(day)){
+    if(!isTradingDay(day))continue;
+    days.push(day);
+    marks.push({at:marketTime(day,earlyClose(day)?13:16),price:11});
+  }
+  const market={...marks.at(-1),marks,splits:[],source:'Schwab',dailySource:'Schwab'};
+  const stats=portfolioStats(entries,market);
+  assert.deepEqual(stats.curve.map(p=>p.day),days);
+  assert.deepEqual(stats.curve.map(p=>p.n),days.map(day=>buys.filter(d=>d<=day).length));
+  const daily=periods(stats.points,'day',entries);
+  assert.deepEqual(daily.map(row=>row.key),days);
+  assert.ok(daily.every(row=>row.complete && row.pnl===(buys.includes(row.key)?1:0)));
+  assert.equal(stats.points.at(-1).at,'2026-11-27T18:00:00.000Z');
+  assert.equal(stats.points.some(p=>p.day==='2026-11-26'),false);
+});
+
+test('late US fills, calendar detail and year-to-date returns share the same year boundary',()=>{
+  const entries=[
+    entry(1,'buy',10,10,{at:'2025-12-30T19:30:00Z'}),
+    entry(2,'sell',15,5,{at:'2025-12-31T20:30:00Z',fee:1}),
+  ];
+  const marks=[{at:'2025-12-30T21:00:00Z',price:11},{at:'2025-12-31T21:00:00Z',price:12},
+    {at:'2026-01-02T21:00:00Z',price:13}];
+  const {points,sales}=portfolioStats(entries,{...marks.at(-1),marks,splits:[],source:'Schwab'});
+  assert.deepEqual(points.map(p=>[p.day,p.total]),[['2025-12-30',10],['2025-12-31',34],['2026-01-02',39]]);
+  assert.deepEqual(periods(points,'year',entries).map(p=>[p.key,p.pnl,p.complete]),[['2025',34,true],['2026',5,true]]);
+  const detail=reviewPeriod(entries,sales,'2025-12-31','2025-12-31');
+  assert.deepEqual(detail.rows,[entries[1]]);
+  assert.equal(detail.realized,24);
+  assert.equal(detail.fees,1);
+  assert.equal(reviewPeriod(entries,sales,'2026-01-01','2026-01-02').rows.length,0);
+  const dated={...entries[1],tradeDate:'2025-12-30',datePrecision:'day'};
+  assert.equal(tradeDay(dated),'2025-12-30');
+  assert.deepEqual(reviewPeriod([dated],[],'2025-12-30','2025-12-30').rows,[dated]);
+});
+
+test('the completed session close anchors history even when a later after-hours tick is available',()=>{
+  const entries=[entry(7,'buy',10,10,{at:'2026-12-07T15:00:00Z'})];
+  const marks=[{at:'2026-12-07T21:00:00Z',price:12}];
+  const q={source:'Schwab',dailySource:'Schwab',at:'2026-12-08T00:30:00Z',price:15,marks,splits:[]};
+  const report=portfolioStats(entries,q);
+  assert.deepEqual(report.points.map(p=>[p.day,p.total]),[['2026-12-07',20]]);
+  assert.equal(report.daily.pnl,20);
+  assert.equal(report.b.total,50);
+});
+
+test('a trade after the bell needs a later quote, but a dividend still uses the official close',()=>{
+  const buy=entry(7,'buy',10,10,{at:'2026-12-07T15:00:00Z'});
+  const sale=entry(7,'sell',13,5,{at:'2026-12-07T22:00:00Z',id:'sale'});
+  const income=entry(7,'income',3,0,{at:sale.at,id:'income'});
+  const marks=[{at:'2026-12-07T21:00:00Z',price:12}];
+  const q={source:'Schwab',dailySource:'Schwab',...marks[0],marks,splits:[]};
+  const late={...q,at:'2026-12-07T22:05:00Z',price:15};
+  const ledger=[buy,sale];
+  assert.equal(portfolioStats(ledger,q).points[0].total,null);
+  const repriced=portfolioStats(ledger,late);
+  assert.equal(repriced.points[0].total,40);
+  assert.deepEqual(repriced.points,portfolioStats([...ledger],late).points);
+  assert.equal(portfolioStats([buy,income],late).points[0].total,23);
+});
+
+test('a date-only fill on an early close uses the 13:00 Eastern bar without changing the original record',()=>{
+  const trade=entry(1,'buy',10,10,{at:'2026-12-24T21:00:00Z',tradeDate:'2026-12-24',datePrecision:'day'});
+  const marks=[{at:'2026-12-24T18:00:00.000Z',price:12}];
+  const q={source:'Schwab',dailySource:'Schwab',at:'2026-12-24T21:00:00Z',price:15,marks,splits:[]};
+  const {points,daily}=portfolioStats([trade],q);
+  assert.deepEqual(points.map(p=>[p.day,p.at,p.total]),[['2026-12-24',marks[0].at,20]]);
+  assert.equal(daily.pnl,20);
+  assert.equal(portfolioStats([trade],{...q,...marks[0]}).b.total,20);
+  assert.equal(trade.at,'2026-12-24T21:00:00Z');
+});
+
+test('rolling forward from an intraday tick rebuilds missing closes and backfilling them restores the daily return',()=>{
+  const entries=[entry(1,'buy',10,10,{at:'2026-12-04T20:30:00Z'})];
+  const marks=[{at:'2026-12-04T21:00:00Z',price:10}];
+  const q={source:'Schwab',dailySource:'Schwab',at:'2026-12-07T18:00:00Z',price:13,marks,splits:[]};
+  assert.deepEqual(portfolioStats(entries,q).curve.map(p=>p.n),[0,30]);
+  const later={...q,at:'2026-12-09T18:00:00Z',price:16};
+  const missed=portfolioStats(entries,later);
+  assert.deepEqual(missed.points,portfolioStats([...entries],later).points);
+  assert.deepEqual(missed.curve.map(p=>p.n),[0,null,null,60]);
+  assert.equal(missed.daily,null);
+  const complete=portfolioStats(entries,{...later,marks:[...marks,
+    {at:'2026-12-07T21:00:00Z',price:12},{at:'2026-12-08T21:00:00Z',price:14}]});
+  assert.deepEqual(complete.curve.map(p=>p.n),[0,20,40,60]);
+  assert.equal(complete.daily.pnl,20);
 });
 
 test('a missing held Schwab close is neither a flat day nor a gain the following day',()=>{
@@ -33,7 +127,9 @@ test('a missing held Schwab close is neither a flat day nor a gain the following
   const benchmark=q([close(7,12),close(8,13),close(9,14)]);
   const held=q([close(7,10),close(9,16)]);
   const report=portfolioStats(entries,{...benchmark,assets:{QQQ:held}});
-  assert.deepEqual(report.points.map(p=>p.total),[null,0,null,60]);
+  assert.deepEqual(report.points.map(p=>p.total),[0,null,60]);
+  assert.ok(report.points[1].gapReason);
+  assert.deepEqual(report.curve.map(p=>[p.day,p.n]),[['2026-12-07',0],['2026-12-08',null],['2026-12-09',60]]);
   assert.equal(report.daily,null);
   assert.deepEqual(periods(report.points,'day',entries).slice(-2).map(p=>p.complete),[false,false]);
   assert.equal(periods(report.points,'week',entries).at(-1).pnl,60);
@@ -61,11 +157,15 @@ test('a market-wide missing close blocks a daily gain, but not the full week',()
     marks:[{at:'2026-12-07T21:00:00Z',price:10}]};
   for(const at of ['2026-12-09T15:00:00Z',q.at]){
     const {points,daily}=portfolioStats(entries,{...q,at});
+    assert.deepEqual(points.map(p=>[p.day,p.total]),[['2026-12-07',0],['2026-12-08',null],['2026-12-09',60]]);
+    assert.ok(points[1].gapReason);
     assert.equal(daily,null);
     assert.equal(periods(points,'day',entries).at(-1).pnl,null);
     assert.equal(periods(points,'week',entries).at(-1).pnl,60);
   }
   const backfill=portfolioStats(entries,{...q,marks:[...q.marks,{at:'2026-12-08T21:00:00Z',price:14}]});
+  assert.deepEqual(backfill.curve.map(p=>p.n),[0,40,60]);
+  assert.ok(backfill.points.every(p=>!p.gapReason));
   assert.equal(backfill.daily.pnl,20);
 });
 
@@ -147,7 +247,7 @@ test('weighted selling age and costs include partial sales, fees and splits',()=
   assert.equal(recent.fees,1);
 });
 
-test('Beijing weekly summary separates realized, unrealized, fees and adjustments',()=>{
+test('New York weekly summary separates realized, unrealized, fees and adjustments',()=>{
   const rows=[entry(2,'cash',500,0),entry(3,'buy',10,10),entry(5,'sell',15,5,{fee:1}),
     entry(6,'income',-2,0),entry(7,'dividend',10,0,{fee:2})];
   const stats=portfolioStats(rows,quote(8,13,[[3,12],[5,12],[6,12]]));

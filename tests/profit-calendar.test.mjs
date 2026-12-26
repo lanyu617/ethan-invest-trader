@@ -17,8 +17,9 @@ test('weekly calendar includes full Monday–Sunday weeks across month and year 
   assert.equal(january[0].key, '2025-12-29 周');
   assert.equal(calendarSlots('week', '2026-03', '2026-12-09').length, 6);
 });
-test('monthly calendar has 12 months; annual calendar begins in 2026', () => {
+test('monthly calendar has 12 months and annual calendar includes earlier New York trading years', () => {
   assert.equal(calendarSlots('month', '2026-04', '2026-12-09').length, 12);
   assert.deepEqual(calendarSlots('year', '2028-04', '2028-04-10').map(s => s.key), ['2026', '2027', '2028']);
   assert.deepEqual(calendarSlots('year', '2026-12', '2026-12-09').map(s => s.key), ['2026']);
+  assert.deepEqual(calendarSlots('year', '2026-01', '2026-01-02', 2025).map(s => s.key), ['2025', '2026']);
 });

@@ -3,8 +3,28 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type P
 import { formatters } from '../../lib/format';
 import styles from './profit-chart.module.css';
 
-export interface CurvePoint { day: string; n: number | null }
+export interface CurvePoint { day: string; n: number | null; gapReason?: string }
 interface ChartProps { curve: CurvePoint[]; year?: string; metric: string; label?: string; compact?: boolean }
+
+function GapNotice({curve}:{curve:CurvePoint[]}) {
+  const ranges:{start:string;end:string;reason:string}[]=[];
+  let count=0;
+  for(const [index,p] of curve.entries()){
+    if(!p.gapReason)continue;
+    count++;
+    const previous=ranges.at(-1);
+    if(previous && curve[index-1]?.gapReason===p.gapReason)previous.end=p.day;
+    else ranges.push({start:p.day,end:p.day,reason:p.gapReason});
+  }
+  if(!count)return null;
+  const text=({start,end,reason}:typeof ranges[number])=>
+    (start===end?start:start+' 至 '+end)+' · '+reason;
+  if(ranges.length===1)return <p className={styles.gaps}>估值缺口 · {text(ranges[0])}</p>;
+  return <details className={styles.gaps}>
+    <summary>估值缺口 · 共 {count} 天，查看日期和原因</summary>
+    {ranges.map(range=><div key={range.start}>{text(range)}</div>)}
+  </details>;
+}
 
 const abbreviated = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 });
 const dayMs = 86400000;
@@ -41,7 +61,9 @@ function chartLayout(curve: CurvePoint[], width: number, height: number, rate: b
   const marker = axisValue(last.n, true);
   const labelSize = Math.max(marker.length, ...ticks.map(t => t.label.length));
   const left = 5, right = width - Math.max(48, labelSize * 7 + 14);
-  const start = data[0].time, duration = last.time - start;
+  const start = curve[0]?.gapReason ? Date.parse(curve[0].day) : data[0].time;
+  const end = curve.at(-1)?.gapReason ? Date.parse(curve.at(-1)!.day) : last.time;
+  const duration = end - start;
   const x = (time: number) => duration ? left + (right - left) * (time - start) / duration : (left + right) / 2;
   const points = data.map(p => ({ ...p, x: x(p.time), y: y(p.n) }));
   const dates = [];
@@ -85,7 +107,7 @@ export function ProfitChart({ curve, year, metric, label, compact }: ChartProps)
     observer.observe(host.current!);
     return () => observer.disconnect();
   }, []);
-  if (!chart) return <div ref={host} className={styles.empty}>暂无收益数据</div>;
+  if (!chart) return <div ref={host} className={styles.empty}>暂无收益数据<GapNotice curve={curve}/></div>;
   const { points, top, bottom, left, right, ticks, dates, marker } = chart;
   const last = points.at(-1)!;
   const index = selected === null ? -1 : points.findIndex(p => p.day === selected);
@@ -114,7 +136,7 @@ export function ProfitChart({ curve, year, metric, label, compact }: ChartProps)
     event.preventDefault();
     setSelected(points[Math.max(0, Math.min(moves[event.key], points.length - 1))].day);
   }
-  return <div ref={host} className={compact ? styles.compact : styles.frame} role="slider" tabIndex={0}
+  return <><div ref={host} className={compact ? styles.compact : styles.frame} role="slider" tabIndex={0}
     aria-label={name} aria-valuemin={1} aria-valuemax={points.length} aria-valuenow={index < 0 ? points.length : index + 1}
     aria-valuetext={(active ?? last).day + ' ' + value} onKeyDown={navigate} onBlur={() => setSelected(null)}
     onPointerDown={inspect} onPointerMove={inspect} onPointerCancel={() => setSelected(null)}
@@ -146,5 +168,5 @@ export function ProfitChart({ curve, year, metric, label, compact }: ChartProps)
     {active && <div className={styles.tooltip} style={active.x < right / 2 ? { right: width - right + 6 } : { left: 4 }}>
       <span>{active.day}</span><strong>{value}</strong>
     </div>}
-  </div>;
+  </div><GapNotice curve={curve}/></>;
 }

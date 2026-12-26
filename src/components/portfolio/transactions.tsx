@@ -48,7 +48,7 @@ export function Transactions({ state, market, onAction, managed }: PortfolioProp
             <strong className="num">{isCash(t.kind)?`${state.preferences.mask?'':t.kind==='cash'?'+':'−'}${usd(t.price)}`:
               t.kind==='income'?usd(t.price):t.kind==='dividend'?usd(t.price-t.fee):t.kind==='split'?`${qty(t.shares)} → ${qty(t.price)}`:`${qty(t.shares)} 股 × ${usd(t.price)}`}</strong>
           </div>
-          <div className="trade-meta"><time dateTime={t.tradeDate??t.at}>{t.tradeDate?`${t.tradeDate} 美东`:beijingTime(t.at)}</time>
+          <div className="trade-meta"><time dateTime={t.tradeDate??t.at}>{t.tradeDate?`${t.tradeDate} 美东`:`${beijingTime(t.at)} 北京`}</time>
             {t.fee>0 && <span>费用 {usd(t.fee)}</span>}
             {!managed && <div className="trade-actions">
               <button className="icon-button" aria-label="编辑" data-action={`ledger-edit:${t.id}`} onClick={()=>onAction(`ledger-edit:${t.id}`)}><Icon name="edit" size={15}/></button>

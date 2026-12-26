@@ -47,7 +47,7 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
             {snapshotAt && <small className="source-stamp">快照 {stamp(snapshotAt)}</small>}
           </div>
           {daily && <div className="daily-change">
-            <div className="account-label">{daily.key.slice(5).replace('-','/')} 收益</div>
+            <div className="account-label">美东 {daily.key.slice(5).replace('-','/')} 收益</div>
             <div className={`num ${tone(daily.pnl,masked)}`}>{signed(daily.pnl,masked)} {daily.rate!==null && <span>{signed(daily.rate,masked,true)}</span>}</div>
           </div>}
           {!daily && !pending && b.bought>0 && <small>日收益待估值</small>}
@@ -73,8 +73,8 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
             {windows.map(([days,title])=><button key={days} onClick={()=>setRange(days)} aria-pressed={days===range}>{title}</button>)}
           </div>}
         </div>
-        {!masked && range===1 && curve.length>1 && <p className="section-note">最近两次日估值 · 北京时间</p>}
-        {!masked && (curve.length>1 ? <ProfitChart curve={visible} metric="amount" year="" label="累计收益走势" compact/> :
+        {!masked && curve.length>1 && <p className="section-note">{range===1?'最近两次日估值 · ':''}美东交易日 · 盘中按最新报价估算</p>}
+        {!masked && (curve.length>1 || visible[0]?.gapReason ? <ProfitChart curve={visible} metric="amount" year="" label="累计收益走势" compact/> :
           visible.length===1?<p className="section-note">当前区间只有一天数据，累计两天后显示收益曲线。</p>:
           <div className="empty chart-empty"><Icon name="chart" size={32}/><p>{b.bought ? '等待持仓估值' : '还没有收益记录'}</p></div>)}
         </>}
@@ -94,7 +94,8 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
           <p>浮盈率按持仓成本计算，成交收益率按已卖出部分的成本计算，均计入手续费。</p>
           <p>浮盈高点取自每日估值，成交高点按每笔卖出更新。金额和比率分别取最高值。</p>
           <p>累计收益含净分红和现金调账，收益率按累计买入支出计算。日收益率按期初市值加当日买入支出计算。</p>
-          {account && <p>净值和持仓占比按嘉信快照，持仓占比为持仓净市值除以账户净值。可用现金已扣风控额外预留。收益按持仓报价估算，时间均为北京。</p>}
+          <p>收益曲线和日历按美东交易日分组，收盘后使用当日收盘价。实时报价和成交时间按北京时间显示。</p>
+          {account && <p>净值和持仓占比按嘉信快照，持仓占比为持仓净市值除以账户净值。可用现金已扣风控额外预留。累计收益金额按最新持仓报价估算，盘后可能与曲线末值不同。</p>}
         </div>
         <table className="returns-table num">
           <thead><tr><th scope="col">项目</th><th scope="col">金额</th><th scope="col">收益率</th></tr></thead>
