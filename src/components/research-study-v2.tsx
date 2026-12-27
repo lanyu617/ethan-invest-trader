@@ -1,11 +1,12 @@
 'use client';
 
-import {useEffect,useId,useMemo,useState} from 'react';
+import {useEffect,useId,useMemo,useState,useRef,type PointerEvent} from 'react';
 import {labNames} from '../ai/strategy-lab';
 import {beijingTime} from '../lib/format';
 import type {ResearchSnapshot} from '../research-contract';
 import {assertFields,parseResearchSnapshotV2,V2_AMOUNTS,V2_MAX_BYTES,V2_WINDOWS,
-  type ResearchSnapshotV2} from '../research-contract-v2';
+  type ResearchSnapshotV2,type ResearchSeriesV2} from '../research-contract-v2';
+import {studyDifference,studyPath,studyPlot,type StudyChoice,type StudyMode} from './research-study-metrics';
 import {Icon} from './ui';
 import css from './research-study-v2.module.css';
 
@@ -77,9 +78,120 @@ export function studySync(base:ResearchSnapshot,study:ResearchSnapshotV2){
   return '与原表同批';
 }
 
-function StudyTable({base,study,stale}:{base:ResearchSnapshot;study:ResearchSnapshotV2;stale:boolean}){
+type FocusProps={study:ResearchSnapshotV2;choice:StudyChoice;choose:(id:StudyChoice)=>void};
+const plain=(v:number)=>Number(v.toFixed(2)).toFixed(2)+'%';
+const signed=(v:number)=>(v>=.005?'+':'')+Number(v.toFixed(2)).toFixed(2);
+
+function StudyGraph({study,line,benchmark}:{study:ResearchSnapshotV2;line:ResearchSeriesV2;benchmark:ResearchSeriesV2}){
+  const [mode,setMode]=useState<StudyMode>('returns');
+  const [day,inspect]=useState<number>(study.window);
+  const primary=useMemo(()=>studyPath(line,study.initialCash),[line,study]);
+  const baseline=useMemo(()=>studyPath(benchmark,study.initialCash),[benchmark,study]);
+  const plot=useMemo(()=>studyPlot(primary,baseline,mode),[primary,baseline,mode]);
+  const {episode,points}=primary;
+  const today=points[day],other=baseline.points[day];
+  const selected=names[line.id];
+  const label=mode==='returns'?'累计收益':'回撤';
+  const readout=today.day+'，'+selected+' '+pct(today[mode])+'，长持 '+pct(other[mode]);
+  function pointAt(e:PointerEvent<HTMLDivElement>){
+    const bounds=e.currentTarget.getBoundingClientRect();
+    if(bounds.width)inspect(Math.max(0,Math.min(study.window,Math.round(study.window*(e.clientX-bounds.left)/bounds.width))));
+  }
+  return <div className={css.graph}>
+    <div className={css.graphHead}>
+      <div role="group" className={css.switcher} aria-label="日线图表指标">
+        {(['returns','drawdown'] as const).map(key=><button key={key} type="button"
+          aria-pressed={mode===key} onClick={()=>setMode(key)}>{key==='returns'?'累计收益':'回撤'}</button>)}
+      </div>
+      {episode&&<button className={css.jump} type="button" onClick={()=>{setMode('drawdown');inspect(episode.trough);}}>定位回撤谷底</button>}
+    </div>
+    <div className={css.legend}>
+      <span>{today.day}</span>
+      <span><i/>{selected} <b>{pct(today[mode])}</b></span>
+      <span><i/>长持 <b>{pct(other[mode])}</b></span>
+    </div>
+    <div className={css.plotGrid}>
+      <div className={css.scale} aria-hidden="true">
+        <span>{plain(plot.high)}</span>{plot.low!==plot.high&&<span>{plain(plot.low)}</span>}
+      </div>
+      <div className={css.plot} tabIndex={0} role="slider" aria-orientation="horizontal" aria-label={'逐日查看'+label}
+        aria-valuemin={0} aria-valuemax={study.window} aria-valuenow={day} aria-valuetext={readout}
+        onPointerDown={pointAt} onPointerMove={e=>{if(e.pointerType==='mouse'||e.buttons===1)pointAt(e);}}
+        onKeyDown={e=>{
+          const keys:Record<string,number>={Home:0,End:study.window,Escape:study.window,
+            ArrowLeft:day-1,ArrowDown:day-1,ArrowRight:day+1,ArrowUp:day+1};
+          if(!Object.hasOwn(keys,e.key))return;
+          e.preventDefault();
+          inspect(Math.max(0,Math.min(study.window,keys[e.key])));
+        }}>
+        <svg viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true">
+          <path d={'M0 '+plot.y(0)+'H1000'} stroke="var(--line)"/>
+          <polyline points={plot.baseline} stroke="var(--muted)" strokeDasharray="5 3" strokeWidth="1.5"/>
+          <polyline points={plot.primary} stroke="var(--accent)" strokeWidth="2"/>
+          <path d={'M'+plot.x(day)+' 0V120'} stroke="var(--ink)" strokeDasharray="3 2"/>
+        </svg>
+        {[today,other].map((p,i)=><i key={i} style={{left:plot.x(day)/10+'%',top:plot.y(p[mode])/1.2+'%'}}/>)}
+      </div>
+    </div>
+    <div className={css.dates}><span>起点 · 点图选日</span>
+      <button type="button" onClick={()=>inspect(study.window)}>回到期末 · {study.asOfTradingDay}</button></div>
+    <div className={css.readout}>
+      {selected} {dollars.format(today.equity)} · 长持 {dollars.format(other.equity)}
+    </div>
+    {episode?<p className={css.note}>最大回撤从{episode.peak?' '+points[episode.peak].day+' ':'期初本金'}算起，
+      {points[episode.trough].day} 见底。{episode.recovered===null?'期末仍未恢复。':
+        points[episode.recovered].day+' 首次恢复，距谷底 '+(episode.recovered-episode.trough)+' 个交易日。'}</p>:
+      <p className={css.note}>本段收盘权益未发生回撤。</p>}
+  </div>;
+}
+
+function StudyFocus({study,choice,choose}:FocusProps){
+  const line=study.series.find(s=>s.id===choice)!;
+  const benchmark=study.series[0];
+  const comparison=studyDifference(line,benchmark,study.initialCash);
+  const n=study.window/21;
+  return <div className={css.focus}>
+    <div className={css.focusHead}>
+      <label>对照策略
+        <select aria-label="日线对照策略" value={choice} onChange={e=>choose(e.target.value as StudyChoice)}>
+          {study.series.slice(1).map(s=><option key={s.id} value={s.id}>{names[s.id]}</option>)}
+        </select>
+      </label>
+      <span>同本金、同区间，与长持对照</span>
+    </div>
+    {comparison?<div className={css.analysis}>
+      <StudyGraph key={choice} study={study} line={line} benchmark={benchmark}/>
+      <div className={css.summary}>
+        <dl className={css.metrics}>
+          <div><dt>收益差 · 百分点</dt><dd>{signed(comparison.gain)}</dd>
+            <small>{comparison.equity===0?'期末权益相同':'期末'+(comparison.equity>0?'多':'少')+' '+dollars.format(Math.abs(comparison.equity))}</small></div>
+          <div><dt>最大回撤</dt><dd>{plain(line.drawdownPct)}</dd><small>长持 {plain(benchmark.drawdownPct)}</small></div>
+          <div><dt>已扣交易成本</dt><dd>{dollars.format(line.costs)}</dd><small>占本金 {plain(comparison.costPct)}</small></div>
+          <div><dt>日均仓位</dt><dd>{plain(line.exposurePct)}</dd><small>长持 {plain(benchmark.exposurePct)}</small></div>
+        </dl>
+        <p className={css.note}>{Math.abs(comparison.drawRelief)>=.005&&
+          '最大回撤比长持'+(comparison.drawRelief>0?'浅 ':'深 ')+Math.abs(comparison.drawRelief).toFixed(2)+' 个百分点。'}
+          按收盘净值，{line.maxDrawdownDays?'最长连续 '+line.maxDrawdownDays+' 个交易日低于前高。':'没有低于前高的交易日。'}年化波动率 {plain(line.volatilityPct)}。</p>
+        {line.returnPct<0&&comparison.gain>0&&<p className={css.warning}>这段比长持少亏，期末仍低于本金。</p>}
+        <details className={css.periods}>
+          <summary>每 21 日一段 · {n} 段中 {Math.round(line.stabilityPct*n/100)} 段盈利</summary>
+          <table aria-label="本段与长持的市况比较">
+            <thead><tr><th>市况</th><th>策略均值</th><th>长持均值</th><th>跑赢 / 段数</th></tr></thead>
+            <tbody>{line.periods.filter(p=>p.n>0).map(p=><tr key={p.name}><th scope="row">{p.name}</th>
+              <td>{pct(p.strategy!)}</td><td>{pct(p.base!)}</td><td>{p.wins} / {p.n}</td></tr>)}</tbody>
+          </table>
+          <p className={css.note}>按长持表现划分市况。均值取各段收益的算术平均，跑赢只看同期收益差。</p>
+        </details>
+      </div>
+    </div>:<p className={css.message} role="status">
+      {!benchmark.trades?'长持基准未成交':names[line.id]+'未成交'}，本组不比较收益差和风险。可切换本金或窗口核对成交情况。
+    </p>}
+  </div>;
+}
+
+function StudyTable({base,study,stale,choice,choose}:FocusProps&{base:ResearchSnapshot;stale:boolean}){
+  const focus=useRef<HTMLDivElement>(null);
   const sync=studySync(base,study);
-  const aligned=study.window===base.window && study.initialCash===10000;
   const balances=study.series.flatMap(line=>line.values.map(p=>p[1]));
   const high=Math.max(study.initialCash,...balances),low=Math.min(study.initialCash,...balances);
   const y=(v:number)=>high===low?10:1+18*(high-v)/(high-low);
@@ -90,7 +202,10 @@ function StudyTable({base,study,stale}:{base:ResearchSnapshot;study:ResearchSnap
         {stale?'已过期 · ':''}{sync}
       </span>
       <small>北京时间 {beijingTime(study.computedAtUtc)} 生成 · 模型 v{study.modelVersion} · 修订 {study.revision}</small>
-      {!aligned&&<small>原表以 $10,000 回测 {base.window} 日。当前本金或窗口不同。</small>}
+      {sync!=='与原表同批'&&<small>本图只比较当前 v2 快照内的策略，不与原表计算收益差。</small>}
+    </div>
+    <div ref={focus} tabIndex={-1} aria-label="策略与长持对照" role="region">
+      <StudyFocus study={study} choice={choice} choose={choose}/>
     </div>
     <table className={css.results} aria-label="八种日线策略表现">
       <colgroup><col/><col/><col/><col/></colgroup>
@@ -100,8 +215,14 @@ function StudyTable({base,study,stale}:{base:ResearchSnapshot;study:ResearchSnap
         <th scope="col">最大回撤<small>年化夏普</small></th>
         <th scope="col">交易成本<small>模拟成交</small></th>
       </tr></thead>
-      <tbody>{study.series.map(line=><tr key={line.id}>
-        <th scope="row">{names[line.id]}
+      <tbody>{study.series.map(line=><tr key={line.id} data-selected={line.id===choice}>
+        <th scope="row">{line.id==='passive'?names[line.id]:
+          <button type="button" aria-pressed={line.id===choice} aria-label={'对照'+names[line.id]} onClick={()=>{
+            if(line.id==='passive')return;
+            choose(line.id);
+            focus.current?.focus({preventScroll:true});
+            focus.current?.scrollIntoView({block:'nearest'});
+          }}>{names[line.id]}</button>}
           <svg viewBox="0 0 88 20" aria-hidden="true" focusable="false">
             <path d={'M0 '+y(study.initialCash)+'H88'} stroke="var(--line)" strokeDasharray="3 2"/>
             <polyline points={'0,'+y(study.initialCash)+' '+line.values.map(([,v],i)=>
@@ -109,13 +230,13 @@ function StudyTable({base,study,stale}:{base:ResearchSnapshot;study:ResearchSnap
               stroke="currentColor" strokeWidth="1.5" fill="none"/>
           </svg>
         </th>
-        <td><b className={line.returnPct>0?'positive':line.returnPct<0?'negative':''}>{pct(line.returnPct)}</b>
+        <td><b className={line.returnPct>0?'positive':line.returnPct<0?'negative':''}>{line.trades?pct(line.returnPct):'未成交'}</b>
           <small>{dollars.format(line.equity)}</small></td>
-        <td>{pct(line.drawdownPct)}<small>{line.sharpe===null?'—':line.sharpe.toFixed(2)}</small></td>
+        <td>{line.trades?pct(line.drawdownPct):'—'}<small>{line.sharpe===null?'—':line.sharpe.toFixed(2)}</small></td>
         <td>{dollars.format(line.costs)}<small>{line.trades} 笔</small></td>
       </tr>)}</tbody>
     </table>
-    <p className={css.note}>八条曲线共用刻度，虚线为起始本金。夏普按无风险利率 0% 计算，波动接近零时显示“—”。</p>
+    <p className={css.note}>点策略名可切换上图。表内小图共用刻度，虚线为本金。夏普按无风险利率 0% 计算，波动接近零时显示“—”。</p>
   </>;
 }
 
@@ -124,6 +245,7 @@ function OpenStudy({base,onDenied}:StudyProps){
   const [capital,setCapital]=useState<Capital>(10000);
   const [days,setDays]=useState<WindowDays>(base.window);
   const [attempt,retry]=useState(0);
+  const [choice,choose]=useState<StudyChoice>('momentum');
   // A new v1 read on return to the page also rechecks the expanded v2 slot.
   const request=useMemo(()=>({base,capital,days,attempt}),[base,capital,days,attempt]);
   const [reply,setReply]=useState<{request:typeof request;result:ReadResult}>();
@@ -143,7 +265,6 @@ function OpenStudy({base,onDenied}:StudyProps){
     return ()=>controller.abort();
   },[request,onDenied]);
   return <div className={css.body}>
-    <p className={css.note}>原表固定 $10,000、六种策略。v2 增加绝对动量和均线偏离回归。整股交易会留下现金，小本金的收益率可能不同。</p>
     <div className={css.controls}>
       <label>研究本金<select value={capital} onChange={e=>setCapital(Number(e.target.value) as Capital)}>
         {V2_AMOUNTS.map(n=><option key={n} value={n}>${n.toLocaleString('en-US')}</option>)}
@@ -155,10 +276,14 @@ function OpenStudy({base,onDenied}:StudyProps){
         <Icon name="refresh" size={15}/>刷新
       </button>
     </div>
-    <p className={css.note}>TQQQ · 拆股调整，不含分红 · 预热 50 日 · 单边费率 0.1% · 零滑点</p>
+    {(capital!==10000||days!==base.window)&&<div className={css.align}>
+      <span>原表 $10,000 · {base.window} 日。整股交易可能留下现金。</span>
+      <button type="button" onClick={()=>{setCapital(10000);setDays(base.window);}}>沿用原表本金和窗口</button>
+    </div>}
+    <p className={css.note}>TQQQ · 拆股调整，不含分红 · 预热 50 日 · 单边 0.1% · 零滑点</p>
     <div aria-busy={!current}>
       {!current?<p className={css.message} role="status">正在读取 v2 快照…</p>:
-        'snapshot' in current?<StudyTable base={base} study={current.snapshot} stale={current.status==='stale'}/>:
+        'snapshot' in current?<StudyTable base={base} study={current.snapshot} choice={choice} choose={choose} stale={current.status==='stale'}/>:
           <p className={css.message} role={current.status==='empty'?'status':'alert'}>{issues[current.status]}</p>}
     </div>
   </div>;

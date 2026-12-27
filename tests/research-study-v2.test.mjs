@@ -4,6 +4,7 @@ import {registerHooks} from 'node:module';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {V2_POLICY,V2_STRATEGIES,studyPeriodsV2} from '../src/research-contract-v2.ts';
+import {studyPath,studyPlot,studyDifference} from '../src/components/research-study-metrics.ts';
 import {researchFixture} from './fixtures/research-snapshot.mjs';
 
 // Ignore only this CSS module when exercising the component in Node.
@@ -120,4 +121,52 @@ test('only an active authorization failure clears the parent history, including 
     assert.equal((await request(new AbortController())).status,status);
   }
   assert.equal(onDenied.mock.callCount(),3);
+});
+
+const trace=values=>studyPath({values:values.map((v,i)=>['D'+(i+1),v])},100);
+const close=(value,expected)=>assert.ok(Math.abs(value-expected)<1e-9);
+
+test('opening capital is a separate anchor, ties choose the last peak and first deepest trough',()=>{
+  const run=trace([100,120,120,90,90,100,120,110]);
+  assert.deepEqual(run.episode,{peak:3,trough:4,recovered:7});
+  assert.deepEqual(run.points[0],{day:'起点',equity:100,returns:0,drawdown:0});
+  assert.equal(run.points[run.episode.peak].day,'D3');
+  assert.equal(run.points[run.episode.recovered].day,'D7');
+  close(run.points[4].drawdown,-25);
+  close(run.points[4].returns,-10);
+  close(run.points.at(-1).drawdown,-100/12);
+  assert.deepEqual(trace([95,90,99]).episode,{peak:0,trough:2,recovered:null});
+  assert.deepEqual(trace([95,110,60,90]).episode,{peak:2,trough:3,recovered:null});
+  assert.equal(trace([100,110,110]).episode,null);
+});
+
+test('returns and drawdown share one scale per pair, including all-flat paths and every trading day',()=>{
+  const a=trace([120,90,120]),b=trace([80,130,125]);
+  const gain=studyPlot(a,b,'returns');
+  close(gain.low,-20);
+  close(gain.high,30);
+  assert.equal(gain.x(0),0);
+  assert.equal(gain.x(3),1000);
+  const draw=studyPlot(a,b,'drawdown');
+  close(draw.low,-25);
+  close(draw.high,0);
+  assert.equal(draw.primary.split(' ').length,4);
+  assert.equal(draw.baseline.split(' ').length,4);
+  const flat=studyPlot(trace([100,100]),trace([100,100]),'drawdown');
+  assert.equal(flat.high,0);
+  assert.equal(flat.low,0);
+  assert.equal(flat.y(0),60);
+  assert.doesNotMatch(flat.primary+flat.baseline,/NaN|Infinity/);
+});
+
+test('same-slot differences are net percentage points and cents, no second fee deduction or no-trade ranking',()=>{
+  const active={trades:3,returnPct:-4.398,equity:478.01,drawdownPct:-10,costs:2.5};
+  const passive={trades:1,returnPct:-5,equity:475,drawdownPct:-14,costs:.5};
+  const diff=studyDifference(active,passive,500);
+  close(diff.gain,.602);
+  assert.equal(diff.equity,3.01);
+  assert.equal(diff.costPct,.5);
+  assert.equal(diff.drawRelief,4);
+  assert.equal(studyDifference({...active,trades:0},passive,500),null);
+  assert.equal(studyDifference(active,{...passive,trades:0},500),null);
 });
