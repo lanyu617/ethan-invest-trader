@@ -7,15 +7,17 @@ import { LegacyNotice, signed, tone, type PortfolioProps } from './shared';
 import { SectionNav } from '../section-nav';
 import { defaultFilters,filterTransactions } from '../../lib/portfolio-report';
 import { ledgerPositions } from '../../lib/ledger-positions';
+import { tradeRounds,transactionTotals } from '../../lib/transaction-insights';
+import { RoundReview,SecurityDetail } from './security-detail';
 import css from './analysis.module.css';
 import style from './transactions.module.css';
 
 const labels={buy:'买入',sell:'卖出',dividend:'分红',income:'分红或调整',split:'拆股',cash:'入金','cash-out':'出金'};
 const sections=[['ledger','交易流水'],['held','当前持仓'],['closed','历史清仓']] as const;
 
-function PositionList({balance,positions,closed,masked,onInspect}:{
+function PositionList({balance,positions,closed,masked,onInspect,onLedger}:{
   balance:ReturnType<typeof value>;positions:ReturnType<typeof ledgerPositions>;
-  closed:boolean;masked:boolean;onInspect:(symbol:string)=>void;
+  closed:boolean;masked:boolean;onInspect:(symbol:string)=>void;onLedger:(symbol:string)=>void;
 }){
   const {usd,qty}=formatters(masked);
   const rows=closed?positions.closed:positions.held;
@@ -36,14 +38,15 @@ function PositionList({balance,positions,closed,masked,onInspect}:{
         <div><small>{closed?'净分红':'持仓成本'}</small>
           <strong>{usd(closed?dividends:balance.cost)}</strong></div>
       </div>
-      <p className={style.note}>{closed?'按最近卖出日排序，汇总每只证券历次交易和净分红，已计费用。':
-        '点选证券查看相关流水。缺少有效报价时，对应市值和浮动盈亏留空。'}</p>
+      <p className={style.note}>{closed?'仅显示目前无持仓的证券，汇总历次交易和净分红，已计费用。':
+        '缺少有效报价时，对应市值和浮动盈亏留空。'}{!masked&&'点选证券查看个股详情。'}</p>
       <div>{rows.map(p=>{
         const exited='lastSold' in p;
         const amount=exited?p.total:p.unrealized;
         const rate=p.unrealized!==null&&p.cost>0?p.unrealized/p.cost*100:null;
-        return <button type="button" className={style.security} key={p.symbol} onClick={()=>onInspect(p.symbol)}
-          aria-label={'查看 '+p.symbol+' 交易流水'}>
+        return <div className={style.securityRow} key={p.symbol}>
+          <button type="button" className={style.security} onClick={()=>masked?onLedger(p.symbol):onInspect(p.symbol)}
+            aria-label={'查看 '+p.symbol+(masked?' 交易流水':' 个股详情')}>
           <span className={style.symbol}><b>{p.symbol}</b>
             <small>{exited?'最近卖出 '+p.lastSold+' 美东':qty(p.shares)+' 股'}</small></span>
           <span><small>{exited?'卖出已实现':'持仓均价'}</small>
@@ -52,8 +55,10 @@ function PositionList({balance,positions,closed,masked,onInspect}:{
           <span className={style.gain}><small>{exited?'累计收益':'浮动盈亏'}</small>
             <b className={tone(amount,masked)}>{signed(amount,masked)}</b>
             {!exited&&<span className={tone(rate,masked)}>{signed(rate,masked,true)}</span>}</span>
-          <Icon name="chevron" size={16}/>
-        </button>;
+          </button>
+          {!masked&&<button type="button" className={'text-button '+style.link}
+            aria-label={'查看 '+p.symbol+' 交易流水'} onClick={()=>onLedger(p.symbol)}>流水<Icon name="chevron" size={13}/></button>}
+        </div>;
       })}</div>
     </>}
   </section>;
@@ -63,6 +68,8 @@ export function Transactions({ state, market, onAction, managed }: PortfolioProp
   const entries = state.ledger ?? [];
   const {usd,qty}=formatters(state.preferences.mask);
   const [section,setSection]=usePageState('transactions.section','ledger');
+  const [inspected,inspect]=usePageState('transactions.inspect','');
+  const [byRound,chooseRounds]=usePageState('transactions.byRound',true);
   const [query,search]=usePageState('transactions.query','');
   const [filter,setFilter]=usePageState('transactions.filter','all');
   const [criteria,change]=usePageState('transactions.criteria',defaultFilters);
@@ -70,21 +77,47 @@ export function Transactions({ state, market, onAction, managed }: PortfolioProp
   const effective=state.preferences.mask?{...criteria,outcome:''}:criteria;
   const {from,to,symbol,direction,outcome}=effective;
   const active=Object.values(effective).filter(Boolean).length;
-  const {b,sales}=useMemo(()=>{
-    const valuation=market??{price:0,at:'',source:'',marks:[],splits:state.ledgerSplits??[]};
-    return {b:value(entries,valuation,null),sales:new Map(saleResults(entries,valuation).map(s=>[s.entry.id,s]))};
-  },[entries,state.ledgerSplits,market]);
+  const masked=state.preferences.mask;
+  const valuation=useMemo(()=>market??{price:0,at:'',source:'',marks:[],splits:state.ledgerSplits??[]},[state.ledgerSplits,market]);
+  const b=useMemo(()=>value(entries,valuation,null),[entries,valuation]);
+  const sales=useMemo(()=>new Map(saleResults(entries,valuation).map(s=>[s.entry.id,s])),[entries,valuation]);
+  const showRounds=!masked&&(!!inspected||section==='closed');
+  const rounds=useMemo(()=>showRounds?tradeRounds(entries,valuation,b,sales):[],[showRounds,entries,valuation,b,sales]);
+  const onDay=(day:string)=>onAction('calendar:'+day);
+  const open=(code:string)=>{
+    inspect(code);
+    window.scrollTo({top:0});
+  };
+  const onLedger=(code:string)=>{
+    search('');setFilter('trades');change({...defaultFilters,symbol:code});setSection('ledger');
+    open('');
+  };
   const heading=<><Intro>成交与资金</Intro>
-    <SectionNav label="成交分区" items={sections} value={section} onChange={setSection}/>
+    <SectionNav label="成交分区" items={sections} value={inspected?'':section} onChange={next=>{inspect('');setSection(next);}}/>
     <LegacyNotice state={state}/></>;
-  if(section!=='ledger')return <>{heading}
-    <PositionList balance={b} positions={ledgerPositions(b.positions,sales.values())}
-      closed={section==='closed'} masked={state.preferences.mask} onInspect={code=>{
-        search('');setFilter('trades');change({...defaultFilters,symbol:code});setSection('ledger');
-        window.scrollTo({top:0});
-      }}/>
+  if(inspected)return <>{heading}
+    <div className={style.back}>
+      <button type="button" className="text-button" onClick={()=>open('')}>‹ 返回{sections.find(([key])=>key===section)?.[1]}</button>
+      <button type="button" className="text-button" onClick={()=>onLedger(inspected)}>查看{inspected}流水 ›</button>
+    </div>
+    {masked?<p className="notice">个股详情已随金额隐藏。</p>:
+      <SecurityDetail key={inspected} symbol={inspected} balance={b} entries={entries} market={valuation} rounds={rounds}
+        reviewNote={state.reviewNote} onDay={onDay}/>}
   </>;
+  if(section!=='ledger'){
+    const closed=masked||section!=='closed'?[]:rounds.filter(r=>!!r.end);
+    return <>{heading}
+      {!!closed.length&&<div className={'range-picker '+style.mode} role="group" aria-label="清仓统计方式">
+        <button type="button" aria-pressed={byRound} onClick={()=>chooseRounds(true)}>按轮次</button>
+        <button type="button" aria-pressed={!byRound} onClick={()=>chooseRounds(false)}>按证券</button>
+      </div>}
+      {!masked&&closed.length>0&&byRound?<RoundReview rounds={closed} reviewNote={state.reviewNote} onDay={onDay} onInspect={open}/>:
+        <PositionList balance={b} positions={ledgerPositions(b.positions,sales.values())}
+          closed={section==='closed'} masked={masked} onInspect={open} onLedger={onLedger}/>}
+    </>;
+  }
   const rows=filterTransactions(entries,sales,filter,query,effective);
+  const totals=!masked&&rows.length&&(active||filter!=='all'||query.trim())?transactionTotals(rows,sales):null;
   return <>{heading}
     <div className={'ledger-grid '+style.ledger}>
       <section className={'card activity '+style.filters} aria-label="资金与交易筛选">
@@ -103,8 +136,9 @@ export function Transactions({ state, market, onAction, managed }: PortfolioProp
             if(key==='cash')change({...criteria,direction:'',outcome:'',symbol:''});
           }}>{title}</button>)}
         </div>}
-        {symbol&&<button type="button" className={style.symbolFilter} aria-label={'清除证券筛选 '+symbol}
-          onClick={()=>change({...criteria,symbol:''})}>{symbol}<Icon name="close" size={14}/></button>}
+        {symbol&&<><button type="button" className={style.symbolFilter} aria-label={'清除证券筛选 '+symbol}
+          onClick={()=>change({...criteria,symbol:''})}>{symbol}<Icon name="close" size={14}/></button>
+          {!masked&&<button type="button" className="text-button" onClick={()=>open(symbol)}>个股详情 ›</button>}</>}
         {entries.length>0 && <details className={css.filters}>
           <summary>组合筛选{active>0?' · '+active+' 项':''}</summary>
           <div className={css.fields}>
@@ -128,11 +162,28 @@ export function Transactions({ state, market, onAction, managed }: PortfolioProp
       </section>
       <section className="card activity">
         <div className="between"><h2>交易记录 <small className="result-count">{rows.length} 笔</small></h2>{!managed && <button className="icon-button quiet" title="导出备份" aria-label="导出备份" data-action="export" onClick={()=>onAction('export')}><Icon name="download" size={18}/></button>}</div>
+        {totals&&<section className={style.subtotal} aria-label="筛选小计">
+          <div className="between"><h3>筛选小计</h3><small>已计费用 {usd(totals.fees)}</small></div>
+          <div>
+            {filter!=='cash'&&<>
+              <span>买入支出 <b>{usd(totals.bought)}</b></span>
+              <span>卖出收入 <b>{usd(totals.sold)}</b></span>
+              <span>卖出已实现 <b className={tone(totals.realized,false)}>{signed(totals.realized,false)}</b></span>
+              <span>已实现含分红及调整 <b className={tone(totals.net,false)}>{signed(totals.net,false)}</b></span>
+            </>}
+            {filter!=='trades'&&<span>净入金 <b>{signed(totals.netFunding,false)}</b></span>}
+            {filter==='cash'&&<span>分红与调整 <b>{signed(totals.income,false)}</b></span>}
+            <span>现金净变动 <b>{signed(totals.cashChange,false)}</b></span>
+          </div>
+          {filter!=='cash'&&<p>卖出盈亏按完整流水的持仓成本计算，不含浮动盈亏。</p>}
+        </section>}
         {rows.length ? rows.map(t=>{
           const sale=sales.get(t.id);
           return <article className="trade-row" key={t.id}>
           <div className="trade-summary">
-            <div><strong>{t.kind==='income'?'USD':isCash(t.kind)?labels[t.kind]:symbolOf(t)}</strong>
+            <div>{!masked&&!isCash(t.kind)&&t.kind!=='income'?<button type="button" className={style.code}
+              aria-label={symbolOf(t)+' 个股详情'} onClick={()=>open(symbolOf(t))}>{symbolOf(t)}</button>:
+              <strong>{t.kind==='income'?'USD':isCash(t.kind)?labels[t.kind]:symbolOf(t)}</strong>}
               {!isCash(t.kind) && <span className={`kind ${t.kind}`}>{labels[t.kind]}</span>}
             </div>
             <strong className="num">{isCash(t.kind)?`${state.preferences.mask?'':t.kind==='cash'?'+':'−'}${usd(t.price)}`:

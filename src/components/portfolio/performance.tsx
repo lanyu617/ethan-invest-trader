@@ -3,6 +3,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { yearCurve,rateNotes } from '../../lib/portfolio-returns';
 import { BenchmarkPanel } from './benchmarks';
 import { InvestmentReport } from './investment-report';
+import { BehaviorPanel } from './behavior-panel';
+import { CapitalPanel } from './capital-panel';
 import { tradeDay } from '../../portfolio';
 import { newYorkDay } from '../../ai/market-clock.mjs';
 import type { DayPlan } from '../../ai/day-plan';
@@ -119,14 +121,23 @@ export function Performance({ state, market, quote, onSaveNote, saving, journal,
       today={today} firstYear={Math.min(firstYear,2026)}/>}
     {masked?<p className="card masked-explanation">隐私模式已隐藏收益对比、投资报告、交易复盘、组合风险和笔记。</p>:<>
       {section==='report' && <>
-      <InvestmentReport entries={state.ledger??[]} stats={stats} today={today}/>
-      <RiskPanel stats={stats} managed={managed}/>
+      <InvestmentReport entries={state.ledger??[]} stats={stats} today={today} onReview={inspectDay}/>
+      <div>
+        <RiskPanel stats={stats} managed={managed}/>
+        <CapitalPanel entries={state.ledger??[]} points={stats.points}/>
+      </div>
       </>}
       {section==='review' && <>
-      <ReviewPanel stats={stats} entries={state.ledger??[]} today={today} plan={plan} orderFeed={orderFeed}/>
-      {execution}
+      <div>
+        <ReviewPanel stats={stats} entries={state.ledger??[]} today={today} plan={plan} orderFeed={orderFeed}/>
+        <BehaviorPanel entries={state.ledger??[]} sales={stats.sales} points={stats.points}/>
+      </div>
+      <div>
+        {execution}
+        <JournalCard journal={journal} today={today} saving={saving} onSaveNote={onSaveNote}/>
+      </div>
       </>}
-      {(section==='calendar'||section==='review') && <JournalCard journal={journal} today={today} saving={saving} onSaveNote={onSaveNote}/>}
+      {section==='calendar' && <JournalCard journal={journal} today={today} saving={saving} onSaveNote={onSaveNote}/>}
     </>}
   </div></>;
 }

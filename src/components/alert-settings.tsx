@@ -4,9 +4,10 @@ import { parseAlerts, type AlertRules } from '../lib/alert-rules';
 import type { WorkspaceModel } from '../hooks/use-workspace';
 import { errorMessage } from '../lib/client-api';
 import { Field } from './ui';
+import { WatchSettingsCards } from './watch-settings';
 import css from './push-settings.module.css';
 
-export function AlertSettings({model}:{model:WorkspaceModel}) {
+export function AlertSettings({model,held,active=true}:{model:WorkspaceModel;held?:string[];active?:boolean}) {
   const [status,setStatus]=useState('');
   const rules=parseAlerts(model.state.preferences.alerts);
   const [selected,select]=useState<AlertRules['mode']>();
@@ -22,7 +23,8 @@ export function AlertSettings({model}:{model:WorkspaceModel}) {
       setStatus('已更新所有订阅设备的提醒条件。');
     } catch (e) { setStatus(errorMessage(e)); }
   }
-  return <section className={'card '+css.card} aria-label="自定义行情提醒">
+  return <WatchSettingsCards model={model} held={held} active={active}>
+  <section className={'card '+css.card} aria-label="自定义行情提醒">
     <div className="between"><h2>自定义行情提醒</h2><small>TQQQ</small></div>
     {model.state.preferences.mask?<p>显示金额后可查看和修改提醒条件。</p>:<>
       <p>先开启本设备推送。{minute?'每个美股交易日从开盘后第一根完整分钟线开始检查。':'云端按上方时刻采样，每次满足任一条件时提醒。两次采样间的触价可能错过。'}</p>
@@ -49,5 +51,6 @@ export function AlertSettings({model}:{model:WorkspaceModel}) {
         {status && <p role="status">{status}</p>}
       </form>
     </>}
-  </section>;
+  </section>
+  </WatchSettingsCards>;
 }

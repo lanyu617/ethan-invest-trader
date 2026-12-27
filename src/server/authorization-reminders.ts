@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { config } from '../../server/config.mjs';
 import { store } from '../../server/store.mjs';
 import { sendMarketPush } from './web-push';
+import {alertEvent,recordAlert,type AlertMessage,type Outcome} from './alert-history';
 
 export type Stage='day'|'soon'|'due';
 export type Reminder=(stage:Stage,sent:string[])=>Promise<string[]>;
@@ -24,6 +25,17 @@ export async function deliver(stage:Stage,sent:string[],devices:PushSubscription
 }
 
 export const remind:Reminder=async(stage,sent)=>{
-  const devices=await store('reminder_devices',{owner:config().accountKey});
-  return deliver(stage,sent,devices);
+  const owner=config().accountKey;
+  const devices=await store('reminder_devices',{owner});
+  const outcomes:Outcome[]=[];
+  let message:AlertMessage|undefined;
+  const at=Date.now();
+  const result=await deliver(stage,sent,devices,async(device,payload)=>{
+    message={...payload,tag:'authorization-'+stage+'-'+at};
+    const outcome=await sendMarketPush(device,payload);
+    outcomes.push(outcome);
+    return outcome;
+  });
+  if(message)await recordAlert(owner,alertEvent('authorization',message,at,outcomes)).catch(()=>{});
+  return result;
 };

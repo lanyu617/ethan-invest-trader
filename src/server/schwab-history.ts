@@ -6,10 +6,21 @@ import { newYorkDayAnchor } from '../lib/format';
 export const activityTypes = 'TRADE,RECEIVE_AND_DELIVER,DIVIDEND_OR_INTEREST,ACH_RECEIPT,ACH_DISBURSEMENT,CASH_RECEIPT,CASH_DISBURSEMENT,ELECTRONIC_FUND,WIRE_OUT,WIRE_IN,JOURNAL,MEMORANDUM,MARGIN_CALL,MONEY_MARKET,SMA_ADJUSTMENT';
 type Activity = {
   activityId?: unknown; time?: unknown; tradeDate?: unknown; type?: unknown; status?: unknown;
-  netAmount?: unknown; transferItems?: unknown; subAccount?: unknown;
+  netAmount?: unknown; transferItems?: unknown; subAccount?: unknown; description?:unknown;
 };
 type Item = { instrument?: { assetType?: string; type?: string; symbol?: string }; amount?: number; price?: number; feeType?: string };
-export interface BrokerHistory { entries: Entry[]; incomplete: boolean; since: number }
+export type ActivityIssue={day?:string;symbol?:string;reason:string};
+export interface BrokerHistory { entries: Entry[]; incomplete: boolean; since: number; issues?:ActivityIssue[] }
+
+// Only use explicit descriptions, and never persist the raw broker text.
+export function incomeCategory(type:unknown,description:unknown,amount:number){
+  const text=typeof description==='string'?description:'';
+  if(amount<0 && /\b(?:MARGIN (?:LOAN )?INT(?:EREST)?|MARGIN DEBIT INTEREST)\b/i.test(text))return '融资利息';
+  if(type==='JOURNAL')return '嘉信现金调账';
+  const dividend=/\bDIV(?:IDEND)?S?\b/i.test(text);
+  const interest=/\bINTEREST\b/i.test(text);
+  return dividend===interest?'分红或利息':dividend?'分红':'利息';
+}
 const transfers = new Set(['ACH_RECEIPT','ACH_DISBURSEMENT','CASH_RECEIPT','CASH_DISBURSEMENT','ELECTRONIC_FUND','WIRE_IN','WIRE_OUT']);
 
 // Rebuild the broker window independently of imported transactions. Preserve earlier verified history.
@@ -17,6 +28,7 @@ export function activityBook(rows: Activity[], key: string, since: number, previ
   const entries = new Map<string, Entry>();
   for (const entry of previous?.entries ?? []) if (Date.parse(entry.at) < since) entries.set(entry.id, entry);
   let incomplete = false;
+  const issues:ActivityIssue[]=[];
   const paired = new Set<Activity>();
   for (const r of rows) {
     if (r.type !== 'JOURNAL' || !r.netAmount || paired.has(r)) continue;
@@ -29,10 +41,16 @@ export function activityBook(rows: Activity[], key: string, since: number, previ
     const net = r.netAmount;
     const stamp = String(r.time ?? r.tradeDate);
     const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(stamp) && Number.isFinite(Date.parse(stamp));
-    const at = Date.parse(dateOnly ? newYorkDayAnchor(stamp,transfers.has(String(r.type))?0:16) : stamp);
+    const category=incomeCategory(r.type,r.description,Number(net));
+    const marginDebit=r.type==='CASH_DISBURSEMENT' && category==='融资利息';
+    const at = Date.parse(dateOnly ? newYorkDayAnchor(stamp,transfers.has(String(r.type))&&!marginDebit?0:16) : stamp);
+    function flag(reason:string,symbol?:string){
+      incomplete=true;
+      if(issues.length<20)issues.push({reason,...(Number.isFinite(at)?{day:newYorkDay(at)}:{}),...(validSymbol(symbol)?{symbol}:{})});
+    }
     if (r.status !== 'VALID' || typeof net !== 'number' || !Number.isFinite(net) || !Number.isFinite(at) ||
         !(Number.isSafeInteger(r.activityId) || (typeof r.activityId === 'string' && r.activityId))) {
-      incomplete = true;
+      flag('流水状态或时间待确认');
       continue;
     }
     const id = 'api-' + createHmac('sha256', key).update('activity:' + r.activityId).digest('hex').slice(0, 24);
@@ -46,23 +64,23 @@ export function activityBook(rows: Activity[], key: string, since: number, previ
       const equity = security?.assetType === 'EQUITY' || (security?.assetType === 'COLLECTIVE_INVESTMENT' && security.type === 'EXCHANGE_TRADED_FUND');
       if (legs.length !== 1 || !equity || !validSymbol(symbol) ||
           !leg.amount || !Number.isFinite(leg.amount) || !leg.price || !(leg.price > 0) || net * leg.amount >= 0) {
-        incomplete = true;
+        flag('成交标的、方向或数量待确认',symbol);
         continue;
       }
       const fee = -net - leg.amount * leg.price;
-      if (fee < -.011) { incomplete = true; continue; }
+      if (fee < -.011) { flag('成交净额与费用不符',symbol); continue; }
       entries.set(id, { ...base, kind: leg.amount > 0 ? 'buy' : 'sell', symbol, price: leg.price,
         shares: Math.abs(leg.amount), amount: Math.abs(net), fee: Math.max(0, Math.round(fee * 100) / 100) });
     } else if (legs.length) {
-      incomplete = true;
-    } else if (transfers.has(String(r.type)) && net) {
+      flag('证券变动待核实',legs[0]?.instrument?.symbol);
+    } else if (transfers.has(String(r.type)) && net && !marginDebit) {
       entries.set(id, { ...base, kind: net > 0 ? 'cash' : 'cash-out' });
-    } else if ((r.type === 'DIVIDEND_OR_INTEREST' || r.type === 'JOURNAL') && net) {
-      entries.set(id, { ...base, kind: 'income', price: net, note: r.type === 'JOURNAL' ? '嘉信现金调账' : '分红或利息' });
-    } else if (net) incomplete = true;
+    } else if ((r.type === 'DIVIDEND_OR_INTEREST' || r.type === 'JOURNAL' || marginDebit) && net) {
+      entries.set(id, { ...base, kind: 'income', price: net, note: category });
+    } else if (net) flag('资金变动类型待确认');
   }
   const sorted = Array.from(entries.values()).sort((a,b) => Date.parse(a.at) - Date.parse(b.at) || a.id.localeCompare(b.id));
-  return { entries: sorted, incomplete, since: previous?.since ?? since };
+  return { entries: sorted, incomplete, since: previous?.since ?? since,...(issues.length?{issues}:{}) };
 }
 
 type Position={

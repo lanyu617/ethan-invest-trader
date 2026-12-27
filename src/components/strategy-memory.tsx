@@ -3,10 +3,12 @@ import { decisionMemory, memoryLimit, mergeDecisions, parseMemory, phaseName, re
 import type { AnalysisReport } from '../ai/types';
 import type { Market } from '../portfolio';
 import css from './strategy-review.module.css';
+import {useDeviceRevision} from '../hooks/use-device-revision';
 
 const labels={consider:'有条件考虑',avoid:'暂缓',observe:'观察'};
 export function useDecisionMemory(owner:string,account:string|undefined,brokerOnly:boolean,reports:AnalysisReport[],
   market:Market|null|undefined,execution:ExecutionStats|undefined,masked:boolean){
+  const revision=useDeviceRevision();
   const key='ethan-decisions-v1:'+JSON.stringify([owner,account??null]);
   const [cache,save]=useState<{key:string;rows:ReturnType<typeof mergeDecisions>;failed?:boolean}|null>(null);
   const [enabled,allow]=useState('');
@@ -19,7 +21,7 @@ export function useDecisionMemory(owner:string,account:string|undefined,brokerOn
       if(merged.length)localStorage.setItem(key,JSON.stringify(merged));
       save({key,rows:merged});
     }catch{save({key,rows:merged,failed:true});}
-  },[owner,key,brokerOnly,account,reports,masked]);
+  },[owner,key,brokerOnly,account,reports,masked,revision]);
   const marks=market?.marks,splits=market?.splits;
   const result=useMemo(()=>decisionMemory(cache?.key===key&&!masked?cache.rows:[],
     marks?{marks,splits:splits??[],source:'',at:'',price:0}:null,execution),[cache,key,masked,marks,splits,execution]);

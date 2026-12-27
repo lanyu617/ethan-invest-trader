@@ -22,25 +22,44 @@
 }
 .totals strong {display:block;font-size:20px;margin-top:3px}
 .note {font-size:12px;margin:12px 0 6px}
+.securityRow {
+  display:flex;
+  align-items:center;
+  gap:14px;
+  border-top:1px solid var(--line);
+}
+.securityRow:first-child {border-top:0}
 .security {
   display:grid;
   align-items:center;
-  grid-template-columns:minmax(0,1.5fr) repeat(3,minmax(0,1fr)) 16px;
+  grid-template-columns:minmax(0,1.5fr) repeat(3,minmax(0,1fr));
   gap:12px;
   width:100%;
   text-align:right;
   padding:16px 0;
-  border-top:1px solid var(--line);
   font-variant-numeric:tabular-nums;
   overflow-wrap:anywhere;
 }
-.security:first-child {border-top:0}
-.security:last-child {padding-bottom:2px}
+.securityRow:last-child .security {padding-bottom:4px}
 .security small {display:block;font-size:12px}
 .security b {font-size:15px;font-weight:600}
 .security .symbol {text-align:left}
 .symbol b {font-size:17px}
-.security svg {color:var(--muted)}
+.securityRow .link {flex:none;gap:1px;font-size:12px}
+.mode {margin-bottom:var(--gap)}
+.back {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:-8px;margin-bottom:8px}
+.code {font-weight:600;font-size:15px;color:var(--accent);min-height:32px}
+.subtotal {padding:12px 14px;background:var(--surface);border-radius:12px;margin:12px 0}
+.subtotal h3 {font-size:14px}
+.subtotal small,.subtotal p {font-size:12px}
+.subtotal>div:nth-child(2) {
+  margin:8px 0 4px;
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  font-size:12px;
+  gap:6px 12px;
+}
+.subtotal b {display:block;font-size:14px}
 .gain span {display:block;font-size:12px}
 .symbolFilter {
   display:inline-flex;
@@ -54,10 +73,11 @@
   min-height:34px;
   border-radius:9px;
   padding:5px 9px;
-  margin:12px 0 0 8px;
+  margin:12px 8px 0;
 }
 @media(hover:hover){
-  .security:hover .symbol b,.security:hover svg {color:var(--accent)}
+  .security:hover .symbol b {color:var(--accent)}
+  .code:hover {text-decoration:underline}
 }
 @media (max-width:640px){
   .totals {padding:12px;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
@@ -65,14 +85,14 @@
   .totals strong {font-size:15px;margin:0}
   .totals>div:first-child strong {font-size:22px}
   .totals small {font-size:12px}
+  .securityRow {gap:10px}
   .security {
-    grid-template-columns:minmax(0,1fr) minmax(0,1fr) 14px;
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr);
     gap:8px;
     padding:14px 0;
   }
   .security .symbol {grid-area:1/1}
   .security .gain {grid-area:1/2}
-  .security svg {grid-area:1/3}
   .security>span:nth-child(2) {grid-area:2/1;text-align:left}
   .security>span:nth-child(3) {grid-area:2/2}
   .security>span:nth-child(2) b,.security>span:nth-child(3) b {font-size:13px;font-weight:500}

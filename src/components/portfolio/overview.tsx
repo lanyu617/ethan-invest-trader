@@ -11,6 +11,9 @@ import { ProfitChart } from './profit-chart';
 import { capitalReturn, currentReturn, rateNames, rateNotes, type RateBasis } from '../../lib/portfolio-returns';
 import { newYorkDay } from '../../ai/market-clock.mjs';
 import css from './analysis.module.css';
+import styles from './asset-changes.module.css';
+import {AssetChanges} from './asset-changes';
+import {windowReturn} from '../../lib/overview-returns';
 
 const windows = [[1,'1日'],[7,'1周'],[30,'1月'],[90,'3月'],[365,'1年'],[0,'全部']] as const;
 const stamp=(at:number)=>localBeijing(new Date(at)).slice(5,16).replace('-','/').replace('T',' ');
@@ -26,7 +29,7 @@ function ReturnRow({name,result,masked}:{name:string; result:Result; masked:bool
 export function Overview({ state, market, onAction, quote, account, live, pending, snapshotAt, available, brief, historyWarning, intraday, layout }: PortfolioProps & {
   intraday?:React.ReactNode;layout?:{order:Record<string,number>;hidden:string[]};
   pending?:string|null;account?:BrokerAccount;live?:React.ReactNode;quote:React.ReactNode;
-  brief?:React.ReactNode;snapshotAt?:number;available?:number|null;historyWarning?:string;
+  brief?:React.ReactNode;snapshotAt?:number;available?:number|null;historyWarning?:React.ReactNode;
 }) {
   const masked=state.preferences.mask;
   const {usd,pct}=formatters(masked);
@@ -37,7 +40,10 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
     [state.ledger,state.ledgerSplits,market]);
   const {b,peaks,curve,daily,points}=stats;
   const today=newYorkDay(Date.now());
-  const rate=useMemo(()=>currentReturn(basis,state.ledger??[],points,b,today),[basis,state.ledger,points,b,today]);
+  const interval=useMemo(()=>windowReturn(points,state.ledger??[],range,basis),[basis,state.ledger,points,range]);
+  const rate=useMemo(()=>interval?interval.rate:currentReturn(basis,state.ledger??[],points,b,today),[interval,basis,state.ledger,points,b,today]);
+  const amount=interval?interval.amount:b.total;
+  const title=interval?(range===1?'当日收益':'近 '+range+' 天收益'):'累计收益';
   const dailyRate=daily&&points.length?capitalReturn(points.at(-2),points.at(-1)!):null;
   const showIntraday=range===1&&!!intraday;
   const held=b.positions.filter(p=>p.shares>0);
@@ -51,8 +57,7 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
     return {order,gridColumn:order===fullWidth?'1/-1':undefined};
   }
   const closedCost=b.bought-b.cost;
-  const end=curve.at(-1)?.day;
-  const visible=range===1 ? curve.slice(-2) : range && end ? curve.filter(p=>Date.parse(p.day)>Date.parse(end)-range*86400000) : curve;
+  const visible=interval?.curve??curve;
   const total=account ? account.liquidation : pending ? null : b.totalAssets;
   const stock=account ? account.positions.every(p=>p.value!==null) ? account.positions.reduce((n,p)=>n+p.value!,0) : null : pending ? null : b.marketValue;
   const allocation=total && total>0 && stock!==null?stock/total*100:null;
@@ -81,33 +86,39 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
         </div>
         {account && !masked && allocation!==null && allocation>=0 && allocation<=100 &&
           <div className="allocation-bar" aria-hidden="true"><span style={{width:allocation+'%'}}/></div>}
+        {!masked && !pending && daily && <AssetChanges entries={state.ledger??[]} points={points} onAction={onAction}/>}
         {brief}
-        {historyWarning && <p className="notice">{historyWarning}</p>}
+        {historyWarning}
         {pending ? <p className="small">对账完成后显示收益和持仓成本。</p> : <>
         {b.cash===null && <p className="small">等待账户资金信息</p>}
         {!masked && b.cash!==null && b.cash<0 && <p className="small negative">现金余额为负，请核对入金记录</p>}
         <div className="curve-top">
           <div>
             <div className={css.heading}>
-              <h2>累计收益</h2>
+              <h2>{title}</h2>
               {!masked && <select aria-label="累计收益率口径" value={basis} onChange={e=>setBasis(e.target.value as RateBasis)}>
                 {Object.entries(rateNames).map(([key,label])=><option key={key} value={key}>{label}</option>)}
               </select>}
             </div>
-            <div className={`total-gain num ${tone(b.total,masked)}`}>{signed(b.total,masked)} <span className={tone(rate,masked)}>{signed(rate,masked,true)}{basis==='xirr' && !masked?' 年化':''}</span></div>
+            <div className={`total-gain num ${tone(amount,masked)}`}>{signed(amount,masked)} <span className={tone(rate,masked)}>{signed(rate,masked,true)}{basis==='xirr' && !masked?' 年化':''}</span></div>
             {account && held.length>0 && <small className="source-stamp">{Number.isFinite(oldest)?(held.length>1?'持仓最早报价 ':'估算报价 ')+stamp(oldest):'持仓报价不全'}</small>}
           </div>
           {!masked && (curve.length>1||!!intraday) && <div className="range-picker" role="group" aria-label="收益曲线时间">
             {windows.map(([days,title])=><button key={days} onClick={()=>setRange(days)} aria-pressed={days===range}>{title}</button>)}
           </div>}
         </div>
-        {!masked && !showIntraday && curve.length>1 && <p className="section-note">{range===1?'最近两次日估值 · ':''}美东交易日 · 盘中按最新报价估算</p>}
-        {!masked && (showIntraday ? intraday : curve.length>1 || visible[0]?.gapReason ? <ProfitChart curve={visible} metric="amount" year="" label="累计收益走势" compact onReview={day=>onAction('calendar:'+day)}/> :
+        {!masked && interval && <div className={styles.range}>
+          <span>{interval.start===interval.end?interval.end:interval.start+' 至 '+interval.end} · 美东</span>
+          <span>净入金 {signed(interval.net,false)}</span>
+          <button type="button" className="text-button" onClick={()=>onAction('flow:'+interval.start+','+interval.end)}>区间流水 <Icon name="chevron" size={12}/></button>
+        </div>}
+        {!masked && !showIntraday && curve.length>1 && <p className="section-note">{interval?'按区间起点前的估值计算':'美东交易日'} · 盘中按最新报价估算</p>}
+        {!masked && (showIntraday ? intraday : visible.length>1 || visible[0]?.gapReason ? <ProfitChart curve={visible} metric="amount" year="" label={title+'走势'} compact onReview={day=>onAction('calendar:'+day)}/> :
           visible.length===1?<p className="section-note">当前区间只有一天数据，累计两天后显示收益曲线。</p>:
           <div className="empty chart-empty"><Icon name="chart" size={32}/><p>{b.bought ? '等待持仓估值' : '还没有收益记录'}</p></div>)}
         {!masked && (b.bought>0 || b.deposits>0) && <details className={css.formula}>
           <summary>{rate===null?'收益率待估值 · ':''}{rateNames[basis]}如何计算</summary>
-          <p>{rateNotes[basis]}{rate===null&&basis!=='cost'?' 请核对资金流水、持仓报价及有效天数。':''}</p>
+          <p>{interval&&basis==='cost'?'区间收益除以期初持仓市值与期间买入支出之和。':rateNotes[basis]}{rate===null&&basis!=='cost'?' 请核对资金流水、持仓报价及有效天数。':''}</p>
         </details>}
         </>}
       </section>
@@ -144,7 +155,7 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
       <div className="between"><h2>当前持仓</h2>
         <button className="text-button" onClick={()=>onAction('holdings')}>成交记录<Icon name="chevron" size={15}/></button>
       </div>
-      <Positions positions={held} masked={masked}/>
+      <Positions positions={held} masked={masked} onInspect={symbol=>onAction('security:'+symbol)}/>
     </section>}
     </div>
   </>;

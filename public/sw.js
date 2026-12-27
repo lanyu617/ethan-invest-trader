@@ -1,5 +1,5 @@
 /* Only cache public offline resources. Never cache Next HTML, RSC, API or credentials. */
-const CACHE_NAME = 'ethan-trader-shell-1.1.0';
+const CACHE_NAME = 'ethan-trader-shell-1.2.0';
 const ROOT = new URL('./', self.location.href);
 const FILES = ['./offline.html', './manifest.webmanifest', './favicon.ico?v=5', './icons/brand.svg?v=5', './icons/icon-192.png?v=5', './icons/icon-512.png?v=5', './icons/maskable-512.png?v=5', './icons/apple-touch-icon.png?v=5'].map(path => new URL(path, ROOT).href);
 const ALLOWED = new Set(FILES);
@@ -18,6 +18,8 @@ self.addEventListener('push', event => {
 });
 self.addEventListener('notificationclick', event => {
   const auth = event.notification.tag === 'schwab-authorization';
+  const id = event.notification.tag;
+  const alert = /^(watch-\d{1,12}|tqqq-(minute-)?\d{4}-\d{2}-\d{2}-\d{4,12})$/.test(id);
   event.notification.close();
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: 'window' });
@@ -28,11 +30,11 @@ self.addEventListener('notificationclick', event => {
     if (app) {
       try {
         await app.focus();
-        app.postMessage({ type: auth ? 'OPEN_SETTINGS' : 'OPEN_ANALYSIS' });
+        app.postMessage(alert ? { type: 'OPEN_ALERTS', eventId: id } : { type: auth ? 'OPEN_SETTINGS' : 'OPEN_ANALYSIS' });
         return;
       } catch { /* The window may have closed since matchAll(). */ }
     }
-    await self.clients.openWindow(new URL(auth ? './?view=settings' : './?view=analysis', ROOT).href);
+    await self.clients.openWindow(new URL(alert ? './?view=alerts#event-' + id : auth ? './?view=settings' : './?view=analysis', ROOT).href);
   })());
 });
 self.addEventListener('fetch', event => {

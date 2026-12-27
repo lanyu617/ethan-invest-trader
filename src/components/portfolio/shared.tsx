@@ -3,6 +3,7 @@ import type { AppState } from '../../core';
 import type { Market, value } from '../../portfolio';
 import { formatters } from '../../lib/format';
 import { Icon } from '../ui';
+import css from './asset-changes.module.css';
 
 export interface PortfolioProps { managed?: boolean; state: AppState; market: Market | null; onAction: (action: string) => void }
 export function LegacyNotice({ state }: { state: AppState }) {
@@ -55,12 +56,14 @@ export function Quote({ market, masked, error, refreshing, onAction, managed }: 
   </section>;
 }
 
-export function Positions({positions,masked}:{positions:ReturnType<typeof value>['positions']; masked:boolean}) {
+export function Positions({positions,masked,onInspect}:{positions:ReturnType<typeof value>['positions']; masked:boolean;onInspect?:(symbol:string)=>void}) {
   const {usd,qty}=formatters(masked);
   return <div className="holdings-table">
     <div className="position-row table-head"><span>证券 / 股数</span><span>均价</span><span>市值</span><span>浮动盈亏</span></div>
     {positions.filter(p=>p.shares>0).map(p=><div className="position-row num" key={p.symbol}>
-      <div><strong>{p.symbol}</strong><small>{qty(p.shares)} 股</small></div>
+      {onInspect&&!masked?<button type="button" className={css.symbol} aria-label={'打开 '+p.symbol+' 个股详情'} onClick={()=>onInspect(p.symbol)}>
+        <strong>{p.symbol}</strong><small>{qty(p.shares)} 股</small>
+      </button>:<div><strong>{p.symbol}</strong><small>{qty(p.shares)} 股</small></div>}
       <span>{usd(p.average)}</span><span>{usd(p.marketValue)}</span>
       <span className={tone(p.unrealized,masked)}>{signed(p.unrealized,masked)}<small>{signed(p.unrealized!==null && p.cost>0 ? p.unrealized/p.cost*100:null,masked,true)}</small></span>
     </div>)}

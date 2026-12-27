@@ -3,6 +3,7 @@ import type {DayPlan} from '../ai/day-plan';
 import type {BrokerAccount} from '../lib/broker-portfolio';
 import {statsForPlans,updateArchive,type SavedPlan} from '../lib/execution-review';
 import {isTradingDay} from '../ai/market-session';
+import {useDeviceRevision} from './use-device-revision';
 
 const empty:SavedPlan[]=[];
 function read(key:string):SavedPlan[]{
@@ -15,6 +16,7 @@ function read(key:string):SavedPlan[]{
 }
 
 export function useExecutions(user:string,account:BrokerAccount|undefined,plan?:DayPlan){
+  const revision=useDeviceRevision();
   const ref=account?.id;
   const key=ref?'ethan-exec-v1:'+JSON.stringify([user,ref]):'';
   const [cache,setCache]=useState<{key:string;rows:SavedPlan[];warning?:string}>({key:'',rows:empty});
@@ -29,7 +31,7 @@ export function useExecutions(user:string,account:BrokerAccount|undefined,plan?:
       if(json!==JSON.stringify(saved))localStorage.setItem(key,json);
       setCache({key,rows});
     }catch{setCache({key,rows,warning:'本机空间不足，最新核对结果尚未保存。'});}
-  },[ref,account,key,plan]);
+  },[ref,account,key,plan,revision]);
   const rows=key&&key===cache.key?cache.rows:empty;
   const stats=useMemo(()=>statsForPlans(rows),[rows]);
   return {rows,stats,warning:cache.key===key?cache.warning:undefined};

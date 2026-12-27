@@ -2,6 +2,7 @@ import { config } from '../../../../../server/config.mjs';
 import { store } from '../../../../../server/store.mjs';
 import { runPaperMinute } from '@/server/paper-minute';
 import { cloudSchwab } from '@/server/schwab';
+import { runWatchAlerts } from '@/server/watch-alerts';
 import { paperMinuteRequest } from './handler';
 
 export const runtime='nodejs';
@@ -20,7 +21,13 @@ export async function POST(request:Request) {
         ]);
         return {paperReady:paper===true,schwabReady:schwab===true};
       },
-      run:now=>runPaperMinute(owner,now,undefined,token),
+      async run(now) {
+        const [result]=await Promise.all([
+          runPaperMinute(owner,now,undefined,token),
+          runWatchAlerts(owner,token,now).catch(()=>undefined)
+        ]);
+        return result;
+      },
     };
   });
 }

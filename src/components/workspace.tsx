@@ -27,6 +27,9 @@ import { useExecutions } from '../hooks/use-executions';
 import { useHomeLayout } from './home-layout';
 import { IntradayCurve } from './intraday-curve';
 import { ExecutionArchive } from './execution-archive';
+import { currentSymbols } from '../lib/market-pages';
+import { defaultFilters } from '../lib/portfolio-report';
+import { MarketRecovery } from './market-recovery';
 
 type Page = 'decision' | 'holdings' | 'review' | 'analysis' | 'settings';
 type Dialog = { kind: 'trade'; id?: string } | { kind: 'mark' | 'strategy' | 'privacy' | 'install' | 'reset' } | { kind: 'delete'; id: string } | { kind: 'restore'; state: AppState; legacy?: boolean };
@@ -35,23 +38,29 @@ const tabs: [Page, string, string][] = [['decision', 'dashboard', '总览'], ['h
 export function Workspace() {
   const model = useWorkspace(); const pwa = usePwa();
   // Keep the request until login completes, including clicks on an existing locked tab.
-  const [requestedPage, setRequestedPage] = useState<Page|null>(null);
+  const [requestedPage, setRequestedPage] = useState<Page|'alerts'|null>(null);
+  const alertId=useRef('');
   useEffect(() => {
     const view=new URLSearchParams(window.location.search).get('view');
-    if (view==='analysis'||view==='settings') setRequestedPage(view);
+    if (view==='analysis'||view==='settings'||view==='alerts') setRequestedPage(view);
     const worker = navigator.serviceWorker;
     const receive = (event: MessageEvent) => {
       if (worker.controller && event.source === worker.controller && event.data?.type === 'OPEN_ANALYSIS') setRequestedPage('analysis');
       if(worker.controller && event.source===worker.controller && event.data?.type==='OPEN_SETTINGS') setRequestedPage('settings');
+      if(worker.controller && event.source===worker.controller && event.data?.type==='OPEN_ALERTS'){
+        alertId.current=typeof event.data.eventId==='string'?event.data.eventId:'';
+        setRequestedPage('alerts');
+      }
     };
     worker?.addEventListener('message', receive);
     return () => worker?.removeEventListener('message', receive);
   }, []);
   if (model.loading) return <main id="main" className="loading-shell"><BrandMark/><h1>ETHAN</h1><p>正在载入…</p></main>;
-  return <>{pwa.waiting && <div className="update-banner">发现新版本 <button className="text-button" onClick={pwa.update}>立即更新</button></div>}{model.user ? <PrivateWorkspace model={model} pwa={pwa} requestedPage={requestedPage} setRequestedPage={setRequestedPage}/> : <Login message={model.message} onLogin={model.login}/>}</>;
+  return <>{pwa.waiting && <div className="update-banner">发现新版本 <button className="text-button" onClick={pwa.update}>立即更新</button></div>}{model.user ? <PrivateWorkspace model={model} pwa={pwa} alertId={alertId} requestedPage={requestedPage} setRequestedPage={setRequestedPage}/> : <Login message={model.message} onLogin={model.login}/>}</>;
 }
-function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage }: {
-  model: WorkspaceModel; pwa: ReturnType<typeof usePwa>; requestedPage: Page|null; setRequestedPage: (open: Page|null) => void;
+function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage,alertId }: {
+  model: WorkspaceModel; pwa: ReturnType<typeof usePwa>; requestedPage: Page|'alerts'|null; setRequestedPage: (open: Page|null) => void;
+  alertId:React.MutableRefObject<string>;
 }) {
   const [page, changePage] = useState<Page>('decision'); const [dialog, setDialog] = useState<Dialog | null>(null);
   const [settingsSection,selectSettings]=useState('account');
@@ -80,14 +89,27 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage }: {
   const orderFeed=!broker?.reason?broker?.account?.orderFeed:undefined;
   const plan=broker?.account && summary?.latest?.accountRef===broker.account.id?summary.latest:undefined;
   const archive=useExecutions(model.user!.username,broker?.account,plan);
-  const poll = useLivePrices(schwab.view?.status === 'connected', schwab.view?.snapshot?.at);
-  const prices=useMemo(()=>mergedPrices(poll.prices,schwab.stream.prices),[poll.prices,schwab.stream.prices]);
-  const feed={prices,failed:poll.failed && !prices.TQQQ,streaming:schwab.stream.quotes};
+  const watch=displayed.preferences.watch?.items;
+  const poll = useLivePrices(schwab.view?.status === 'connected', schwab.view?.snapshot?.at,watch?.map(i=>i.symbol).join(','),scope);
+  const quotes=useMemo(()=>mergedPrices(poll.prices,schwab.stream.prices),[poll.prices,schwab.stream.prices]);
+  const portfolioSymbols=useMemo(()=>currentSymbols(schwab.view?.snapshot?.accounts.flatMap(a=>a.positions.map(p=>p.symbol))??[]),[schwab.view]);
+  // An unrelated watchlist tick must not advance the portfolio or change its valuation.
+  const prices=useMemo(()=>Object.fromEntries(portfolioSymbols.flatMap(s=>quotes[s]?[[s,quotes[s]]]:[])),[quotes,portfolioSymbols]);
+  const feed={prices:quotes,watch,expected:portfolioSymbols,failed:poll.failed && !Object.keys(quotes).length,streaming:schwab.stream.quotes};
   const auth=authorizationClock(schwab.view?.authorized);
   const market = useMemo(()=>managed ? (schwab.view?.status === 'connected' ? applyPrices(model.automaticMarket, prices, feed.failed) : null) : model.market,
     [managed,schwab.view?.status,model.automaticMarket,prices,feed.failed,model.market]);
   useEffect(() => {
     if (!requestedPage) return;
+    if(requestedPage==='alerts'){
+      selectSettings('alerts');setPage('settings');setRequestedPage(null);
+      requestAnimationFrame(()=>{
+        document.getElementById('alert-history')?.scrollIntoView({block:'start'});
+        if(alertId.current)window.dispatchEvent(new CustomEvent('trader-alert',{detail:alertId.current}));
+        alertId.current='';
+      });
+      return;
+    }
     if(requestedPage==='settings')selectSettings('account');
     setPage(requestedPage);
     window.scrollTo({ top: 0 });
@@ -105,7 +127,8 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage }: {
     if(managed) await schwab.sync('refresh');
     await model.refreshMarket();
   };
-  const showLedger=()=>{
+  const showLedger=(symbol='')=>{
+    memory.set('transactions.inspect',symbol);
     memory.set('transactions.section','ledger');
     if(page==='holdings')resetLedger(n=>n+1);
     setPage('holdings');
@@ -117,6 +140,18 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage }: {
   };
   const onAction = (action: string) => {
     if (model.saving) { notify('正在保存，请稍候。'); return; }
+    if(action==='manage-watch'||action==='alert-history'){
+      selectSettings('alerts');setPage('settings');
+      requestAnimationFrame(()=>document.getElementById(action==='manage-watch'?'watch-alerts':'alert-history')?.scrollIntoView({block:'start'}));
+      return;
+    }
+    if(action.startsWith('security:')){showLedger(action.slice(9));return;}
+    if(action.startsWith('flow:')){
+      const [from,to]=action.slice(5).split(',');
+      memory.set('transactions.criteria',{...defaultFilters,from,to});
+      memory.set('transactions.query','');memory.set('transactions.filter','all');
+      showLedger();return;
+    }
     if(action==='review'||action.startsWith('calendar:')){
       const day=action.slice(9);
       if(day){
@@ -200,7 +235,7 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage }: {
       {broker && page!=='settings' && (page==='decision'||broker.block) && <div className={'broker-status'+(broker.reason?' warning':'')}>
         <div className="broker-health">
           <span className="health-label">{broker.reason || '嘉信已对账'}{schwab.view?.snapshot && ' · '+new Date(schwab.view.snapshot.at).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})}</span>
-          <button className="text-button" onClick={()=>openSettings(schwab.view?.status==='setup'?'broker-account':'risk-center')}>{broker.block && page!=='decision'?'计划暂停 · 查看原因':'风控中心'} <Icon name="chevron" size={14}/></button>
+          <button className="text-button" onClick={()=>openSettings(broker.mismatch||schwab.view?.status==='setup'?'broker-account':'risk-center')}>{broker.mismatch?'查看对账详情':broker.block && page!=='decision'?'计划暂停 · 查看原因':'风控中心'} <Icon name="chevron" size={14}/></button>
         </div>
         {page==='decision' && <button className="broker-orders" onClick={()=>openSettings('broker-account')}>
           <span>{schwab.stream.orders?'订单推送已连接':'订单定时同步'}{schwab.stream.activity && ' · '+schwab.stream.activity.label+' '+new Date(schwab.stream.activity.at).toLocaleTimeString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})}</span>
@@ -211,10 +246,10 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage }: {
       <div hidden={page !== 'analysis'}><AiAnalysis market={market} executions={archive.stats} orderFeed={orderFeed} accountRef={broker?.account?.id} brokerOnly={model.brokerOnly}
         jump={jump} onSummary={setSummary} state={displayed} owner={model.user!.username} active={page === 'analysis'}/></div>
       <PageMemory.Provider key={scope} value={memory}>
-      {page === 'decision' && <Overview {...props} layout={home.layout} quote={managed && prices.TQQQ && !feed.failed?null:quote}
+      {page === 'decision' && <Overview {...props} layout={home.layout} quote={managed && (Object.keys(quotes).length>0 || watch?.length)?null:quote}
         intraday={broker?.account && !broker.mismatch?<IntradayCurve account={broker.account.id} stamp={schwab.view?.snapshot?.at}/>:undefined}
-        snapshotAt={schwab.view?.snapshot?.at} available={broker?.available} historyWarning={managed?model.marketError:''}
-        pending={broker?.mismatch} account={broker?.account} live={<LiveQuotes {...feed} masked={displayed.preferences.mask}/>}
+        snapshotAt={schwab.view?.snapshot?.at} available={broker?.available} historyWarning={managed?<MarketRecovery model={model}/>:null}
+        pending={broker?.mismatch} account={broker?.account} live={managed?<LiveQuotes {...feed} onAction={onAction} masked={displayed.preferences.mask}/>:undefined}
         brief={managed && <DailyBrief summary={summary} block={broker?.block} masked={displayed.preferences.mask}
           live={prices.TQQQ} rules={displayed.preferences.alerts} onAction={onAction}/>}/>}
       {page === 'holdings' && (broker?.mismatch ? <p>待嘉信流水对账完成后显示交易记录。</p> : <Transactions key={ledgerVersion} {...props}/>)}

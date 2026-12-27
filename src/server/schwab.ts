@@ -162,14 +162,14 @@ export function schwabService(key: Buffer, rpc: Rpc, request = fetch, notify?:Re
         cachedDaily(scope,symbol,years,()=>client.daily(access,symbol,years),force),
     };
   }
-  async function feed(paperSymbols?:string[],offset?:number,requested?:string[]) {
+  async function feed(paperSymbols?:string[],offset?:number,requested?:string[],watch:string[]=[]) {
     const data = decode(await rpc('read'));
     const auth = data.auth;
     if(!auth || !data.snapshot) return {view:view(data),prices:{},daily:null,minutes:null};
     const {client,daily}=reader(auth);
     // Closed holdings need historical closes, never a recurring live subscription.
     const held=paperSymbols??data.snapshot.accounts.flatMap(a=>a.positions.map(p=>p.symbol));
-    const symbols=currentSymbols(held);
+    const symbols=currentSymbols([...held,...watch]);
     const batch=requested?symbols.filter(s=>requested.includes(s)):offset===undefined?symbols:symbols.slice(offset,offset+marketPageSize);
     const prices=await client.quotes(auth.tokens.access,batch,false).catch(()=>({}));
     const minutes=client.markets(auth.tokens.access).minutes;

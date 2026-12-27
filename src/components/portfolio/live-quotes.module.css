@@ -1,0 +1,4 @@
+.group {font-size:12px;font-weight:600;margin:8px 0 0;color:var(--accent);background:var(--soft-blue);padding:5px 8px;overflow-wrap:anywhere;border-radius:6px}
+.missing {display:flex;justify-content:space-between;align-items:center;min-height:38px;color:var(--muted)}
+.missing span {font-size:12px}
+.history {font-size:12px;color:var(--accent);min-height:36px;margin-top:4px}

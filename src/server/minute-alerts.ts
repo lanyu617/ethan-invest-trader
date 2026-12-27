@@ -6,6 +6,7 @@ import { parseAlerts, type AlertRules } from '../lib/alert-rules';
 import type { PaperBar } from './paper-bars';
 import type { LivePrice } from './schwab-client';
 import { sendMarketPush } from './web-push';
+import { alertEvent,recordAlert } from './alert-history';
 
 type Latch={active:number;last:number[];bar:number};
 type Registration={rules:AlertRules;previous?:Latch;revision:number|null};
@@ -62,6 +63,7 @@ const transport={
     return await store('minute_alert',{owner,token,op:'commit',payload}) as Delivery|null;
   },
   send:sendMarketPush,
+  record:recordAlert,
   remove:(owner:string,target:string)=>store('push',{op:'remove',owner,target,details:{}})
 };
 
@@ -84,7 +86,10 @@ export async function deliverMinute(owner:string,token:string,registration:Regis
   const claimed=await io.commit(owner,token,{revision:registration.revision,rules:registration.rules,state,hit:!!hits.length});
   if(!claimed || !hits.length)return;
   const message=minuteMessage(session,bar,hits,claimed.masked!==false);
-  await Promise.allSettled(claimed.devices.map(async device=>{
-    if(await io.send(device,message)==='expired')await io.remove(owner,device.endpoint);
+  const outcomes=await Promise.all(claimed.devices.map(async device=>{
+    const status=await io.send(device,message).catch(()=>'failed' as const);
+    if(status==='expired')await io.remove(owner,device.endpoint).catch(()=>{});
+    return status;
   }));
+  await io.record?.(owner,alertEvent('minute',minuteMessage(session,bar,hits,false),now,outcomes)).catch(()=>{});
 }

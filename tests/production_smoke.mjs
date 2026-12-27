@@ -25,6 +25,10 @@ try {
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   const first = await fetch(base); const second = await fetch(base);
+  const backup=await fetch(base+'/api/device-backup',{method:'POST',headers:{origin:'https://localhost:4175','content-type':'application/json'},body:'{"action":"info"}'});
+  assert.equal(backup.status,401);
+  assert.match(backup.headers.get('cache-control'),/no-store/);
+  assert.equal((await fetch(base+'/api/alert-history')).status,401);
   for(const path of ['/api/portfolio/intraday','/api/trader-health','/api/performance','/api/performance?day=2026-12-11','/api/performance?series=derivatives&day=2026-12-11']) {
     const response=await fetch(base+path);
     assert.equal(response.status,401);

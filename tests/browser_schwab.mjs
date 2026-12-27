@@ -17,6 +17,7 @@ export async function checkSchwab(page, base) {
   let limits={cashFloor:0,minEquityPct:0,paused:false};
   const monitor={equity:1234,maintenance:200,marginBalance:0,excess:1034,maintenanceCall:0,regTCall:0,closingOnly:false,equityPct:90,
     options:[{symbol:'QQQ 261218C00500000',short:1,long:0,dte:3,expiry:'2026-12-18',value:-35}],shortValue:-35,longValue:0};
+  let partialQuotes=false;
   const single = async route => {
     const at = new Date().toISOString();
     const history = { entries: [
@@ -26,7 +27,7 @@ export async function checkSchwab(page, base) {
     const prices = { TQQQ: { price:63.1, bid:63.09, ask:63.11, volume:1000, close:62, realtime:true, at } };
     const payload=route.request().postDataJSON();
     if(payload.mode==='limits') limits=payload.limits;
-    const json = route.request().postDataJSON().mode === 'quotes' ? prices :
+    const json = route.request().postDataJSON().mode === 'quotes' ? partialQuotes?{SPY:prices.TQQQ}:prices :
       { status:'connected', limits, authorized:Date.now()-6.5*86400000,snapshot:{at:Date.now(), accounts:[{...account,type:'MARGIN',monitor,history, mismatch:null}]} };
     await route.fulfill({ json });
   };
@@ -99,7 +100,8 @@ export async function checkSchwab(page, base) {
   assert.equal(await page.locator('[data-action="manual-price"],[data-action="record-trade"],#backup-input').count(), 0);
   await page.locator('.bottom-nav [data-action="nav-holdings"]').click();
   assert.equal(await page.locator('.trade-row').count(), 2);
-  assert.equal(await page.locator('.trade-row button').count(), 0);
+  assert.deepEqual(await page.locator('.trade-row button').evaluateAll(buttons=>buttons.map(b=>b.getAttribute('aria-label'))),['TQQQ 个股详情']);
+  assert.equal(await page.locator('.trade-row [data-action^="ledger-"]').count(),0);
   await page.getByLabel('搜索交易记录').fill('tqqq');
   assert.equal(await page.locator('.trade-row').count(),1);
   await page.getByLabel('清空搜索').click();
@@ -126,6 +128,29 @@ export async function checkSchwab(page, base) {
     return [keys,localStorage.getItem('ethan-invest-trader.local.v1'),localStorage.getItem(k),risk?.reserveCash];
   }),[['unrelated'],null,null,40]);
   const settingsNav=page.getByRole('group',{name:'设置分区'});
+  const copyUrl=base+'/api/device-backup';
+  let sealed;
+  await page.route(copyUrl,async route=>{
+    const data=route.request().postDataJSON();
+    assert.equal(data.account,'a123');
+    if(data.action==='save')sealed=data.envelope;
+    assert.equal(JSON.stringify(data).includes('test-backup-2026'),false);
+    await route.fulfill({json:sealed?{revision:'1',at:new Date().toISOString(),envelope:data.action==='read'?sealed:undefined}:{}});
+  });
+  await settingsNav.getByRole('button',{name:'数据管理'}).click();
+  const backup=page.getByRole('region',{name:'换机备份'});
+  await backup.getByText('检查备份').click();
+  await backup.getByText('备份本机',{exact:true}).click();
+  await backup.getByLabel('备份密码',{exact:true}).fill('test-backup-2026');
+  await backup.getByLabel('再次输入备份密码').fill('test-backup-2026');
+  await backup.getByText('确认加密备份').click();
+  await backup.getByText('恢复到本机').click();
+  assert.ok(sealed.startsWith('v1.'));
+  await backup.getByLabel('备份密码',{exact:true}).fill('test-backup-2026');
+  await backup.getByText('解密预览').click();
+  await backup.getByText('确认合并').click();
+  await backup.getByText(/本机资料已恢复/).waitFor();
+  await page.unroute(copyUrl);
   await settingsNav.getByRole('button',{name:'风险管理'}).click();
   const risk=page.getByRole('region',{name:'风控中心'});
   await risk.getByText(/部分成交/).waitFor();
@@ -150,6 +175,11 @@ export async function checkSchwab(page, base) {
   await page.locator('[data-action="nav-decision"]').click();
   await page.locator('.broker-orders').click();
   await page.getByRole('region',{name:'嘉信账户'}).waitFor();
+  partialQuotes=true;
+  await page.reload();
+  await page.locator('.broker-quotes summary').getByText('SPY').waitFor();
+  assert.match(await page.locator('.broker-quotes').innerText(),/TQQQ\s*暂无报价/);
+  await page.locator('.bottom-nav [data-action="nav-settings"]').click();
   await page.unroute(stateUrl);
   await page.unroute(url, single);
   await page.unroute(url+'/stream');

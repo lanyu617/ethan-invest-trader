@@ -48,6 +48,12 @@ export async function checkPush(browser, base, login) {
     let reviewEnabled = false;
     await context.route('**/api/market', route => route.fulfill({ status: 503, json: {} }));
     await context.route('**/api/ai', route => route.fulfill({ status: 503, json: {} }));
+    await context.route('**/api/alert-history', route => route.fulfill({json:{
+      available:true,enabled:true,lastSlot:29700000,events:[
+        {id:'watch-123',source:'watch',title:'自选与账户 · 1 项提醒',body:'TSLA 较昨收达到 3%',
+          at:Date.parse('2026-12-08T15:40:00Z'),sent:1,failed:1,expired:0}
+      ]
+    }}));
     await context.route('**/api/market-alerts/ai', route => {
       const req = route.request();
       if (req.method() === 'POST') {
@@ -180,6 +186,38 @@ export async function checkPush(browser, base, login) {
     await reviewToggle.click();
     await review.getByRole('switch', { checked: false }).waitFor();
     assert.deepEqual(reviewWrites, [{ enabled: true }, { enabled: true }, { enabled: false }]);
+    const watch=page.getByRole('region',{name:'自选与账户提醒'});
+    for(const [symbol,group] of [['tsla','科技'],['qqq','指数']]) {
+      await watch.getByRole('button',{name:/添加自选/}).click();
+      await watch.getByLabel('证券代码',{exact:true}).fill(symbol);
+      await watch.getByLabel('自选分组',{exact:true}).fill(group);
+      await watch.locator('[name=move]').fill('3');
+      await watch.getByRole('button',{name:'保存自选'}).click();
+      await watch.getByRole('button',{name:'编辑 '+symbol.toUpperCase(),exact:true}).waitFor();
+    }
+    await watch.getByRole('button',{name:'上移 QQQ'}).click();
+    await watch.getByText('自选顺序已更新。').waitFor();
+    await watch.getByText(/账户净值与回撤 ·/).click();
+    await watch.locator('[name=drawdown]').fill('5');
+    await watch.getByRole('button',{name:'保存账户提醒'}).click();
+    await watch.getByText('账户提醒已更新。').waitFor();
+    const savedWatch=(await (await page.request.get(base+'/api/state')).json()).state.preferences.watch;
+    assert.deepEqual(savedWatch.items.map(i=>[i.symbol,i.group,i.move]),[['QQQ','指数',3],['TSLA','科技',3]]);
+    assert.equal(savedWatch.account.drawdown,5);
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await watch.getByRole('button',{name:'编辑 QQQ',exact:true}).click();
+    await watch.getByRole('button',{name:'移除自选'}).click();
+    await watch.getByRole('button',{name:'确认移除及取消提醒'}).click();
+    await watch.getByText('QQQ 已移出自选。').waitFor();
+    await page.getByRole('group',{name:'设置分区'}).getByRole('button',{name:'账户偏好'}).click();
+    await page.evaluate(()=>{
+      const worker=navigator.serviceWorker;
+      worker.dispatchEvent(new MessageEvent('message',{source:worker.controller,data:{type:'OPEN_ALERTS',eventId:'watch-123'}}));
+    });
+    const inbox=page.getByRole('region',{name:'提醒记录'});
+    await inbox.getByText('TSLA 较昨收达到 3%').waitFor();
+    await inbox.getByText('已受理 1 · 失败 1').waitFor();
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     assert.equal(saved, false);
     assert(requests.every(req => req.url === base + '/api/push'));
     const save = ['POST', { subscription: { endpoint, keys: { p256dh: 'test', auth: 'test' } } }];

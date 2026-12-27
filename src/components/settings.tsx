@@ -9,6 +9,7 @@ import { SchwabPanel } from './schwab-panel';
 import type { useSchwab } from '../hooks/use-schwab';
 import { DataHealth } from './data-health';
 import { SectionNav } from './section-nav';
+import { DeviceBackup } from './device-backup';
 
 const sections=[['account','账户偏好'],['risk','风险管理'],['alerts','消息通知'],['data','数据管理']] as const;
 
@@ -55,11 +56,11 @@ export function Settings({model,onAction,schwab,managed,homeEditor,section,selec
         <p className="section-note">调整计划使用的资金和仓位参数。同步后重新计算生效，已有委托不受影响。</p>
       </section>
     </div>
-    {visitedAlerts&&<div className="settings-grid" hidden={section!=='alerts'}>
+    {(visitedAlerts||section==='alerts')&&<div className="settings-grid" hidden={section!=='alerts'}>
       <div>
         <PushSettings/>
       </div>
-      <AlertSettings model={model}/>
+      <AlertSettings model={model} held={schwab.view?.snapshot?.accounts[0]?.positions.map(p=>p.symbol)} active={section==='alerts'}/>
     </div>}
     {section==='data'&&<div className="settings-grid">
       <DataHealth model={model} schwab={schwab}/>
@@ -72,6 +73,9 @@ export function Settings({model,onAction,schwab,managed,homeEditor,section,selec
         {row('数据与隐私','privacy')}
         {!managed && row('清空我的记录','reset')}
       </section>
+      {managed&&model.brokerOnly&&!model.state.preferences.mask&&schwab.view?.snapshot?.accounts.length===1&&
+        !schwab.view.snapshot.accounts[0].mismatch&&<DeviceBackup owner={model.user!.username}
+          key={schwab.view.snapshot.accounts[0].id} account={schwab.view.snapshot.accounts[0].id}/>}
     </div>}
   </>;
 }

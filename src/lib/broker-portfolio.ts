@@ -21,8 +21,8 @@ export function withQuote(history: Market | null, price: LivePrice | undefined, 
 }
 
 export function applyPrices(history: Market | null, prices: Prices, failed = false) {
-  const root = withQuote(history, prices.TQQQ);
-  if (!root) return null;
+  if(!history&&!Object.keys(prices).length)return null;
+  const root = withQuote(history, prices.TQQQ)??{price:0,at:'',marks:[],splits:[],source:'TQQQ 行情暂不可用'};
   const assets = { ...history?.assets };
   for (const [symbol, quote] of Object.entries(prices)) {
     if (symbol !== 'TQQQ') assets[symbol] = withQuote(assets[symbol] ?? null, quote)!;

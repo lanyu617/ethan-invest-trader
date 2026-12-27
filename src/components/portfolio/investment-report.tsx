@@ -6,6 +6,8 @@ import { investmentReport, reportKeys, windowNames, type ReportWindow } from '..
 import type { portfolioStats } from '../../lib/portfolio-stats';
 import { Figure, Gain } from './review-panels';
 import { signed } from './shared';
+import { ReportHighlights } from './report-highlights';
+import analytics from './portfolio-analytics.module.css';
 import css from './analysis.module.css';
 import review from './review.module.css';
 
@@ -70,16 +72,26 @@ function Contributions({report}:{report:Report}){
   </>;
 }
 
-export function InvestmentReport({entries,stats,today}:{entries:Entry[];stats:ReturnType<typeof portfolioStats>;today:string}){
+export function InvestmentReport({entries,stats,today,onReview}:{
+  entries:Entry[];stats:ReturnType<typeof portfolioStats>;today:string;onReview:(day:string)=>void;
+}){
   const [scope,setScope]=usePageState<ReportWindow>('report.scope','month');
   const [date,setDate]=usePageState('report.date','');
   const windows=useMemo(()=>reportKeys(stats.points,scope),[stats.points,scope]);
   const key=date&&windows.includes(date)?date:windows[0]??'';
   const data=useMemo(()=>investmentReport(entries,stats.sales,stats.points,key),[entries,stats,key]);
+  function openCapital(){
+    const panel=document.getElementById('capital-center');
+    panel?.focus({preventScroll:true});
+    panel?.scrollIntoView({block:'start'});
+  }
   return <section className="card" aria-label="投资报告">
     <div className={css.heading}>
       <h2>投资报告</h2>
-      {data && <button type="button" className="text-button" onClick={()=>download(data,scope)}>下载报告</button>}
+      <div className={analytics.links}>
+        <button type="button" className="text-button" onClick={openCapital}>资金管理</button>
+        {data && <button type="button" className="text-button" onClick={()=>download(data,scope)}>下载报告</button>}
+      </div>
     </div>
     <div className={css.heading}>
       <div className="range-picker" role="group" aria-label="报告区间">{periodList.map(s=>
@@ -108,6 +120,8 @@ export function InvestmentReport({entries,stats,today}:{entries:Entry[];stats:Re
         <summary>收益率与可用数据</summary>
         <p>净值回报按期初净值加累计入金计算，TWR 按每日回报连乘。XIRR 根据出入金日期年化，不足 30 天或现金流无法确定唯一结果时留空。基金和股票的费用已计入盈亏。</p>
       </details>
+      {(scope==='year'||scope==='month')&&<ReportHighlights period={key} entries={entries} points={stats.points}
+        report={data} onReview={onReview} onSelect={value=>{setScope(value.length===4?'year':'month');setDate(value);}}/>}
       <Contributions report={data}/>
     </>:<p className={css.note}>有有效的流水和估值记录后，将自动生成投资报告。</p>}
   </section>;

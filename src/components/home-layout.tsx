@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useState,useEffect} from 'react';
 import css from './workbench.module.css';
 
 const names={summary:'账户概况',holdings:'当前持仓',market:'实时行情',returns:'收益表现'};
@@ -18,6 +18,11 @@ function read(key:string):Layout{
 export function useHomeLayout(user:string){
   const key='ethan-home-v1:'+user;
   const [choice,choose]=useState(()=>read(key));
+  useEffect(()=>{
+    const restore=()=>choose(read(key));
+    window.addEventListener('device-restored',restore);
+    return ()=>window.removeEventListener('device-restored',restore);
+  },[key]);
   const [failed,fail]=useState(false);
   const save=(value:Layout)=>{
     choose(value);

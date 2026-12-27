@@ -40,6 +40,7 @@ export function SchwabPanel({ connection, masked }: { connection: ReturnType<typ
           account.mismatch?'已同步，差异待核对':'已同步，现金和持仓已对平'}</p>}
       {account.mismatch && <div role="alert">
         <strong>{account.mismatch}</strong>
+        {!masked&&account.history?.issues?.map((issue,i)=><p key={i}>{issue.day?'美东 '+issue.day+' · ':''}{issue.symbol?issue.symbol+' · ':''}{issue.reason}</p>)}
         {masked?<p>已隐藏对账差异。</p>:!!account.reconciliation?.length && <>
           <p>差额按嘉信减去流水计算。股数比较多仓，空仓另列。</p>
           {account.reconciliation.map((d,i)=>{

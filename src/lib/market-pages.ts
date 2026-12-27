@@ -107,6 +107,21 @@ export function mergeHistory(previous:SavedMarket|null,result:MarketLoad,repair?
   return {...(symbols.includes('TQQQ')?mergeSymbol(root,fresh)??fresh:root),assets};
 }
 
+// Describe actual gaps only. Do not assign an arbitrary date to a feed with no history.
+export function missingSession(q:Market|undefined,now:number){
+  if(!q?.marks.length)return '缺少日线';
+  for(let i=1;i<q.marks.length;i++){
+    const end=q.marks[i].at.slice(0,10);
+    let d=nextDay(q.marks[i-1].at.slice(0,10));
+    while(d<end&&!isTradingDay(d))d=nextDay(d);
+    if(d<end)return '缺少 '+d+' 收盘价';
+  }
+  const close=previousMarketClose(now);
+  if(q.source!=='嘉信历史收盘'&&now-close>60000&&Date.parse(q.marks.at(-1)!.at)<close)
+    return '缺少 '+new Date(close).toISOString().slice(0,10)+' 收盘价';
+  return '等待实时报价';
+}
+
 // Missing bars between two real closes are eligible for a retry. Do not
 // request sessions before a listing or after the last known historical bar.
 export function repairSymbols(market:Market,missing:string[],now:number) {

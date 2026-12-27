@@ -1,5 +1,6 @@
 import {validateEntries, book, validSymbol, type Entry, type Mark} from './portfolio';
 import { parseAlerts, type AlertRules } from './lib/alert-rules';
+import { parseWatch, type WatchSettings } from './lib/watch-alerts';
 /** Legacy snapshot compatibility and authenticated portfolio state. */
 export type Mode = 'demo' | 'manual';
 export type OrderStatus = 'none' | 'yes' | 'unknown';
@@ -38,7 +39,7 @@ export interface AppState {
   ledgerSplits?: {at:string;ratio:number;symbol?:string}[];
   schema: 1 | 2; mode: Mode; account: Account | null;
   strategy: Strategy; trades: TradeRecord[]; events: AuditEvent[];
-  preferences: { mask: boolean; quiet: boolean; alerts?: AlertRules };
+  preferences: { mask: boolean; quiet: boolean; alerts?: AlertRules; watch?: WatchSettings };
   reviewNote?: string;
 }
 export const DEFAULT_STRATEGY: Strategy = {
@@ -102,6 +103,7 @@ export function decodeState(text: string): AppState {
   }
   if(!x.preferences || typeof x.preferences.mask!=='boolean' || typeof x.preferences.quiet!=='boolean') throw new Error('备份偏好设置无效。');
   if (x.preferences.alerts !== undefined) x.preferences.alerts = parseAlerts(x.preferences.alerts);
+  if (x.preferences.watch !== undefined) x.preferences.watch = parseWatch(x.preferences.watch);
   if(x.reviewNote!==undefined&&(typeof x.reviewNote!=='string'||x.reviewNote.length>20000))throw new Error('复盘笔记最多 20,000 字。');
   if(x.ledgerSplits!==undefined&&(!Array.isArray(x.ledgerSplits)||x.ledgerSplits.length>1000||x.ledgerSplits.some(s=>!s||!validDate(s.at)||!finiteNumber(s.ratio,0.000001,1e6)||(s.symbol!==undefined&&!validSymbol(s.symbol)))))throw new Error('拆股事件格式无效。');
   if(x.valuationMarks!==undefined&&(!Array.isArray(x.valuationMarks)||x.valuationMarks.length>10000||x.valuationMarks.some(m=>!m||!validDate(m.at)||Date.parse(m.at)>Date.now()+60000||!finiteNumber(m.price,0.000001,1e9)||(m.symbol!==undefined&&!validSymbol(m.symbol)))))throw new Error('估值记录无效。');

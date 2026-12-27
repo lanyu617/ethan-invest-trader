@@ -20,6 +20,7 @@ import { scheduledPaper } from './paper-minute';
 import { recordDerivatives } from './derivative-performance';
 import type { Decision, PaperTick } from '../ai/paper-engine';
 import { sendMarketPush } from './web-push';
+import { alertEvent,recordAlert } from './alert-history';
 import type { PushSubscription } from 'web-push';
 
 type Slot=NonNullable<ReturnType<typeof alertSlot>>;
@@ -119,6 +120,7 @@ interface Watch {
   streamCheck?:()=>Promise<object>;
   paperReady?:()=>Promise<boolean>;
   fallbackRules?:()=>Promise<ReturnType<typeof parseAlerts>>;
+  record?:(event:ReturnType<typeof alertEvent>)=>Promise<void>;
   seal:(report:AnalysisReport)=>string;
   send:(device:PushSubscription,msg:Message)=>Promise<'sent'|'failed'|'expired'>;
   remove:(endpoint:string)=>Promise<unknown>;
@@ -222,13 +224,16 @@ export async function runWatch(deps:Watch) {
   // turn a threshold-only subscription back into eight daily notifications.
   const rules=reading?.alerts ?? (!reading && deps.fallbackRules ? await deps.fallbackRules().catch(()=>null) : parseAlerts(undefined));
   const first=Date.parse(slot.at)===Date.parse(marketTime(slot.day,9,30+ALERT_MINUTES[0]));
-  const targets=rules && shouldNotify(rules,hit,first,slot.close)?devices:[];
+  const notify=rules && shouldNotify(rules,hit,first,slot.close);
+  const targets=notify?devices:[];
   const outcomes=await Promise.all(targets.map(async device=>{
-    const outcome=await send(device,message).catch(()=>'failed');
+    const outcome=await send(device,message).catch(()=>'failed' as const);
     if(outcome==='expired') await remove(device.endpoint).catch(()=>{});
     return outcome;
   }));
   const count=(type:string)=>outcomes.filter(x=>x===type).length;
+  if(notify)await deps.record?.(alertEvent('scheduled',{...message,
+    title:reading?.masked&&hit?message.title+' · '+hit:message.title},observed,outcomes)).catch(()=>{});
   const [paper,derivatives,short]=await Promise.all([tracking,experiment,shortTask]);
   await work('done',{preview:!!reading,quote:price!==null,...(outcome?{review:outcome}:{}),...(paper?{paper}:{}),
     ...(short?{short}:{}),...(derivatives?{derivatives}:{}),
@@ -240,6 +245,7 @@ export async function marketWatch(token:string) {
   const owner=config().accountKey;
   return runWatch({
     now:Date.now,work:marketWork(owner,token),scan:scanMarket,send:sendMarketPush,
+    record:event=>recordAlert(owner,event),
     fallbackRules:async()=>parseAlerts((await store('state_get'))?.state?.preferences?.alerts),
     seal:report=>sealReview(owner,report),
     ...scheduledPaper(owner),

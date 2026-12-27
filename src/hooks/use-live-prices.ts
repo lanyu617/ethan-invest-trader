@@ -3,8 +3,8 @@ import { api } from '../lib/client-api';
 import { tradingSession } from '../ai/market-session';
 import type { Prices } from '../lib/broker-portfolio';
 
-export function useLivePrices(enabled: boolean, snapshotAt?: number) {
-  const [feed, setFeed] = useState<{prices: Prices; failed: boolean}>({ prices: {}, failed: false });
+export function useLivePrices(enabled: boolean, snapshotAt?: number, watch='', owner='') {
+  const [feed, setFeed] = useState<{prices: Prices; failed: boolean;owner:string}>({ prices: {}, failed: false,owner });
   useEffect(() => {
     if (!enabled) return;
     let done = false, pending = false;
@@ -14,10 +14,10 @@ export function useLivePrices(enabled: boolean, snapshotAt?: number) {
       pending = true;
       clearTimeout(timer);
       try {
-        const prices = await api<Prices>('schwab', 'POST', { mode: 'quotes' });
-        if (!done) setFeed({ prices, failed: !prices.TQQQ });
+        const prices = await api<Prices>('schwab', 'POST', { mode: 'quotes',watch:watch?watch.split(','):[] });
+        if (!done) setFeed({ prices, failed: !Object.keys(prices).length,owner });
       } catch {
-        if (!done) setFeed({ prices: {}, failed: true });
+        if (!done) setFeed({ prices: {}, failed: true,owner });
       } finally {
         pending = false;
         const now = Date.now(), start = Date.parse(tradingSession(now).start);
@@ -33,6 +33,6 @@ export function useLivePrices(enabled: boolean, snapshotAt?: number) {
       document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('online', refresh);
     };
-  }, [enabled, snapshotAt]);
-  return enabled ? feed : { prices: {}, failed: false };
+  }, [enabled, snapshotAt,watch,owner]);
+  return enabled && feed.owner===owner ? feed : { prices: {}, failed: false };
 }

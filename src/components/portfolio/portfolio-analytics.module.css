@@ -1,0 +1,62 @@
+.anchor {scroll-margin-top:var(--section-offset)}
+.links {display:flex;gap:14px;flex-wrap:wrap}
+.list,.line,.spots {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:12px;
+  margin:14px 0;
+}
+.list {font-size:13px}
+.list dt,.line small,.spots small {display:block;color:var(--muted);font-size:12px}
+.list dd,.line strong,.spots strong {display:block;margin:2px 0 0;font-weight:600}
+.line strong {font-size:16px}
+.track {display:block;overflow:hidden;border-radius:12px;background:#dde6f5;height:5px;grid-column:1/-1}
+.track i {display:block;background:var(--accent);height:100%;border-radius:inherit}
+.picker {width:100%}
+.picker button {flex:1;padding:4px 2px}
+.table {
+  margin:10px 0 4px;
+  width:100%;
+  font-size:13px;
+  border-collapse:collapse;
+  text-align:right;
+  table-layout:fixed;
+}
+.table td,.table th {padding:9px 2px;border-bottom:1px solid var(--line)}
+.table th {font-weight:500}
+.table th:first-child {text-align:left;width:31%}
+.table th:nth-child(2) {width:14%}
+.table th:nth-child(3) {width:21%}
+.table thead th {color:var(--muted);font-size:12px;font-weight:400}
+.months {margin:0}
+.months thead th {position:sticky;top:0;background:var(--card)}
+.months th:first-child {width:24%}
+.months th:nth-child(2) {width:18%}
+.months th:nth-child(3) {width:28%}
+.months .track {height:3px;margin-top:3px}
+.highlights {padding:14px 0;border-block:1px solid var(--line);margin:14px 0}
+.annual,.daily {
+  display:grid;
+  text-align:center;
+  margin-top:10px;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:6px;
+}
+.daily {grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.annual button,.daily button {
+  border-radius:8px;
+  font-size:12px;
+  min-height:36px;
+  padding:5px 1px;
+  background:var(--surface);
+}
+.annual button:enabled:hover,.daily button:enabled:hover {box-shadow:inset 0 0 0 1px var(--accent)}
+.annual b {display:block;margin-top:1px;font-weight:600;line-height:1.3}
+.daily small {font-size:11px}
+.daily button span {margin-left:1px;font-size:10px;vertical-align:top;font-weight:600}
+@media (max-width:380px) {
+  .annual button,.table,.table thead th,.spots small {font-size:11px}
+  .table td,.table th {padding-inline:1px}
+  .daily {gap:3px}
+  .daily button {min-height:32px}
+}
