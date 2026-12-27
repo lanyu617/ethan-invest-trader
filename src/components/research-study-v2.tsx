@@ -24,7 +24,7 @@ const issues={
 };
 
 // There is no daily-bar, v1 or other window fallback. Only one slot is read.
-export async function readStudyV2(capital:Capital,days:WindowDays,signal:AbortSignal):Promise<ReadResult>{
+export async function readStudyV2(capital:Capital,days:WindowDays,signal:AbortSignal,onDenied?:()=>void):Promise<ReadResult>{
   signal.throwIfAborted();
   if(!V2_AMOUNTS.includes(capital)||!V2_WINDOWS.includes(days))return {status:'invalid'};
   let failure:'unavailable'|'invalid'='unavailable';
@@ -35,7 +35,10 @@ export async function readStudyV2(capital:Capital,days:WindowDays,signal:AbortSi
     });
     signal.throwIfAborted();
     if(response.status===401 || response.status===403 || response.type==='opaqueredirect' ||
-      response.redirected || (response.status>=300 && response.status<400))return {status:'denied'};
+      response.redirected || (response.status>=300 && response.status<400)){
+      onDenied?.();
+      return {status:'denied'};
+    }
     if(response.status!==200)return {status:'unavailable'};
     failure='invalid';
     const limit=V2_MAX_BYTES+128;
@@ -116,7 +119,8 @@ function StudyTable({base,study,stale}:{base:ResearchSnapshot;study:ResearchSnap
   </>;
 }
 
-function OpenStudy({base}:{base:ResearchSnapshot}){
+type StudyProps={base:ResearchSnapshot;onDenied?:()=>void};
+function OpenStudy({base,onDenied}:StudyProps){
   const [capital,setCapital]=useState<Capital>(10000);
   const [days,setDays]=useState<WindowDays>(base.window);
   const [attempt,retry]=useState(0);
@@ -130,14 +134,14 @@ function OpenStudy({base}:{base:ResearchSnapshot}){
     queueMicrotask(async()=>{
       if(signal.aborted)return;
       try{
-        const result=await readStudyV2(request.capital,request.days,signal);
+        const result=await readStudyV2(request.capital,request.days,signal,onDenied);
         if(!signal.aborted)setReply({request,result});
       }catch{
         if(!signal.aborted)setReply({request,result:{status:'unavailable'}});
       }
     });
     return ()=>controller.abort();
-  },[request]);
+  },[request,onDenied]);
   return <div className={css.body}>
     <p className={css.note}>原表固定 $10,000、六种策略。v2 增加绝对动量和均线偏离回归。整股交易会留下现金，小本金的收益率可能不同。</p>
     <div className={css.controls}>
@@ -160,7 +164,7 @@ function OpenStudy({base}:{base:ResearchSnapshot}){
   </div>;
 }
 
-export function ResearchStudyV2({base}:{base:ResearchSnapshot}){
+export function ResearchStudyV2({base,onDenied}:StudyProps){
   const [open,setOpen]=useState(false);
   const id=useId();
   return <section className={css.panel} aria-label="Lab 日线研究">
@@ -169,6 +173,6 @@ export function ResearchStudyV2({base}:{base:ResearchSnapshot}){
       <strong>日线研究对照 · v2</strong><span>8 种策略</span>
       <Icon name="chevron" size={16}/>
     </button>
-    <div id={id} hidden={!open}>{open&&<OpenStudy base={base}/>}</div>
+    <div id={id} hidden={!open}>{open&&<OpenStudy base={base} onDenied={onDenied}/>}</div>
   </section>;
 }

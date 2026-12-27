@@ -519,7 +519,7 @@ function StrategyLab({history,forward,setForward}:{
   // The identity also changes on A → B → A, so a late result cannot reappear.
   const request=useMemo(()=>({forward,length,manual,attempt}),[forward,length,manual,attempt]);
   const [windows]=useState(viewedWindows);
-  const [response,setResponse]=useState<{request:typeof request;value:HistoryResult|string;mixed:number[]}>();
+  const [response,setResponse]=useState<{request:typeof request;value:HistoryResult|string;mixed:number[];onDenied?:()=>void}>();
   const current=response?.request===request?response.value:undefined;
   const result=typeof current==='string'?undefined:current;
   const research=result?.kind==='research'?result:null;
@@ -527,11 +527,21 @@ function StrategyLab({history,forward,setForward}:{
     if(request.forward){windows.clear();return;}
     const controller=new AbortController();
     const {signal}=controller;
+    let generation=0;
     const update=(value:HistoryResult|string)=>{
       if(signal.aborted) return;
+      const active=++generation;
       if(typeof value!=='string' && value.kind==='unauthorized') windows.clear();
       const mixed=typeof value!=='string' && value.kind==='research'?windows.record(value.snapshot):[];
-      setResponse({request,value,mixed});
+      // Both versions share the same session. Stop the parent reader before
+      // clearing both tables, including any pending visibility refresh.
+      const onDenied=()=>{
+        if(signal.aborted || active!==generation) return;
+        controller.abort();
+        windows.clear();
+        setResponse({request,value:{kind:'unauthorized'},mixed:[]});
+      };
+      setResponse({request,value,mixed,onDenied});
     };
     watchHistory(request.length,request.manual,signal,reason=>update(sourceReasons[reason]),update);
     return ()=>controller.abort();
@@ -609,7 +619,7 @@ function StrategyLab({history,forward,setForward}:{
       <p>跟踪从上线后首个有效交易时点开始。历史回测独立展示，不计入跟踪结果。</p>
       {!snapshot && <button className="text-button" onClick={()=>{setManual(false);setForward(false);}}>先看历史回测</button>}
     </section>}
-    {!forward && result?.kind==='research' && <ResearchStudyV2 base={result.snapshot}/>}
+    {!forward && result?.kind==='research' && <ResearchStudyV2 base={result.snapshot} onDenied={response?.onDenied}/>}
     {!forward && (result?.kind==='research' || result?.kind==='daily') &&
       <HistoryComparison data={result} left={preferred} right={rival}
         onPair={(a,b)=>{select(a);compare(b);}} sort={historySort} onSort={sortHistory}

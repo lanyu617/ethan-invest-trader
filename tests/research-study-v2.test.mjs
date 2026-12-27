@@ -93,3 +93,31 @@ test('an aborted previous window cannot publish and source alignment ignores cap
     assert.equal(studySync(first,{...second,...patch}),'数据批次与原表不同');
   assert.equal(studySync(first,{...second,asOfTradingDay:'2026-12-10'}),'截止日与原表不同');
 });
+
+test('only an active authorization failure clears the parent history, including manual redirects',async t=>{
+  const replies=[];
+  t.mock.method(globalThis,'fetch',async()=>replies.shift());
+  const onDenied=t.mock.fn();
+  const request=controller=>readStudyV2(10000,21,controller.signal,onDenied);
+  for(const status of [401,403,302]){
+    const prior=onDenied.mock.callCount();
+    replies.push(new Response(null,{status}));
+    assert.deepEqual(await request(new AbortController()),{status:'denied'});
+    assert.equal(onDenied.mock.callCount(),prior+1);
+  }
+  for(const status of [401,403]){
+    const delayed=Promise.withResolvers();
+    replies.push(delayed.promise);
+    const previous=new AbortController();
+    const pending=request(previous);
+    previous.abort();
+    delayed.resolve(new Response(null,{status}));
+    await assert.rejects(pending,{name:'AbortError'});
+  }
+  replies.push(new Response(null,{status:503}),Response.json({status:'empty',snapshot:null}),
+    Response.json({status:'ready',snapshot:fixture()}));
+  for(const status of ['unavailable','empty','ready']){
+    assert.equal((await request(new AbortController())).status,status);
+  }
+  assert.equal(onDenied.mock.callCount(),3);
+});
