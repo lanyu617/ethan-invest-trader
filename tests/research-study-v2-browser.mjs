@@ -28,12 +28,12 @@ const original=researchFixture(126);
 const sessions=researchFixture(252).series[0].values.map(p=>p[0]);
 const origin='http://offline.invalid';
 
-function synthetic(initialCash,window){
+function synthetic(initialCash,window,symbol='TQQQ'){
   const days=sessions.slice(-window);
   const {revision,inputHash,computedAtUtc,asOfTradingDay}=original;
   // High, trough, recovery, then a loss. The third strategy never enters.
   const paths=V2_STRATEGIES.map((_,i)=>days.map((day,j)=>{
-    const factor=i===2 ? 1 : j===2 ? 1.1 : j===5 ? .7 : j===10 ? 1.12 : j===window-1 ? .95+i*.005 : .99;
+    const factor=i===2 ? 1 : j===2 ? 1.1 : j===5 ? .7 : j===10 ? 1.12 : j===window-1 ? (symbol==='TSLA'?1.03:.95)+i*.005 : .99;
     return [day,Math.round(initialCash*factor*100)/100];
   }));
   const series=V2_STRATEGIES.map((id,i)=>{
@@ -55,7 +55,7 @@ function synthetic(initialCash,window){
       volatilityPct:sd*Math.sqrt(252)*100,sharpe:sd?mean/sd*Math.sqrt(252):null,stabilityPct:positive/(window/21)*100,
       exposurePct:i===2?0:75,trades:i===2?0:1,costs:i===2?0:.75,values,periods:studyPeriodsV2(values,paths[0],initialCash)};
   });
-  return parseResearchSnapshotV2({...V2_POLICY,symbol:'TQQQ',initialCash,window,startDay:days[0],
+  return parseResearchSnapshotV2({...V2_POLICY,symbol,initialCash,window,startDay:days[0],
     revision,inputHash,computedAtUtc,asOfTradingDay,series});
 }
 
@@ -88,14 +88,14 @@ try{
           if(parentPending){const p=parentPending;parentPending=null;p.started.resolve();await p.release.promise;}
           return denyParent?json({},401):json({status:'ready',snapshot:original});
         }
-        if(url.pathname==='/api/research/v2/latest'&&/^\?symbol=TQQQ&capital=(500|2000|10000)&window=(21|63|126|252)$/.test(url.search)){
+        if(url.pathname==='/api/research/v2/latest'&&/^\?symbol=(TQQQ|TSLA)&capital=(500|2000|10000)&window=(21|63|126|252)$/.test(url.search)){
           const amount=Number(url.searchParams.get('capital')),days=Number(url.searchParams.get('window'));
-          const target=state;
-          reads.push(amount+'-'+days);
+          const target=state,symbol=url.searchParams.get('symbol');
+          reads.push(symbol+'-'+amount+'-'+days);
           if(pending){const p=pending;pending=null;p.started.resolve();await p.release.promise;}
           if(typeof target==='number')return json({},target);
           if(target==='empty')return json({status:'empty',snapshot:null});
-          const snapshot=synthetic(amount,days);
+          const snapshot=synthetic(amount,days,symbol);
           if(target==='invalid')return json({status:'ready',snapshot:{...snapshot,symbol:'QQQ'}});
           return json({status:target,snapshot});
         }
@@ -110,15 +110,28 @@ try{
       const refresh=panel.getByRole('button',{name:'刷新日线研究'});
       const table=panel.getByRole('table',{name:'八种日线策略表现'});
       const parent=page.getByRole('region',{name:'双策略对比'});
+      const symbol=panel.getByLabel('研究标的');
       const capital=panel.getByLabel('研究本金'),window=panel.getByLabel('研究窗口');
       const picker=panel.getByRole('combobox',{name:'日线对照策略'});
       const chart=panel.getByRole('slider');
       const resume=()=>page.evaluate(()=>{window.dispatchEvent(new Event('pagehide'));window.dispatchEvent(new Event('pageshow'));});
       const slots=new Set();
-      async function verify(amount,n){
+      async function verify(amount,n,ticker='TQQQ'){
         await table.waitFor();
-        const study=synthetic(amount,n);
-        assert.equal(reads.at(-1),amount+'-'+n);
+        const study=synthetic(amount,n,ticker);
+        const slot=ticker+'-'+amount+'-'+n;
+        assert.equal(reads.at(-1),slot);
+        assert.equal(await symbol.inputValue(),ticker);
+        const text=await panel.innerText();
+        assert.ok(text.includes(ticker+' · 拆股调整'));
+        assert.ok(text.includes('与 '+ticker+' 长持对照'));
+        if(ticker==='TSLA'){
+          assert.match(text,/TSLA 独立快照/);
+          assert.doesNotMatch(text,/与原表同批|数据批次与原表不同|截止日与原表不同/);
+        }else{
+          assert.match(text,/与原表同批/);
+          assert.doesNotMatch(text,/TSLA 独立快照/);
+        }
         assert.equal(await capital.inputValue(),String(amount));
         assert.equal(await window.inputValue(),String(n));
         assert.ok((await panel.innerText()).includes(study.startDay+' 至 '+study.asOfTradingDay));
@@ -129,7 +142,8 @@ try{
         assert.equal(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
         assert.ok(await table.locator('td,th').evaluateAll(cells=>cells.every(cell=>cell.scrollWidth<=cell.clientWidth+1)));
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
-        slots.add(amount+'-'+n);
+        assert.ok((await chart.getAttribute('aria-valuetext')).startsWith(ticker+'，'));
+        slots.add(slot);
       }
       await toggle.waitFor();
       assert.deepEqual(reads,['v1']);
@@ -171,6 +185,45 @@ try{
           assert.equal(await picker.inputValue(),'trend');
         }
       }
+      // Preserve the current amount, period and strategy when changing only the ticker.
+      const beforeSwitch=reads.length;
+      await symbol.selectOption('TSLA');
+      await verify(2000,63,'TSLA');
+      assert.equal(reads.length,beforeSwitch+1);
+      assert.equal(await picker.inputValue(),'trend');
+      for(const [amount,days] of [[2000,[21,126,252]],[500,[252,63,126,21]],[10000,[21,63,252,126]]]){
+        for(const n of days){
+          const count=reads.length;
+          if(await capital.inputValue()!==String(amount))await capital.selectOption(String(amount));
+          else await window.selectOption(String(n));
+          await verify(amount,n,'TSLA');
+          assert.equal(reads.length,count+1);
+        }
+      }
+      await capital.selectOption('2000');
+      await verify(2000,126,'TSLA');
+      await panel.getByRole('button',{name:'沿用原表本金和窗口'}).click();
+      await verify(10000,126,'TSLA');
+      state='stale';
+      await refresh.click();
+      await panel.getByText('已过期',{exact:false}).waitFor();
+      await verify(10000,126,'TSLA');
+      state='ready';
+      await symbol.selectOption('TQQQ');
+      await verify(10000,126);
+      await window.selectOption('63');
+      await verify(10000,63);
+      state='empty';
+      const beforeEmpty=reads.length;
+      await symbol.selectOption('TSLA');
+      await panel.getByText('还没有发布',{exact:false}).waitFor();
+      assert.match(await panel.innerText(),/TSLA · \$10,000 · 近 63 日/);
+      assert.equal(reads.length,beforeEmpty+1);
+      assert.equal(await panel.locator('table,polyline').count(),0);
+      assert.ok(await parent.isVisible());
+      state='ready';
+      await symbol.selectOption('TQQQ');
+      await verify(10000,63);
       const count=reads.length;
       await panel.getByRole('button',{name:'沿用原表本金和窗口'}).click();
       await verify(10000,126);
@@ -184,6 +237,20 @@ try{
       state='ready';
       await refresh.click();
       await verify(10000,126);
+      for(const late of ['ready',401,403]){
+        const old={started:Promise.withResolvers(),release:Promise.withResolvers()};
+        state=late;pending=old;
+        await symbol.selectOption('TSLA');
+        await waitForRead(old);
+        assert.equal(await panel.locator('table,polyline').count(),0);
+        assert.doesNotMatch(await panel.innerText(),/与原表同批/);
+        state='ready';
+        await symbol.selectOption('TQQQ');
+        await verify(10000,126);
+        old.release.resolve();
+        await page.waitForTimeout(75);
+        await verify(10000,126);
+      }
       for(const denied of [401,403]){
         // A late denial for the abandoned window may not clear the active window.
         const old={started:Promise.withResolvers(),release:Promise.withResolvers()};
@@ -221,13 +288,32 @@ try{
         await toggle.click();
         await verify(10000,126);
       }
+      for(const denied of [401,403]){
+        // A denial on the current TSLA selection also invalidates all TQQQ results.
+        state=denied;
+        await symbol.selectOption('TSLA');
+        await page.getByText('无法验证登录身份',{exact:false}).waitFor();
+        await panel.waitFor({state:'detached'});
+        await parent.waitFor({state:'detached'});
+        assert.ok(!(await page.locator('body').innerText()).includes(original.asOfTradingDay));
+        const deniedCount=reads.length;
+        await resume();
+        await page.waitForTimeout(75);
+        assert.equal(reads.length,deniedCount);
+        state='ready';
+        await page.getByRole('button',{name:'重试',exact:true}).click();
+        await toggle.waitFor();
+        assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+        await toggle.click();
+        await verify(10000,126);
+      }
       denyParent=true;
       await resume();
       await panel.waitFor({state:'detached'});
       await parent.waitFor({state:'detached'});
       assert.deepEqual(errors,[]);
-      assert.equal(slots.size,12);
-      console.log('PASS',width,'px,',slots.size,'slots, local chart and period controls, both denial races, retry and no overflow');
+      assert.equal(slots.size,24);
+      console.log('PASS',width,'px,',slots.size,'slots, two symbols, local chart and period controls, denial and switch races, retry and no overflow');
     }finally{await context.close();}
   }
 }finally{await browser.close();}

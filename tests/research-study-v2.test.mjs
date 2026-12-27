@@ -52,6 +52,50 @@ test('each read requests only one authenticated v2 slot and preserves the eight 
   assert.equal(fetch.mock.callCount(),12);
 });
 
+test('TSLA keeps the selected capital and window without sharing the TQQQ batch or falling back',async t=>{
+  const pending=[];
+  const fetch=t.mock.method(globalThis,'fetch',async()=>Response.json(pending.shift()));
+  const request=(symbol,amount=10000,days=21)=>
+    readStudyV2(amount,days,new AbortController().signal,undefined,symbol);
+  for(const amount of [500,2000,10000])for(const days of [21,63,126,252]){
+    const body={status:days===21?'stale':'ready',snapshot:{...fixture(amount,days),symbol:'TSLA'}};
+    pending.push(body);
+    assert.deepEqual(await request('TSLA',amount,days),body);
+    assert.equal(fetch.mock.calls.at(-1).arguments[0],'/api/research/v2/latest?symbol=TSLA&capital='+amount+'&window='+days);
+    // Even identical dates, revisions and input digests cannot establish cross-symbol alignment.
+    assert.equal(studySync(researchFixture(days),body.snapshot),'TSLA 独立快照');
+  }
+  pending.push({status:'empty',snapshot:null},{status:'ready',snapshot:fixture()},
+    {status:'ready',snapshot:{...fixture(),symbol:'TSLA'}});
+  assert.deepEqual(await request('TSLA'),{status:'empty'});
+  assert.deepEqual(await request('TSLA'),{status:'invalid'});
+  assert.deepEqual(await request('TQQQ'),{status:'invalid'});
+  for(const bad of ['QQQ','tsla','TSLA&capital=500','',null])assert.deepEqual(await request(bad),{status:'invalid'});
+  assert.equal(fetch.mock.callCount(),15);
+});
+
+test('late TSLA results including denials cannot replace a new TQQQ read',async t=>{
+  const replies=[];
+  t.mock.method(globalThis,'fetch',async()=>replies.shift());
+  const onDenied=t.mock.fn();
+  for(const status of [200,401,403]){
+    const deferred=Promise.withResolvers();
+    replies.push(deferred.promise,Response.json({status:'ready',snapshot:fixture()}));
+    const stale=new AbortController();
+    const previous=readStudyV2(10000,21,stale.signal,onDenied,'TSLA');
+    stale.abort();
+    assert.equal((await readStudyV2(10000,21,new AbortController().signal,onDenied,'TQQQ')).status,'ready');
+    deferred.resolve(status===200?Response.json({status:'ready',snapshot:{...fixture(),symbol:'TSLA'}}):new Response(null,{status}));
+    await assert.rejects(previous,{name:'AbortError'});
+  }
+  assert.equal(onDenied.mock.callCount(),0);
+  for(const status of [401,403]){
+    replies.push(new Response(null,{status}));
+    assert.deepEqual(await readStudyV2(10000,21,new AbortController().signal,onDenied,'TSLA'),{status:'denied'});
+  }
+  assert.equal(onDenied.mock.callCount(),2);
+});
+
 test('denial, empty results, invalid data and lost requests never expose a previous chart or a fallback',async t=>{
   const snapshot=fixture(),ready={status:'ready',snapshot};
   const replies=[];

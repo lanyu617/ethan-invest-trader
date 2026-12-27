@@ -10,6 +10,9 @@ import {studyDifference,studyPath,studyPlot,type StudyChoice,type StudyMode} fro
 import {Icon} from './ui';
 import css from './research-study-v2.module.css';
 
+// Keep the UI list separate from the wider protocol allowlist.
+const studySymbols=['TQQQ','TSLA'] as const satisfies readonly ResearchSnapshotV2['symbol'][];
+type StudySymbol=typeof studySymbols[number];
 type Capital=ResearchSnapshotV2['initialCash'];
 type WindowDays=ResearchSnapshotV2['window'];
 type ReadResult={status:'ready'|'stale';snapshot:ResearchSnapshotV2} |
@@ -25,12 +28,13 @@ const issues={
 };
 
 // There is no daily-bar, v1 or other window fallback. Only one slot is read.
-export async function readStudyV2(capital:Capital,days:WindowDays,signal:AbortSignal,onDenied?:()=>void):Promise<ReadResult>{
+export async function readStudyV2(capital:Capital,days:WindowDays,signal:AbortSignal,
+  onDenied?:()=>void,symbol:StudySymbol='TQQQ'):Promise<ReadResult>{
   signal.throwIfAborted();
-  if(!V2_AMOUNTS.includes(capital)||!V2_WINDOWS.includes(days))return {status:'invalid'};
+  if(!studySymbols.includes(symbol)||!V2_AMOUNTS.includes(capital)||!V2_WINDOWS.includes(days))return {status:'invalid'};
   let failure:'unavailable'|'invalid'='unavailable';
   try{
-    const response=await fetch('/api/research/v2/latest?symbol=TQQQ&capital='+capital+'&window='+days,{
+    const response=await fetch('/api/research/v2/latest?symbol='+symbol+'&capital='+capital+'&window='+days,{
       method:'GET',mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'manual',
       signal:AbortSignal.any([signal,AbortSignal.timeout(15000)]),
     });
@@ -64,7 +68,7 @@ export async function readStudyV2(capital:Capital,days:WindowDays,signal:AbortSi
     if(body.status==='empty' && body.snapshot===null)return {status:'empty'};
     if(body.status!=='ready' && body.status!=='stale')return {status:'invalid'};
     const snapshot=parseResearchSnapshotV2(body.snapshot);
-    if(snapshot.symbol!=='TQQQ' || snapshot.initialCash!==capital || snapshot.window!==days)return {status:'invalid'};
+    if(snapshot.symbol!==symbol || snapshot.initialCash!==capital || snapshot.window!==days)return {status:'invalid'};
     return {status:body.status,snapshot};
   }catch{
     signal.throwIfAborted();
@@ -73,6 +77,7 @@ export async function readStudyV2(capital:Capital,days:WindowDays,signal:AbortSi
 }
 
 export function studySync(base:ResearchSnapshot,study:ResearchSnapshotV2){
+  if(study.symbol!=='TQQQ')return study.symbol+' 独立快照';
   if(base.asOfTradingDay!==study.asOfTradingDay)return '截止日与原表不同';
   if(base.inputHash!==study.inputHash || base.revision!==study.revision)return '数据批次与原表不同';
   return '与原表同批';
@@ -92,7 +97,7 @@ function StudyGraph({study,line,benchmark}:{study:ResearchSnapshotV2;line:Resear
   const today=points[day],other=baseline.points[day];
   const selected=names[line.id];
   const label=mode==='returns'?'累计收益':'回撤';
-  const readout=today.day+'，'+selected+' '+pct(today[mode])+'，长持 '+pct(other[mode]);
+  const readout=study.symbol+'，'+today.day+'，'+selected+' '+pct(today[mode])+'，长持 '+pct(other[mode]);
   function pointAt(e:PointerEvent<HTMLDivElement>){
     const bounds=e.currentTarget.getBoundingClientRect();
     if(bounds.width)inspect(Math.max(0,Math.min(study.window,Math.round(study.window*(e.clientX-bounds.left)/bounds.width))));
@@ -157,7 +162,7 @@ function StudyFocus({study,choice,choose}:FocusProps){
           {study.series.slice(1).map(s=><option key={s.id} value={s.id}>{names[s.id]}</option>)}
         </select>
       </label>
-      <span>同本金、同区间，与长持对照</span>
+      <span>同本金、同区间，与 {study.symbol} 长持对照</span>
     </div>
     {comparison?<div className={css.analysis}>
       <StudyGraph key={choice} study={study} line={line} benchmark={benchmark}/>
@@ -192,17 +197,19 @@ function StudyFocus({study,choice,choose}:FocusProps){
 function StudyTable({base,study,stale,choice,choose}:FocusProps&{base:ResearchSnapshot;stale:boolean}){
   const focus=useRef<HTMLDivElement>(null);
   const sync=studySync(base,study);
+  const sameSymbol=study.symbol==='TQQQ';
   const balances=study.series.flatMap(line=>line.values.map(p=>p[1]));
   const high=Math.max(study.initialCash,...balances),low=Math.min(study.initialCash,...balances);
   const y=(v:number)=>high===low?10:1+18*(high-v)/(high-low);
   return <>
     <div className={css.asOf} role="status">
       <strong>{study.startDay} 至 {study.asOfTradingDay} · 美东收盘</strong>
-      <span className={stale||sync!=='与原表同批'?css.warning:css.synced}>
+      <span className={stale?css.warning:!sameSymbol?css.independent:sync==='与原表同批'?css.synced:css.warning}>
         {stale?'已过期 · ':''}{sync}
       </span>
       <small>北京时间 {beijingTime(study.computedAtUtc)} 生成 · 模型 v{study.modelVersion} · 修订 {study.revision}</small>
-      {sync!=='与原表同批'&&<small>本图只比较当前 v2 快照内的策略，不与原表计算收益差。</small>}
+      {!sameSymbol?<small>原表仍为 TQQQ。这里的收益差只在 {study.symbol} 内计算。</small>:
+        sync!=='与原表同批'&&<small>本图只比较当前 v2 快照内的策略，不与原表计算收益差。</small>}
     </div>
     <div ref={focus} tabIndex={-1} aria-label="策略与长持对照" role="region">
       <StudyFocus study={study} choice={choice} choose={choose}/>
@@ -242,12 +249,13 @@ function StudyTable({base,study,stale,choice,choose}:FocusProps&{base:ResearchSn
 
 type StudyProps={base:ResearchSnapshot;onDenied?:()=>void};
 function OpenStudy({base,onDenied}:StudyProps){
+  const [symbol,setSymbol]=useState<StudySymbol>('TQQQ');
   const [capital,setCapital]=useState<Capital>(10000);
   const [days,setDays]=useState<WindowDays>(base.window);
   const [attempt,retry]=useState(0);
   const [choice,choose]=useState<StudyChoice>('momentum');
   // A new v1 read on return to the page also rechecks the expanded v2 slot.
-  const request=useMemo(()=>({base,capital,days,attempt}),[base,capital,days,attempt]);
+  const request=useMemo(()=>({base,symbol,capital,days,attempt}),[base,symbol,capital,days,attempt]);
   const [reply,setReply]=useState<{request:typeof request;result:ReadResult}>();
   const current=reply?.request===request?reply.result:null;
   useEffect(()=>{
@@ -256,7 +264,7 @@ function OpenStudy({base,onDenied}:StudyProps){
     queueMicrotask(async()=>{
       if(signal.aborted)return;
       try{
-        const result=await readStudyV2(request.capital,request.days,signal,onDenied);
+        const result=await readStudyV2(request.capital,request.days,signal,onDenied,request.symbol);
         if(!signal.aborted)setReply({request,result});
       }catch{
         if(!signal.aborted)setReply({request,result:{status:'unavailable'}});
@@ -266,6 +274,9 @@ function OpenStudy({base,onDenied}:StudyProps){
   },[request,onDenied]);
   return <div className={css.body}>
     <div className={css.controls}>
+      <label>研究标的<select value={symbol} onChange={e=>setSymbol(e.target.value as StudySymbol)}>
+        {studySymbols.map(ticker=><option key={ticker} value={ticker}>{ticker}</option>)}
+      </select></label>
       <label>研究本金<select value={capital} onChange={e=>setCapital(Number(e.target.value) as Capital)}>
         {V2_AMOUNTS.map(n=><option key={n} value={n}>${n.toLocaleString('en-US')}</option>)}
       </select></label>
@@ -277,14 +288,17 @@ function OpenStudy({base,onDenied}:StudyProps){
       </button>
     </div>
     {(capital!==10000||days!==base.window)&&<div className={css.align}>
-      <span>原表 $10,000 · {base.window} 日。整股交易可能留下现金。</span>
+      <span>TQQQ 原表 $10,000 · {base.window} 日。整股交易可能留下现金。</span>
       <button type="button" onClick={()=>{setCapital(10000);setDays(base.window);}}>沿用原表本金和窗口</button>
     </div>}
-    <p className={css.note}>TQQQ · 拆股调整，不含分红 · 预热 50 日 · 单边 0.1% · 零滑点</p>
+    <p className={css.note}>{symbol} · 拆股调整，不含分红 · 预热 50 日 · 单边 0.1% · 零滑点</p>
     <div aria-busy={!current}>
-      {!current?<p className={css.message} role="status">正在读取 v2 快照…</p>:
+      {!current?<p className={css.message} role="status">正在读取 {symbol} 的 v2 快照…</p>:
         'snapshot' in current?<StudyTable base={base} study={current.snapshot} choice={choice} choose={choose} stale={current.status==='stale'}/>:
-          <p className={css.message} role={current.status==='empty'?'status':'alert'}>{issues[current.status]}</p>}
+          <p className={css.message} role={current.status==='empty'?'status':'alert'}>
+            {current.status==='empty'&&<strong>{symbol} · ${capital.toLocaleString('en-US')} · 近 {days} 日　</strong>}
+            {issues[current.status]}
+          </p>}
     </div>
   </div>;
 }
