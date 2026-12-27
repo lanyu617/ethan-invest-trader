@@ -2,30 +2,31 @@ import { createHash, createPublicKey, verify } from 'node:crypto';
 import { parseResearchSnapshot, researchFresh, type ResearchSnapshot } from '../research-contract';
 
 const ORIGIN = 'https://ethaninvesttrader.vercel.app';
-const TARGET = ORIGIN + '/api/internal/research/v1/snapshots';
+
 const MAX_BYTES = 256 * 1024;
-const TOLERANCE_SECONDS = 180;
-type Action = 'research_probe_v1' | 'research_publish_v1' | 'research_latest_v1';
+export const TOLERANCE_SECONDS = 180;
+type Action = 'research_probe_v1' | 'research_publish_v1' | 'research_latest_v1' |
+  'research_probe_v2' | 'research_publish_v2' | 'research_latest_v2';
 type Service = {
   now: () => number;
   identity: () => { origin?: string; accountKey: string };
   rpc: (action: Action, params: object) => Promise<unknown>;
 };
-type Publisher = Service & { production: boolean; publicKey: string };
-type Reader = Service & { disabled: boolean; authenticated: (request: Request) => Promise<boolean> };
+export type Publisher = Service & { production: boolean; publicKey: string };
+export type Reader = Service & { disabled: boolean; authenticated: (request: Request) => Promise<boolean> };
 
-function respond(body: object, status = 200) {
+export function respond(body: object, status = 200) {
   return Response.json(body, { status, headers: {
     'Cache-Control': 'private, no-store', 'Vercel-CDN-Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin',
     'Vary': 'Cookie, Origin, Sec-Fetch-Site',
   } });
 }
-const failure = (status: number, error: string) => respond({ error }, status);
-const unavailable = () => failure(503, '研究服务暂不可用。');
-const unauthorized = () => failure(401, '请求认证失败。');
-const invalid = () => failure(400, '研究摘要格式不正确。');
-const isRecord = (v: unknown): v is Record<string, unknown> =>
+export const failure = (status: number, error: string) => respond({ error }, status);
+export const unavailable = () => failure(503, '研究服务暂不可用。');
+export const unauthorized = () => failure(401, '请求认证失败。');
+export const invalid = () => failure(400, '研究摘要格式不正确。');
+export const isRecord = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
 
 // Hash the received octets, never a parsed and re-serialized JSON value.
@@ -57,7 +58,8 @@ async function readBody(request: Request) {
   return bytes.subarray(0, length);
 }
 
-export async function publishResearch(request: Request, deps: Publisher) {
+export async function verifyPublication(request: Request, deps: Publisher, version: 1 | 2) {
+  const TARGET = ORIGIN + '/api/internal/research/v' + version + '/snapshots';
   try {
     if (request.method !== 'POST') return failure(405, '请求方法不正确。');
     const h = request.headers;
@@ -84,9 +86,20 @@ export async function publishResearch(request: Request, deps: Publisher) {
     const bytes = await readBody(request);
     if (bytes instanceof Response) return bytes;
     const hash = createHash('sha256').update(bytes).digest('hex');
-    const message = ['invest-research-v1', 'POST', TARGET, timestamp, nonce, hash].join('\n');
+    const message = ['invest-research-v' + version, 'POST', TARGET, timestamp, nonce, hash].join('\n');
     if (!verify(null, Buffer.from(message), key, signatureBytes)) return unauthorized();
 
+    return { bytes, hash, now, nonce, timestamp, accountKey };
+  } catch {
+    return unavailable();
+  }
+}
+
+export async function publishResearch(request: Request, deps: Publisher) {
+  try {
+    const envelopeData = await verifyPublication(request, deps, 1);
+    if (envelopeData instanceof Response) return envelopeData;
+    const { bytes, hash, now, nonce, timestamp, accountKey } = envelopeData;
     let snapshot: ResearchSnapshot | null;
     try {
       const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
@@ -117,7 +130,7 @@ export async function publishResearch(request: Request, deps: Publisher) {
 
 // A same-origin browser GET normally omits Origin. Fetch metadata or a
 // same-origin referrer can supply the missing signal. Reject conflicting ones.
-function fromApp(request: Request, origin: string) {
+export function fromApp(request: Request, origin: string) {
   const url = new URL(request.url);
   const site = request.headers.get('sec-fetch-site');
   const source = request.headers.get('origin');

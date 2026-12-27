@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {isTradingDay,nextDay} from '../src/ai/market-session.ts';
 import {labStats,replay} from '../src/ai/strategy-lab.ts';
-import {loadHistory} from '../src/components/research-history.ts';
+import {loadHistory,viewedWindows,watchHistory} from '../src/components/research-history.ts';
 import {researchFixture as fixture} from './fixtures/research-snapshot.mjs';
 
 // Synthetic test input only. No live quotes, session, service or database.
@@ -135,4 +135,140 @@ test('a network outage cannot leak a snapshot or masquerade as a zero return',as
   assert.equal((await load(126)).kind,'daily');
   assert.deepEqual(await load(126),{kind:'failed',reason:'offline'});
   assert.deepEqual(paths(),[latest(126),daily,latest(126),daily]);
+});
+
+const flush=()=>new Promise(resolve=>setImmediate(resolve));
+function observe(days=21,manual=false){
+  const visibility=Object.assign(new EventTarget(),{hidden:false});
+  const page=new EventTarget(),controller=new AbortController();
+  const values=[],reasons=[];
+  const visible=show=>{
+    visibility.hidden=!show;
+    visibility.dispatchEvent(new Event('visibilitychange'));
+  };
+  watchHistory(days,manual,controller.signal,r=>reasons.push(r),v=>values.push(v),visibility,page);
+  return {values,reasons,visible,page,close:()=>controller.abort()};
+}
+
+test('visibility and bfcache restore share one read, ignoring in-flight duplicates and late results',async t=>{
+  const {responses,paths}=stub(t);
+  const first=Promise.withResolvers(),resume=Promise.withResolvers(),late=Promise.withResolvers();
+  responses.push(()=>first.promise,()=>resume.promise,()=>late.promise);
+  const {visible,page,values,close}=observe();
+  await flush();
+  visible(false);visible(true);
+  assert.deepEqual(paths(),[latest(21)]);
+  first.resolve(Response.json({status:'ready',snapshot:fixture()}));
+  await flush();
+  assert.equal(values[0].status,'ready');
+  visible(true);
+  visible(false);
+  page.dispatchEvent(new Event('pagehide'));
+  visible(true);
+  page.dispatchEvent(new Event('pageshow'));
+  visible(false);visible(true);
+  assert.deepEqual(paths(),[latest(21),latest(21)]);
+  resume.resolve(Response.json({status:'stale',snapshot:{...fixture(),revision:2}}));
+  await flush();
+  assert.equal(values[1].status,'stale');
+  assert.equal(values[1].snapshot.revision,2);
+  page.dispatchEvent(new Event('pagehide'));
+  page.dispatchEvent(new Event('pageshow'));
+  visible(true);
+  close();
+  late.resolve(Response.json(empty));
+  await flush();
+  visible(false);visible(true);
+  assert.equal(values.length,2);
+  assert.deepEqual(paths(),Array(3).fill(latest(21)));
+});
+
+test('a missing or invalid refresh hides the old snapshot and never starts a broker read',async t=>{
+  const {responses,paths}=stub(t);
+  const ready={status:'ready',snapshot:fixture()};
+  responses.push(ready,empty,503,{status:'ready',snapshot:fixture(63)},ready);
+  const {visible,values,reasons,close}=observe();
+  await flush();
+  for(const reason of ['empty','offline','invalid']){
+    visible(false);visible(true);
+    await flush();
+    assert.deepEqual(values.at(-1),{kind:'unavailable',reason});
+  }
+  visible(false);visible(true);
+  await flush();
+  assert.equal(values.at(-1).kind,'research');
+  assert.deepEqual(paths(),Array(5).fill(latest(21)));
+  assert.deepEqual(reasons,[]);
+  close();
+});
+
+test('a daily fallback can receive a new snapshot without repeating the broker request',async t=>{
+  const {responses,paths}=stub(t);
+  responses.push(empty,{rows},503,{status:'ready',snapshot:fixture()});
+  const {visible,values,close}=observe();
+  await flush();
+  assert.equal(values[0].kind,'daily');
+  visible(false);visible(true);
+  await flush();
+  assert.equal(values[1].reason,'offline');
+  assert.strictEqual(values[1].points,values[0].points);
+  visible(false);visible(true);
+  await flush();
+  assert.equal(values[2].kind,'research');
+  assert.deepEqual(paths(),[latest(21),daily,latest(21),latest(21)]);
+  close();
+});
+
+test('a denied refresh clears both kinds of charts and stops reading until explicit retry',async t=>{
+  const {responses,paths}=stub(t);
+  for(const code of [401,403,302]){
+    for(const fallback of [false,true]){
+      const before=paths().length;
+      if(fallback) responses.push(empty,{rows});
+      else responses.push({status:'ready',snapshot:fixture()});
+      responses.push(code);
+      const {visible,values,close}=observe();
+      await flush();
+      assert.equal(values[0].kind,fallback?'daily':'research');
+      visible(false);visible(true);
+      await flush();
+      visible(false);visible(true);
+      await flush();
+      assert.deepEqual(values.slice(1),[{kind:'unauthorized'}]);
+      assert.deepEqual(paths().slice(before),[latest(21),...(fallback?[daily]:[]),latest(21)]);
+      close();
+    }
+  }
+});
+
+test('manual replays, long windows, initial denials and immediate cleanup never auto-read',async t=>{
+  const {responses,paths}=stub(t);
+  observe().close();
+  const align=rows.slice(-21).map(row=>row.day);
+  responses.push({rows},{rows},{rows},401,403,302);
+  for(const [days,manual] of [[21,true],[21,align],[-1,false],[21,false],[21,false],[21,false]]){
+    const {visible,values,close}=observe(days,manual);
+    await flush();
+    visible(false);visible(true);
+    await flush();
+    assert.equal(values.length,1);
+    assert.equal(values[0].kind,manual || days===-1?'daily':'unauthorized');
+    close();
+  }
+  assert.deepEqual(paths(),[daily,daily,daily,latest(21),latest(21),latest(21)]);
+});
+
+test('only previously viewed windows are compared by day, revision, model and shared source',()=>{
+  const seen=viewedWindows();
+  const a=fixture(21),b=fixture(63);
+  assert.deepEqual(seen.record(a),[]);
+  assert.deepEqual(seen.record({...b,computedAtUtc:'2026-12-11T21:32:00.000Z'}),[]);
+  assert.deepEqual(seen.record({...a,revision:2}),[63]);
+  assert.deepEqual(seen.record({...b,revision:2}),[]);
+  assert.deepEqual(seen.record({...b,revision:2,inputHash:'b'.repeat(64)}),[21]);
+  assert.deepEqual(seen.record({...a,window:126,revision:2,asOfTradingDay:'2026-12-10'}),[21,63]);
+  seen.clear();
+  assert.deepEqual(seen.record(b),[]);
+  assert.deepEqual(seen.record({...a,modelVersion:'2.0.0'}),[63]);
+  assert.deepEqual(viewedWindows().record(a),[]);
 });

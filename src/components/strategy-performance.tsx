@@ -3,9 +3,10 @@
 import { legs, type Leg } from '../ai/intraday-paper';
 import { labKeys, labNames, labRules, labStats, seed, type LabKey } from '../ai/strategy-lab';
 import { HistoryComparison, type ReviewSort } from './history-comparison';
+import { ResearchStudyV2 } from './research-study-v2';
 import { commonLab } from '../ai/strategy-review';
 import { LiveComparison, ReviewContext, Trials, type ReviewScope } from './strategy-review';
-import { loadHistory, sourceReasons, supportsResearch, type HistoryResult } from './research-history';
+import { sourceReasons, supportsResearch, viewedWindows, watchHistory, type HistoryResult } from './research-history';
 import { minuteSlot } from '../ai/derivative-clock';
 import { newYorkDay } from '../ai/market-clock.mjs';
 import { createContext, useContext, useEffect, useMemo, useState, type PointerEvent, type ReactNode } from 'react';
@@ -517,25 +518,24 @@ function StrategyLab({history,forward,setForward}:{
   const [sort,sortBy]=useState<'gain'|'drawdown'|'trades'>('gain');
   // The identity also changes on A → B → A, so a late result cannot reappear.
   const request=useMemo(()=>({forward,length,manual,attempt}),[forward,length,manual,attempt]);
-  const [response,setResponse]=useState<{request:typeof request;value:HistoryResult|string}>();
+  const [windows]=useState(viewedWindows);
+  const [response,setResponse]=useState<{request:typeof request;value:HistoryResult|string;mixed:number[]}>();
   const current=response?.request===request?response.value:undefined;
   const result=typeof current==='string'?undefined:current;
   const research=result?.kind==='research'?result:null;
   useEffect(()=>{
-    if(request.forward) return;
+    if(request.forward){windows.clear();return;}
     const controller=new AbortController();
     const {signal}=controller;
     const update=(value:HistoryResult|string)=>{
-      if(!signal.aborted) setResponse({request,value});
-    };
-    // React development mode immediately cleans up the first effect.
-    queueMicrotask(()=>{
       if(signal.aborted) return;
-      void loadHistory(request.length,request.manual,signal,reason=>update(sourceReasons[reason]))
-        .then(update).catch(()=>update({kind:'failed',reason:'offline'}));
-    });
+      if(typeof value!=='string' && value.kind==='unauthorized') windows.clear();
+      const mixed=typeof value!=='string' && value.kind==='research'?windows.record(value.snapshot):[];
+      setResponse({request,value,mixed});
+    };
+    watchHistory(request.length,request.manual,signal,reason=>update(sourceReasons[reason]),update);
     return ()=>controller.abort();
-  },[request]);
+  },[request,windows]);
   const points=forward?synchronized?.series??(sinceLaunch?all:[]):[];
   const stats=synchronized?.stats??labStats(points);
   const selected=stats[choice];
@@ -564,15 +564,19 @@ function StrategyLab({history,forward,setForward}:{
       <div className={css.source} aria-label="回测数据来源" role="group">
         {result.kind==='research'?<p role="status">
           <strong>Lab 研究快照</strong><span>{result.status==='stale'?'已过期':'已按拆股调整'}</span>
-          <small>美东 {result.snapshot.asOfTradingDay} 收盘 · 模型 v{result.snapshot.modelVersion} · 修订 {result.snapshot.revision}</small>
+          <small>美东 {result.snapshot.asOfTradingDay} 收盘 · {result.snapshot.window} 日 · 模型 v{result.snapshot.modelVersion} · 修订 {result.snapshot.revision}</small>
           <small>生成于北京时间 {beijingTime(result.snapshot.computedAtUtc)}</small>
+          {response?.mixed.length ? <small><strong>窗口批次不同</strong>　此前查看的 {response.mixed.join('、')} 日快照与本次数据或版本不同。</small>:null}
         </p>:result.kind==='unauthorized'?<p className="notice" role="alert">无法验证登录身份，请重新登录后再试。</p>:
+        result.kind==='unavailable'?<p role="alert"><strong>Lab 研究快照</strong>
+          <small>{sourceReasons[result.reason]}已隐藏上次结果。</small>
+          <button type="button" className="text-button" onClick={()=>setManual(true)}>改用嘉信日线回测</button></p>:
         result.kind==='unaligned'?<p className="notice" role="alert">嘉信日线无法覆盖研究快照的全部日期及预热期。
           <button type="button" className="text-button" onClick={()=>setManual(true)}>改用最新日线区间</button></p>:
         <p role="status">
           <strong>{result.kind==='daily'?'嘉信日线 · 本机回测':'嘉信日线 · 暂无回测结果'}</strong>
-          {result.kind==='daily'&&<small>截至美东 {result.points.at(-1)?.day} · 模拟成交</small>}
-          <small>{result.reason==='empty'?'此窗口暂无 Lab 研究快照，已改用嘉信日线。':
+          {result.kind==='daily'&&<small>美东 {result.points.at(-1)?.day} 收盘 · {result.points.length} 日 · 本机重算模拟成交</small>}
+          <small>{result.reason==='empty'?'此窗口暂无 Lab 研究快照。':
             result.reason==='long'?'该窗口不支持 Lab 研究快照。':sourceReasons[result.reason]}</small>
         </p>}
         <button type="button" className="text-button" onClick={()=>{setManual(false);retry(n=>n+1);}}>
@@ -586,6 +590,11 @@ function StrategyLab({history,forward,setForward}:{
       {result.kind==='failed' && <p className="notice" role="alert">无法读取连续的嘉信日线，暂时无法回测。</p>}
       {result.kind==='short' && <p className="notice" role="alert">扣除 50 日预热后仅有 {result.available} 个交易日，请选择较短窗口或全部可用日线。</p>}
     </>)}
+    {forward && all.length>0 && <div className={css.source} role="group" aria-label="跟踪数据来源">
+      <p role="status"><strong>上线后模拟跟踪</strong><span>{snapshot?'嘉信持仓起点':'$10,000 起点'}</span>
+        <small>最近记录 · 美东 {all.at(-1)?.day} · {dayStatus(all[all.length-1])}</small>
+      </p>
+    </div>}
     {forward && !snapshot && history && <Trials points={history}/>}
     {forward && all.length>0 && <div className={css.mode}>
       <div className={css.picker} role="group" aria-label="跟踪统计期间">
@@ -600,6 +609,7 @@ function StrategyLab({history,forward,setForward}:{
       <p>跟踪从上线后首个有效交易时点开始。历史回测独立展示，不计入跟踪结果。</p>
       {!snapshot && <button className="text-button" onClick={()=>{setManual(false);setForward(false);}}>先看历史回测</button>}
     </section>}
+    {!forward && result?.kind==='research' && <ResearchStudyV2 base={result.snapshot}/>}
     {!forward && (result?.kind==='research' || result?.kind==='daily') &&
       <HistoryComparison data={result} left={preferred} right={rival}
         onPair={(a,b)=>{select(a);compare(b);}} sort={historySort} onSort={sortHistory}
