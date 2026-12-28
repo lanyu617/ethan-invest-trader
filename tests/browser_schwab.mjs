@@ -17,7 +17,7 @@ export async function checkSchwab(page, base) {
   let limits={cashFloor:0,minEquityPct:0,paused:false};
   const monitor={equity:1234,maintenance:200,marginBalance:0,excess:1034,maintenanceCall:0,regTCall:0,closingOnly:false,equityPct:90,
     options:[{symbol:'QQQ 261218C00500000',short:1,long:0,dte:3,expiry:'2026-12-18',value:-35}],shortValue:-35,longValue:0};
-  let partialQuotes=false;
+  let partialQuotes=false,authorized=Date.now()-6.5*86400000;
   const single = async route => {
     const at = new Date().toISOString();
     const history = { entries: [
@@ -28,7 +28,7 @@ export async function checkSchwab(page, base) {
     const payload=route.request().postDataJSON();
     if(payload.mode==='limits') limits=payload.limits;
     const json = route.request().postDataJSON().mode === 'quotes' ? partialQuotes?{SPY:prices.TQQQ}:prices :
-      { status:'connected', limits, authorized:Date.now()-6.5*86400000,snapshot:{at:Date.now(), accounts:[{...account,type:'MARGIN',monitor,history, mismatch:null}]} };
+      { status:'connected', limits, authorized,snapshot:{at:Date.now(), accounts:[{...account,type:'MARGIN',monitor,history, mismatch:null}]} };
     await route.fulfill({ json });
   };
   const stateUrl=base+'/api/state';
@@ -82,14 +82,29 @@ export async function checkSchwab(page, base) {
   const sync = page.locator('[data-action="sync-broker"]');
   await page.route(base+'/api/portfolio/intraday',route=>route.fulfill({json:{
     at:Date.now()+30000,account:'a123',day:'2026-12-24',complete:true,baselineMissing:false,
-    curve:[{day:'2026-12-24T14:31:00Z',n:7},{day:'2026-12-24T14:32:00Z',n:9}]
+    curve:Array.from({length:10},(_,i)=>({day:new Date(Date.parse('2026-12-24T14:31:00Z')+i*60000).toISOString(),
+      n:i===4?null:7+i,...(i===4?{gapReason:'持仓分钟行情不完整'}:{})})),
+    fiveMinuteCurve:[{day:'2026-12-24T14:35:00Z',n:10},{day:'2026-12-24T14:40:00Z',n:16}]
   }}));
   await page.getByRole('button',{name:'1日',exact:true}).click();
   const sessionCurve=page.getByRole('slider',{name:'持仓分时收益'});
+  const precision=page.getByRole('group',{name:'分时精度'});
+  await precision.getByRole('button',{name:'5 分钟',pressed:true}).waitFor();
+  await sessionCurve.press('Home');
+  assert.match(await sessionCurve.getAttribute('aria-valuetext'),/09:35.*10\.00/);
+  await page.getByText(/1 分钟行情缺 1 个点/).waitFor();
+  await page.setViewportSize({width:320,height:844});
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.screenshot({path:'.local-data/test-evidence/ui/intraday-repair320.png'});
+  await page.setViewportSize({width:390,height:844});
+  await precision.getByRole('button',{name:'1 分钟'}).click();
+  await page.getByText(/09:35.*持仓分钟行情不完整/).waitFor();
   await sessionCurve.press('Home');
   assert.match(await sessionCurve.getAttribute('aria-valuetext'),/09:31.*7\.00/);
+  await sessionCurve.press('ArrowRight');
+  assert.match(await sessionCurve.getAttribute('aria-valuetext'),/09:32.*8\.00/);
   await sessionCurve.press('End');
-  assert.match(await sessionCurve.getAttribute('aria-valuetext'),/09:32.*9\.00/);
+  assert.match(await sessionCurve.getAttribute('aria-valuetext'),/09:40.*16\.00/);
   await page.getByRole('group',{name:'收益曲线时间'}).getByText('全部',{exact:true}).click();
   await page.unroute(base+'/api/portfolio/intraday');
   await page.evaluate(()=>window.scrollTo(0,0));
@@ -193,9 +208,29 @@ export async function checkSchwab(page, base) {
   await page.locator('.broker-orders').click();
   await page.getByRole('region',{name:'嘉信账户'}).waitFor();
   partialQuotes=true;
-  await page.reload();
+  await page.locator('[data-action="nav-decision"]').click();
+  await sync.click();
+  const watchlist=page.getByRole('region',{name:'嘉信行情'});
   await page.locator('.broker-quotes summary').getByText('SPY').waitFor();
-  assert.match(await page.locator('.broker-quotes').innerText(),/TQQQ\s*暂无报价/);
+  await watchlist.getByText(/嘉信上次报价 · .* 北京/).waitFor();
+  assert.match(await watchlist.innerText(),/TQQQ\s*\$63\.10\s*—/);
+  assert.match(await watchlist.innerText(),/QQQ\s*暂无报价/);
+  // A new grant for the very same account cannot reuse the prior tick.
+  authorized++;
+  await sync.click();
+  await watchlist.getByText(/嘉信上次报价/).waitFor({state:'detached'});
+  await page.locator('.broker-quotes summary').getByText('SPY').waitFor();
+  assert.match(await watchlist.innerText(),/TQQQ\s*暂无报价/);
+  const marketUrl=base+'/api/market';
+  const close={price:57.32,at:'2026-01-05T21:00:00.000Z'};
+  const historical=route=>route.fulfill({json:{...close,source:'嘉信历史收盘',dailySource:'Schwab',
+    marks:[close],splits:[],scope:JSON.stringify([authorized,[account.id]]),missing:['TQQQ']}});
+  await page.route(marketUrl,historical);
+  await sync.click();
+  await watchlist.getByText(/嘉信收盘价 · .* 北京/).waitFor();
+  assert.match(await watchlist.innerText(),/TQQQ\s*\$57\.32\s*—/);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.unroute(marketUrl,historical);
   await page.locator('.bottom-nav [data-action="nav-settings"]').click();
   await page.unroute(stateUrl);
   await page.unroute(url, single);

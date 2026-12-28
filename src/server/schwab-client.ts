@@ -5,7 +5,8 @@ import { readMarkets } from './schwab-data';
 import { createHmac } from 'node:crypto';
 import { activityBook, activityTypes, reconciliation, type BrokerHistory } from './schwab-history';
 import { earlyClose, marketTime, newYorkDay } from '../ai/market-clock.mjs';
-import { validSymbol } from '../portfolio';
+import { isTradingDay } from '../ai/market-session';
+import { validSymbol, type Bar } from '../portfolio';
 import { currentSymbols } from '../lib/market-pages';
 
 // All broker requests use a fixed origin. Only the OAuth token endpoint accepts POST.
@@ -188,23 +189,44 @@ export function brokerClient(credentials: Credentials, request = fetch) {
     }));
     return { at, accounts: results };
   }
-  async function daily(access: string, symbol: string, years:2|5|10=2) {
+  async function dailyCandles(access:string,symbol:string,period:Record<string,string>,timeout?:number) {
     if (!validSymbol(symbol)) throw new BrokerError('data');
-    const query = new URLSearchParams({ symbol, periodType: 'year', period: String(years), frequencyType: 'daily', frequency: '1', needExtendedHoursData: 'false' });
+    const query = new URLSearchParams({ symbol, periodType: 'year', ...period, frequencyType: 'daily', frequency: '1', needExtendedHoursData: 'false' });
     const res = await send(base + '/marketdata/v1/pricehistory?' + query, {
       method: 'GET', headers: { Authorization: 'Bearer ' + access },
-    });
+    },timeout);
     if (!res.ok) throw new BrokerError('network');
     const data = row(await res.json());
-    if (data.symbol !== symbol) throw new BrokerError('data');
-    return rows(data.candles).flatMap(c => {
-      const day = newYorkDay(num(c.datetime) ?? 0);
+    if (data.symbol !== symbol || !Array.isArray(data.candles)) throw new BrokerError('data');
+    const now=Date.now(),byDay=new Map<string,Bar|null>();
+    for(const c of data.candles){
+      if(!c || typeof c!=='object' || Array.isArray(c))continue;
+      const stamp=num(c.datetime);
+      if(stamp===null || !Number.isSafeInteger(stamp) || stamp<1e12 || stamp>now)continue;
+      const day = newYorkDay(stamp);
+      if(!isTradingDay(day))continue;
       const at = marketTime(day, earlyClose(day) ? 13 : 16);
       const [open, high, low, close, volume] = [c.open,c.high,c.low,c.close,c.volume].map(num);
-      return open && high && low && close && volume != null && low > 0 && volume >= 0 &&
-        low <= Math.min(open, close) && high >= Math.max(open, close) && Date.parse(at) <= Date.now()
-        ? [{ at, open, high, low, close, volume }] : [];
-    }).sort((a,b) => Date.parse(a.at) - Date.parse(b.at));
+      if(!open || !high || !low || !close || volume===null || low<=0 || volume<0 ||
+        low>Math.min(open,close) || high<Math.max(open,close) || Date.parse(at)>now)continue;
+      // Reject conflicting closes for one session instead of picking by row order.
+      if(byDay.has(day) && byDay.get(day)?.close!==close)byDay.set(day,null);
+      else byDay.set(day,{at,open,high,low,close,volume});
+    }
+    return [...byDay.values()].filter((bar):bar is Bar=>!!bar).sort((a,b)=>a.at.localeCompare(b.at));
+  }
+  function daily(access:string,symbol:string,years:2|5|10=2){
+    return dailyCandles(access,symbol,{period:String(years)});
+  }
+  async function dailyRange(access:string,symbol:string,first:string,last:string){
+    if(!isTradingDay(first)||!isTradingDay(last)||first>last||Date.parse(last)-Date.parse(first)>3660*86400000)
+      throw new BrokerError('data');
+    const start=Date.parse(marketTime(first,0)),end=Date.parse(marketTime(last,earlyClose(last)?13:16));
+    if(end>Date.now())throw new BrokerError('data');
+    // The normal quote and history reads each have 12s. Leave room inside the
+    // 30s dashboard deadline for a single targeted retry and serialization.
+    const result=await dailyCandles(access,symbol,{startDate:String(start),endDate:String(end)},3500);
+    return result.filter(bar=>bar.at.slice(0,10)>=first && bar.at.slice(0,10)<=last);
   }
   function markets(access:string) {
     return readMarkets(async (path,params)=>{
@@ -222,7 +244,7 @@ export function brokerClient(credentials: Credentials, request = fetch) {
     if(!info) throw new BrokerError('data');
     return relay(info,access,held,signal);
   }
-  return { exchange, snapshot, quotes, daily, markets, stream };
+  return { exchange, snapshot, quotes, daily, dailyRange, markets, stream };
 }
 
 const terminal = new Set(['CANCELED', 'CANCELLED', 'FILLED', 'REJECTED', 'EXPIRED', 'REPLACED']);

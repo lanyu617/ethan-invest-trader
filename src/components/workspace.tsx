@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { decodeState, freshState, type AppState } from '../core';
 import { LEGACY_KEY, useWorkspace, type WorkspaceModel } from '../hooks/use-workspace';
 import { usePwa } from '../hooks/use-pwa';
-import { useLivePrices } from '../hooks/use-live-prices';
+import { useLivePrices, useQuoteHistory } from '../hooks/use-live-prices';
 import { applyPrices, brokerPortfolio } from '../lib/broker-portfolio';
 import { LiveQuotes } from './portfolio/live-quotes';
 import { useSchwab } from '../hooks/use-schwab';
@@ -96,14 +96,18 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage,alertId 
   const plan=broker?.account && summary?.latest?.accountRef===broker.account.id?summary.latest:undefined;
   const archive=useExecutions(model.user!.username,broker?.account,plan);
   const watch=displayed.preferences.watch?.items;
-  const poll = useLivePrices(schwab.view?.status === 'connected', schwab.view?.snapshot?.at,watch?.map(i=>i.symbol).join(','),scope);
+  const connected=schwab.view?.status==='connected' && !!schwab.marketScope;
+  const history=connected && model.automaticMarketScope===schwab.marketScope?model.automaticMarket:null;
+  const watched=watch?.map(i=>i.symbol);
+  const poll = useLivePrices(connected,schwab.view?.snapshot?.at,watched?.join(','),schwab.marketScope);
   const quotes=useMemo(()=>mergedPrices(poll.prices,schwab.stream.prices),[poll.prices,schwab.stream.prices]);
   const portfolioSymbols=useMemo(()=>currentSymbols(schwab.view?.snapshot?.accounts.flatMap(a=>a.positions.map(p=>p.symbol))??[]),[schwab.view]);
+  const previous=useQuoteHistory(connected,schwab.marketScope,quotes,portfolioSymbols,watched);
   // An unrelated watchlist tick must not advance the portfolio or change its valuation.
   const prices=useMemo(()=>Object.fromEntries(portfolioSymbols.flatMap(s=>quotes[s]?[[s,quotes[s]]]:[])),[quotes,portfolioSymbols]);
   const feed={prices:quotes,watch,expected:portfolioSymbols,failed:poll.failed && !Object.keys(quotes).length,streaming:schwab.stream.quotes};
-  const market = useMemo(()=>managed ? (schwab.view?.status === 'connected' ? applyPrices(model.automaticMarket, prices, feed.failed) : null) : model.market,
-    [managed,schwab.view?.status,model.automaticMarket,prices,feed.failed,model.market]);
+  const market = useMemo(()=>managed ? (connected ? applyPrices(history,prices,feed.failed) : null) : model.market,
+    [managed,connected,history,prices,feed.failed,model.market]);
   useEffect(() => {
     if (!requestedPage) return;
     if(requestedPage==='alerts'){
@@ -243,10 +247,10 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage,alertId 
       <div hidden={page !== 'analysis'}><AiAnalysis market={market} executions={archive.stats} orderFeed={orderFeed} accountRef={broker?.account?.id} brokerOnly={model.brokerOnly}
         jump={jump} onSummary={setSummary} state={displayed} owner={model.user!.username} active={page === 'analysis'}/></div>
       <PageMemory.Provider key={scope} value={memory}>
-      {page === 'decision' && <Overview {...props} layout={home.layout} quote={managed && (Object.keys(quotes).length>0 || watch?.length)?null:quote}
+      {page === 'decision' && <Overview {...props} layout={home.layout} quote={managed && (Object.keys(quotes).length>0 || watch?.length || history || previous)?null:quote}
         intraday={broker?.account && !broker.mismatch?<IntradayCurve account={broker.account.id} stamp={schwab.view?.snapshot?.at}/>:undefined}
         snapshotAt={schwab.view?.snapshot?.at} available={broker?.available} historyWarning={managed?<MarketRecovery model={model} compact/>:null}
-        pending={broker?.mismatch} account={broker?.account} live={managed?<LiveQuotes {...feed} onAction={onAction} masked={displayed.preferences.mask}/>:undefined}
+        pending={broker?.mismatch} account={broker?.account} live={managed?<LiveQuotes {...feed} connected={connected} previous={previous} history={history} onAction={onAction} masked={displayed.preferences.mask}/>:undefined}
         brief={managed ? {summary,block:broker?.block,reason:broker?.reason,masked:displayed.preferences.mask,
           live:prices.TQQQ,rules:displayed.preferences.alerts,onAction} : undefined}/>}
       {page === 'holdings' && (broker?.mismatch ? <p>待嘉信流水对账完成后显示交易记录。</p> : <Transactions key={ledgerVersion} {...props}

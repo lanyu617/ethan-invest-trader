@@ -54,7 +54,7 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
   const [showFormula,setShowFormula]=usePageState('overview.showFormula',false);
   const stats=useMemo(()=>portfolioStats(state.ledger??[],market,state.ledgerSplits),
     [state.ledger,state.ledgerSplits,market]);
-  const {b,peaks,curve,daily,points}=stats;
+  const {b,closeDay,peaks,curve,daily,points}=stats;
   const today=newYorkDay(Date.now());
   const interval=useMemo(()=>windowReturn(points,state.ledger??[],range,basis),[basis,state.ledger,points,range]);
   const rate=useMemo(()=>interval?interval.rate:currentReturn(basis,state.ledger??[],points,b,today),[interval,basis,state.ledger,points,b,today]);
@@ -95,7 +95,8 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
           </div>}
           {!daily && !pending && b.bought>0 && <small>日收益待估值</small>}
         </div>
-        <SourceTimes snapshotAt={snapshotAt} oldest={oldest} count={account&&!pending&&!masked?held.length:0}/>
+        <SourceTimes snapshotAt={snapshotAt} oldest={oldest} count={account&&!pending&&!masked&&!closeDay?held.length:0}/>
+        {closeDay&&!masked&&<small className="source-stamp">持仓盈亏按美东 {closeDay} 收盘价估算</small>}
         {info?.priority && plan}
         {historyWarning}
         {pending ? <p className="small">对账完成后显示收益和持仓成本。</p> : <>
@@ -156,7 +157,7 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
           <p>浮盈高点取自每日估值，成交高点按每笔卖出更新。金额和比率分别取最高值。</p>
           <p>累计收益含净分红和现金调账。默认净值回报和日收益率均以期初净值加期间入金作为分母。</p>
           <p>收益曲线和日历按美东交易日分组，收盘后使用当日收盘价。实时报价和成交时间按北京时间显示。</p>
-          {account && <p>净值和持仓占比按嘉信快照，持仓占比为持仓净市值除以账户净值。可用现金已扣风控额外预留。累计收益金额按最新持仓报价估算，盘后可能与曲线末值不同。</p>}
+          {account && <p>净值和持仓占比按嘉信快照，持仓占比为持仓净市值除以账户净值。可用现金已扣风控额外预留。{closeDay?'盘后报价不全，累计收益统一按当日收盘价估算。':'累计收益金额按最新持仓报价估算，盘后可能与曲线末值不同。'}</p>}
         </div>
         <table className="returns-table num">
           <thead><tr><th scope="col">项目</th><th scope="col">金额</th><th scope="col">收益率</th></tr></thead>
@@ -173,6 +174,7 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
       <div className="between"><h2>当前持仓</h2>
         <button className="text-button" onClick={()=>onAction('holdings')}>成交记录<Icon name="chevron" size={15}/></button>
       </div>
+      {closeDay&&!masked&&<small>按美东 {closeDay} 收盘价估算</small>}
       <Positions positions={held} masked={masked} onInspect={symbol=>onAction('security:'+symbol)}/>
     </section>}
     </div>

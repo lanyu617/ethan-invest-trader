@@ -95,8 +95,10 @@ export async function checkPerformance(browser,base,login){
         data.short.details[0].stock.equity=2020;
         data.short.points[0].equity.stock=2020;
       }
-      if(day && new URL(route.request().url()).searchParams.get('series')==='derivatives') {
+      if(day && params.get('series')==='derivatives') {
+        if(params.get('coverage')==='1')return route.fulfill({json:{day,missingQuotes:[{kind:'option',slot:'12:00'}]}});
         derivativeDays.push(day);
+        data.derivatives.details[0].option.incomplete=true;
         return route.fulfill({json:{detail:{...data.derivatives.details[0],day},bars:[{day,slot:'09:32'}]}});
       }
       if(day){
@@ -203,6 +205,9 @@ export async function checkPerformance(browser,base,login){
     await panel.getByLabel('选择衍生品交易日').selectOption('2026-12-10');
     await panel.getByText('净盈亏 +$109.70',{exact:true}).waitFor();
     assert.deepEqual(derivativeDays,['2026-12-10']);
+    await panel.getByText('核对缺失行情',{exact:true}).click();
+    await panel.getByText(/持仓期间缺报价 1 次.*12:00/).waitFor();
+    await panel.getByText('净盈亏 +$109.70',{exact:true}).waitFor();
     assert.equal(await panel.getByRole('button',{name:/审计 JSON|下载/}).count(),0);
     await tab('短线');
     await panel.getByText('指数期权动量',{exact:true}).waitFor();

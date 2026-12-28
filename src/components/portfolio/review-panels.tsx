@@ -118,6 +118,7 @@ export function RiskPanel({stats,managed}:{stats:Stats;managed?:boolean}){
   const delta=b.marketValue===null?null:b.marketValue*shock/100;
   return <section className="card" aria-label="组合风险">
     <div className={css.head}><h2>组合风险</h2><small>当前持仓 {held.length} 只</small></div>
+    {stats.closeDay&&<p className={css.note}>持仓市值按美东 {stats.closeDay} 收盘价估算。</p>}
     <div className={css.grid}>
       <Figure label="持仓占净值">{pct(allocation(b))}</Figure>
       <Figure label={(largest?.symbol??'第一持仓')+' 占持仓市值'}>

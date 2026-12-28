@@ -1,4 +1,5 @@
 import { useBrokerStream } from './use-broker-stream';
+import { marketScope } from '../lib/market-pages';
 import type { Limits } from '../lib/account-risk';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SchwabView } from '../server/schwab';
@@ -75,8 +76,8 @@ export function useSchwab() {
     };
   }, [sync]);
   const accounts=view?.snapshot?.accounts??[];
-  const owner=accounts.map(a=>a.id).sort().join(',');
+  const owner=view && marketScope(view);
   const symbols=[...new Set(accounts.flatMap(a=>a.positions.map(p=>p.symbol)))].sort().join(',');
-  const stream=useBrokerStream(view?.status==='connected' && !!view.snapshot,sync,owner,symbols);
-  return { view, busy, sync, stream };
+  const stream=useBrokerStream(view?.status==='connected' && !!owner,sync,owner,symbols);
+  return { view, busy, sync, stream, marketScope:owner };
 }

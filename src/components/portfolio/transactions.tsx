@@ -1,6 +1,7 @@
 import { usePageState } from '../../hooks/use-page-state';
 import { useMemo } from 'react';
-import { value, isCash, saleResults, symbolOf } from '../../portfolio';
+import { type value, isCash, saleResults, symbolOf } from '../../portfolio';
+import { displayBalance } from '../../lib/portfolio-stats';
 import { beijingTime, formatters } from '../../lib/format';
 import { Icon, Intro, Metric } from '../ui';
 import { LegacyNotice, signed, tone, type PortfolioProps } from './shared';
@@ -96,7 +97,7 @@ export function Transactions({ state, market, onAction, managed, inspected='', f
   const {from,to,symbol,direction,outcome}=effective;
   const masked=state.preferences.mask;
   const valuation=useMemo(()=>market??{price:0,at:'',source:'',marks:[],splits:state.ledgerSplits??[]},[state.ledgerSplits,market]);
-  const b=useMemo(()=>value(entries,valuation,null),[entries,valuation]);
+  const {b,closeDay}=useMemo(()=>displayBalance(entries,valuation),[entries,valuation]);
   const sales=useMemo(()=>new Map(saleResults(entries,valuation).map(s=>[s.entry.id,s])),[entries,valuation]);
   const showRounds=!masked&&(!!inspected||section==='closed');
   const rounds=useMemo(()=>showRounds?tradeRounds(entries,valuation,b,sales):[],[showRounds,entries,valuation,b,sales]);
@@ -112,7 +113,8 @@ export function Transactions({ state, market, onAction, managed, inspected='', f
   };
   const heading=<><Intro>成交与资金</Intro>
     <SectionNav label="成交分区" items={sections} value={inspected?'':section} onChange={next=>{leaveDetail();setSection(next);}}/>
-    <LegacyNotice state={state}/></>;
+    <LegacyNotice state={state}/>
+    {closeDay&&!masked&&(inspected||section==='held')&&<p className="section-note">持仓市值和盈亏按美东 {closeDay} 收盘价估算。</p>}</>;
   if(inspected)return <>{heading}
     <div className={style.back}>
       <button type="button" id="security-back" className="text-button" onClick={onBack}>‹ 返回{fromOverview?'总览':sections.find(([key])=>key===section)?.[1]}</button>

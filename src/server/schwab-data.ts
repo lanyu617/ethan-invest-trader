@@ -13,23 +13,24 @@ export function readMarkets(get:Get) {
     if(!['TQQQ','QQQ'].includes(symbol)) throw Error('Invalid range');
     return holdingMinutes(symbol,start,end);
   }
-  async function holdingMinutes(symbol:string,start:number,end:number):Promise<Bar[]> {
+  async function holdingMinutes(symbol:string,start:number,end:number,interval:1|5=1):Promise<Bar[]> {
+    const step=interval*60000;
     if(!validSymbol(symbol)||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>=end) throw Error('Invalid range');
-    const data=await get('pricehistory',{symbol,periodType:'day',frequencyType:'minute',frequency:'1',
+    const data=await get('pricehistory',{symbol,periodType:'day',frequencyType:'minute',frequency:String(interval),
       startDate:String(start),endDate:String(end),needExtendedHoursData:'false'}) as {symbol:string;candles:({datetime:number}&Omit<Bar,'at'>)[]};
     if(data.symbol!==symbol||!Array.isArray(data.candles)) throw Error('Missing minutes');
     const byTime=new Map<number,Bar|null>();
     const sessions=new Map<string,ReturnType<typeof regularHours>>();
     for(const c of data.candles) {
       const {datetime:t,open,high,low,close,volume}=c;
-      if(!Number.isSafeInteger(t)||t%60000||t<start||t+60000>end||t+60000>Date.now()) continue;
+      if(!Number.isSafeInteger(t)||t%step||t<start||t+step>end||t+step>Date.now()) continue;
       const day=newYorkDay(t);
       if(!sessions.has(day)){
         if(!isTradingDay(day)) continue;
         sessions.set(day,regularHours(day));
       }
       const hours=sessions.get(day)!;
-      if(t<hours.start||t+60000>hours.end) continue;
+      if(t<hours.start||t+step>hours.end) continue;
       if(![open,high,low,close,volume].every(Number.isFinite)||low<=0||low>Math.min(open,close)||high<Math.max(open,close)||volume<0) continue;
       const bar={at:new Date(t).toISOString(),open,high,low,close,volume};
       if(byTime.has(t)&&JSON.stringify(byTime.get(t))!==JSON.stringify(bar)) byTime.set(t,null);

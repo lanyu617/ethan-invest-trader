@@ -16,6 +16,7 @@ import { api, ApiError } from '../lib/client-api';
 import { beijingTime } from '../lib/format';
 import { Icon } from './ui';
 import { CheckStatus, ReviewImpact, StrategyBoard } from './strategy-insights';
+import type { observationCoverage } from '../server/observation-coverage';
 import css from './strategy-performance.module.css';
 
 const Snapshot=createContext(false);
@@ -285,7 +286,7 @@ function DerivativeAccounts({metrics,points,details,initial}:DerivativePerforman
             <span>累计盈亏 <b>{signed.format(m.equity-initial)}</b></span>
             <span>成交 <b>{m.trades} 笔</b></span>
           </div>}
-          {m.gaps>0 && <p className={css.warning}>{m.gaps} 个交易日数据不全</p>}
+          {m.gaps>0 && <p className={css.warning}>{m.gaps} 个交易日数据不全 · 最近 {points.filter(p=>p.incomplete[key]).at(-1)?.day}</p>}
           {a?.note && a.note!=='持仓中' && <p className={a.incomplete?css.warning:css.meta}>{a.note}</p>}
         </div>;
       })}
@@ -301,13 +302,41 @@ async function loadDerivativeDay(day:string,snapshot=false) {
 }
 
 const loadSnapshotDerivativeDay=(day:string)=>loadDerivativeDay(day,true);
+type Coverage=Awaited<ReturnType<typeof observationCoverage>>;
+async function loadCoverage(day:string,snapshot=false){
+  const report=await api<Coverage>('performance?series=derivatives&coverage=1&day='+encodeURIComponent(day)+(snapshot?'&origin=schwab':''));
+  if(report.day!==day || !Array.isArray(report.missingQuotes))throw Error('Missing observation');
+  return report;
+}
+const snapshotCoverage=(day:string)=>loadCoverage(day,true);
+function CoverageCheck({day}:{day:string}){
+  const snapshot=useContext(Snapshot);
+  const [show,setShow]=useState(false);
+  return <details onToggle={e=>{if(e.currentTarget.open)setShow(true);}}>
+    <summary>核对缺失行情</summary>
+    {show&&<Archive day={day} load={snapshot?snapshotCoverage:loadCoverage}>
+      {({missingQuotes,reference})=><>
+        {reference&&<p className={css.meta}>美东 {reference.slot} · {reference.price===null?'未查到对应的嘉信分钟收盘价。':
+          '嘉信历史回查，QQQ 前一分钟收盘价 '+dollars.format(reference.price)+'。'}</p>}
+        {derivativeKeys.map(key=>{
+          const slots=missingQuotes.filter(v=>v.kind===key).map(v=>v.slot);
+          return slots.length?<p className={css.meta} key={key}>{instruments[key]} · 持仓期间缺报价 {slots.length} 次，首个时点为美东 {slots[0]}。</p>:null;
+        })}
+        {!reference&&!missingQuotes.length&&<p className={css.meta}>原记录不足以确定缺失时点。</p>}
+        <p className={css.meta}>历史回查仅供核对，无法还原当时的盘口。原信号、模拟成交和收益均保留。</p>
+      </>}
+    </Archive>}
+  </details>;
+}
+
 function DerivativeDay({detail:d,historical}:{detail:DerivativeState;historical:boolean}) {
   return <>
     <p className={css.meta}>美东 {time(d.asOf)} · {d.closed?'已收盘':'盘中'}</p>
     <div className={css.signal}>
       <span>QQQ 早盘 {d.changePct===null?'—':pct(d.changePct,true)}</span>
-      <strong>{d.direction==='long'?'看多':d.direction==='short'?'看空':d.changePct!==null?'未达阈值':d.slot==='09:32'?'等待信号':'信号缺失'}</strong>
+      <strong>{d.waitingForOpen?'等待下一交易日':d.direction==='long'?'看多':d.direction==='short'?'看空':d.changePct!==null?'未达阈值':d.slot==='09:32'?'等待信号':'信号缺失'}</strong>
     </div>
+    {d.closed&&!d.waitingForOpen&&(d.option.incomplete||d.future.incomplete)&&<CoverageCheck day={d.day}/>}
     {derivativeKeys.map(key=>{
       const a=d[key], p=a.position, q=p?.quote;
       return <div className={css.contract} key={key}>
@@ -437,7 +466,9 @@ function ShortStrategies({data,initial}:{data:Performance['short'];initial:numbe
           drawdown=Math.min(drawdown,100*(p.equity[k]/peak-1));
         }
         const closes=details.flatMap(d=>d[k].fills.filter(f=>f.side==='sell'));
-        const gaps=points.filter(p=>p.gaps[k] || !p.closed && p!==points.at(-1)).length;
+        const gaps=points.filter(p=>p.gaps[k] || !p.closed && p!==points.at(-1));
+        const latestGap=gaps.at(-1);
+        const gapNote=details.find(d=>d.day===latestGap?.day)?.[k];
         return <div key={k}><section className="card">
           <div className={css.heading}><h2>{k==='stock'?'强势股接力':'指数期权动量'}</h2>
             <span className={css.badge}>{account?.holding?'持仓中':account?'空仓':'待启动'}</span></div>
@@ -449,7 +480,8 @@ function ShortStrategies({data,initial}:{data:Performance['short'];initial:numbe
             <p className={css.meta}>{latest.day} {latest.slot} · {account.note}</p>
             {account.holding && <p>{account.holding.signal.symbol} × {account.holding.units} · 成本 {dollars.format(account.holding.cost)}</p>}
           </>}
-          {!!gaps && <p className="notice">{gaps} 日行情或采样不全，估值可能滞后。</p>}
+          {latestGap && <p className="notice">{gaps.length} 日行情或采样不全。最近 {latestGap.day}
+            {gapNote?.gap&&gapNote.note?' · '+gapNote.note:' · 估值可能滞后。'}</p>}
           <p className={css.rule}>{k==='stock'?
             '从 NVDA、AMD、TSLA、META、AAPL、MSFT、AMZN、AVGO 选涨幅第一名。要求涨幅 ≥ 1.5%，领先 QQQ 至少 1 个百分点且 QQQ 不跌。使用 80% 现金，止损 2%，止盈 4%，单边费用 0.1%。':
             'QQQ 与 SPY 同向时选绝对涨幅或跌幅更大的一个，至少 0.45%。涨买看涨，跌买看跌。次交易日到期，最近整数行权价，1 张，含费限现金 8%。止损 30%，止盈 50%，单边 $0.65。'}</p>

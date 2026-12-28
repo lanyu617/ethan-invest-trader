@@ -5,7 +5,9 @@ import { config, HttpError } from '../../server/config.mjs';
 import { store } from '../../server/store.mjs';
 import { brokerClient, BrokerError, type Credentials, type Snapshot, type Tokens } from './schwab-client';
 import { currentSymbols, marketPageSize } from '../lib/market-pages';
+import { requiredCloses } from '../lib/holding-sessions';
 import { cachedDaily } from './daily-cache';
+import { repairDaily } from './daily-repair';
 
 type Vault = {
   limits?: Limits;
@@ -153,20 +155,30 @@ export function schwabService(key: Buffer, rpc: Rpc, request = fetch, notify?:Re
     if(!auth) throw new HttpError(409,'请重新授权嘉信');
     return brokerClient(auth.credentials,request).markets(auth.tokens.access);
   }
-  function reader(auth:NonNullable<Vault['auth']>) {
-    const scope=createHmac('sha256',key).update('daily:'+auth.tokens.authorized).digest('hex');
+  function reader(auth:NonNullable<Vault['auth']>,timeline?:{required?:Map<string,string[]>}) {
+    // A repaired ledger may span more than two years. Never feed that series
+    // to AI, simulations or minute calculations with a fixed lookback.
+    const scope=createHmac('sha256',key).update((timeline?'timeline:':'daily:')+auth.tokens.authorized).digest('hex');
     const client=brokerClient(auth.credentials,request),access=auth.tokens.access;
     return {
       client,
       daily:(symbol:string,force=false,years:2|5|10=2)=>
-        cachedDaily(scope,symbol,years,()=>client.daily(access,symbol,years),force),
+        cachedDaily(scope,symbol,years,async()=>{
+          const bars=await client.daily(access,symbol,years);
+          if(!force || years!==2 || !timeline?.required)return bars;
+          const days=timeline.required.size ? timeline.required.get(symbol)??[] : undefined;
+          return repairDaily(bars,days,(first,last)=>client.dailyRange(access,symbol,first,last));
+        },force),
     };
   }
   async function feed(paperSymbols?:string[],offset?:number,requested?:string[],watch:string[]=[]) {
     const data = decode(await rpc('read'));
     const auth = data.auth;
     if(!auth || !data.snapshot) return {view:view(data),prices:{},daily:null,minutes:null};
-    const {client,daily}=reader(auth);
+    const account=data.snapshot.accounts.length===1?data.snapshot.accounts[0]:undefined;
+    const required=offset===0 && requested?.length && account?.history && !account.mismatch
+      ? requiredCloses(account.history.entries,Date.now()) : undefined;
+    const {client,daily}=reader(auth,offset===undefined?undefined:{required});
     // Closed holdings need historical closes, never a recurring live subscription.
     const held=paperSymbols??data.snapshot.accounts.flatMap(a=>a.positions.map(p=>p.symbol));
     const symbols=currentSymbols([...held,...watch]);

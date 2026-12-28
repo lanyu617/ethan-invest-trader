@@ -3,6 +3,7 @@ import { readOrigin, money } from '@/server/paper-origin';
 import { snapshotOwner } from '@/server/paper-storage';
 import { portfolioDetail, portfolioReport, derivativeDetail } from '@/server/paper-report';
 import { minuteHealth } from '@/server/minute-health';
+import { observationCoverage } from '@/server/observation-coverage';
 import { shortHistory } from '@/server/short-performance';
 import { cloudSchwab } from '@/server/schwab';
 import { closedDays } from '@/ai/strategy-lab';
@@ -51,6 +52,11 @@ export const GET=endpoint(async request=>{
   if(!offline && (!snapshot || origin)){
     if(params.get('series')==='derivatives'){
       const item=await derivativeDay(owner,day);
+      if(item && params.get('coverage')==='1'){
+        if(item.detail.day!==day) throw new HttpError(409,'记录日期不符。');
+        return observationCoverage(item.detail,item.bars,async(start,end)=>
+          (await cloudSchwab().markets()).minutes('QQQ',start,end));
+      }
       if(item && !origin) return item;
       if(item && origin){
         const base=await performanceDay(owner,day);

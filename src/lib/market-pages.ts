@@ -1,4 +1,5 @@
-import { validSymbol, type Market } from '../portfolio';
+import { isCash, symbolOf, validSymbol, type Entry, type Market } from '../portfolio';
+import { requiredCloses } from './holding-sessions';
 import { earlyClose, marketTime } from '../ai/market-clock.mjs';
 import { isTradingDay, nextDay, tradingSession } from '../ai/market-session';
 import type { SchwabView } from '../server/schwab';
@@ -9,6 +10,17 @@ export function marketScope(view:SchwabView){
   const accounts=view.snapshot?.accounts;
   if(!accounts?.length || accounts.some(a=>!a.id))return undefined;
   return JSON.stringify([view.authorized??null,accounts.map(a=>a.id).sort()]);
+}
+
+// An intraday round trip can introduce a new historical symbol even when
+// the set of currently held positions stays unchanged between snapshots.
+export function observedMarket(view:SchwabView){
+  const accounts=view.snapshot?.accounts??[];
+  const active=currentSymbols(accounts.flatMap(a=>a.positions.map(p=>p.symbol))).sort();
+  const entries=accounts.length===1 && !accounts[0].mismatch?accounts[0].history?.entries:undefined;
+  const traded=new Set(entries?.filter(e=>!isCash(e.kind)&&e.kind!=='income').map(symbolOf));
+  return {scope:marketScope(view),active,entries,
+    key:JSON.stringify([active,[...traded].sort(),entries?.length,entries?.[0]?.at])};
 }
 
 export function previousMarketClose(now:number) {
@@ -107,42 +119,53 @@ export function mergeHistory(previous:SavedMarket|null,result:MarketLoad,repair?
   return {...(symbols.includes('TQQQ')?mergeSymbol(root,fresh)??fresh:root),assets};
 }
 
-// Describe actual gaps only. Do not assign an arbitrary date to a feed with no history.
-export function missingSession(q:Market|undefined,now:number){
-  if(!q?.marks.length)return '缺少日线';
+// Completed bars use the exact US exchange close. Do not accept a tick
+// from another hour as a replacement, even if it has the right date.
+function missingDay(q:Market|undefined,now:number,required?:string[]){
+  if(required){
+    const validDays=new Set(q?.marks.filter(p=>Number.isFinite(p.price)&&p.price>0).map(p=>Date.parse(p.at)));
+    return required.find(day=>{
+      const bell=Date.parse(marketTime(day,earlyClose(day)?13:16));
+      return now-bell>60000 && !validDays.has(bell);
+    });
+  }
+  if(!q?.marks.length)return;
   for(let i=1;i<q.marks.length;i++){
+    if(Date.parse(q.marks[i].at)-Date.parse(q.marks[i-1].at)<36*3600000)continue;
     const end=q.marks[i].at.slice(0,10);
     let d=nextDay(q.marks[i-1].at.slice(0,10));
     while(d<end&&!isTradingDay(d))d=nextDay(d);
-    if(d<end)return '缺少 '+d+' 收盘价';
+    if(d<end)return d;
   }
   const close=previousMarketClose(now);
   if(q.source!=='嘉信历史收盘'&&now-close>60000&&Date.parse(q.marks.at(-1)!.at)<close)
-    return '缺少 '+new Date(close).toISOString().slice(0,10)+' 收盘价';
-  return '等待实时报价';
+    return new Date(close).toISOString().slice(0,10);
 }
 
-// Missing bars between two real closes are eligible for a retry. Do not
-// request sessions before a listing or after the last known historical bar.
-export function repairSymbols(market:Market,missing:string[],now:number) {
-  const gaps=new Set(missing);
-  const last=previousMarketClose(now);
-  const {assets,...root}=market;
-  for(const [symbol,q] of Object.entries({TQQQ:root,...assets})){
-    if(q.dailySource!=='Schwab')continue;
-    const prices=q.marks;
-    if(!prices.length || (q.source!=='嘉信历史收盘' && now-last>60000 && Date.parse(prices.at(-1)!.at)<last)){
-      gaps.add(symbol);
-      continue;
-    }
-    for(let i=1;i<prices.length;i++){
-      if(Date.parse(prices[i].at)-Date.parse(prices[i-1].at)<36*3600000)continue;
-      // Exchange closes always have the same UTC date as the US session.
-      const end=prices[i].at.slice(0,10);
-      let d=nextDay(prices[i-1].at.slice(0,10));
-      while(d<end && !isTradingDay(d))d=nextDay(d);
-      if(d<end){gaps.add(symbol);break;}
-    }
+export function missingSession(q:Market|undefined,now:number,required?:string[]){
+  const day=missingDay(q,now,required);
+  if(day)return '缺少 '+day+' 收盘价';
+  return !q?.marks.length && !required?'缺少日线':'等待实时报价';
+}
+
+export function marketRequirements(entries:Entry[]|undefined,now:number){
+  return entries?.length?requiredCloses(entries,now):undefined;
+}
+
+export function repairSymbols(market:Market,missing:string[],now:number,required?:Map<string,string[]>,active?:string[]) {
+  const quotes:Record<string,Market>={TQQQ:market,...market.assets};
+  const gaps=new Set<string>();
+  for(const symbol of new Set([...missing,...Object.keys(quotes),...(required?.keys()??[])])){
+    const q=quotes[symbol],days=required?.get(symbol);
+    // An exited holding needs history only. A complete, previously verified
+    // series still covers it if a later request for that symbol fails.
+    const historicalOnly=days && active && !active.includes(symbol);
+    // The server also flags a live quote with an empty daily series. A new
+    // holding may not yet have reached its first closing bell.
+    const hasLive=days && q?.price>0 && q.source!=='嘉信历史收盘';
+    if(missing.includes(symbol) && !historicalOnly && !hasLive){gaps.add(symbol);continue;}
+    if(!days && q?.dailySource!=='Schwab')continue;
+    if((!days && !q?.marks.length) || missingDay(q,now,days))gaps.add(symbol);
   }
   return [...gaps];
 }

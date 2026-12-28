@@ -4,7 +4,7 @@ import { decodeState, freshState, type AppState } from '../core';
 import type { Market } from '../portfolio';
 import { retireLegacyPlan } from './use-day-plan';
 import { api, ApiError } from '../lib/client-api';
-import { historyDue, loadMarketPages, marketPageSize, marketScope, mergeHistory, repairSymbols, missingSession, type MarketPage, type SavedMarket } from '../lib/market-pages';
+import { historyDue, loadMarketPages, marketPageSize, marketRequirements, observedMarket, mergeHistory, repairSymbols, missingSession, type MarketPage, type SavedMarket } from '../lib/market-pages';
 import type { SchwabView } from '../server/schwab';
 
 export interface Session { username: string; expiresAt: number }
@@ -17,7 +17,8 @@ export function useWorkspace() {
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState('');
   const [saving, setSaving] = useState(false);
-  const [marketData, setMarketData] = useState<Market | null>(null);
+  const [savedMarket, setMarketData] = useState<SavedMarket | null>(null);
+  const marketData=savedMarket?.market??null;
   const [marketError, setMarketError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [repairInfo,setRepairInfo]=useState<{remaining:{symbol:string;reason:string}[];due:number;recovered:number;attempts:number}>();
@@ -28,15 +29,17 @@ export function useWorkspace() {
   const busy = useRef(false);
   const marketRef = useRef<SavedMarket | null>(null);
   const pendingMarket=useRef<number|null>(null);
-  const activeAccount=useRef<{scope?:string;held:string}|null>(null);
+  const activeAccount=useRef<ReturnType<typeof observedMarket>|null>(null);
   const reload=useRef(false);
   const retries=useRef({symbols:[] as string[],attempts:0,due:Infinity});
   const lastHistory=useRef(0);
+  const lastRepair=useRef(0);
   const channel = useRef<BroadcastChannel | null>(null);
 
   const lock = useCallback((text = '') => {
     generation.current++;
     activeAccount.current=null;reload.current=false;setRepairInfo(undefined);
+    lastRepair.current=0;
     retries.current={symbols:[],attempts:0,due:Infinity};
     const empty = freshState(); snapshot.current = { state: empty, version: 0, user: null };
     marketRef.current = null; setMarketData(null); setMarketError(''); setState(empty); setUser(null); setMessage(text); setLoading(false); setLegacyAvailable(false);
@@ -49,13 +52,15 @@ export function useWorkspace() {
     }
     pendingMarket.current=current;
     if(!repair)lastHistory.current=Date.now();
+    else lastRepair.current=Date.now();
+    let initialRepair:string[]|undefined;
     setRefreshing(true);
-    function schedule(symbols:string[],failed=false){
+    function schedule(symbols:string[],failed=false,required?:Map<string,string[]>){
       const attempts=failed||repair?retries.current.attempts+1:0;
       const delay=Math.min(15,2**Math.min(attempts,4));
       const due=failed||symbols.length?Date.now()+delay*60000:Infinity;
       const market=marketRef.current?.market;
-      const remaining=symbols.map(symbol=>({symbol,reason:missingSession(symbol==='TQQQ'?market:market?.assets?.[symbol],Date.now())}));
+      const remaining=symbols.map(symbol=>({symbol,reason:missingSession(symbol==='TQQQ'?market:market?.assets?.[symbol],Date.now(),required?.get(symbol))}));
       const recovered=failed?0:retries.current.symbols.filter(s=>!symbols.includes(s)).length;
       setRepairInfo(previous=>failed||symbols.length||recovered?{
         remaining,due,attempts,recovered:recovered+(previous?.remaining.length?previous.recovered:0),
@@ -78,10 +83,15 @@ export function useWorkspace() {
       }
       const market=mergeHistory(marketRef.current,result,repair);
       const remain=repair?retries.current.symbols.filter(s=>!repair.includes(s)):[];
-      const gaps=result.scope?repairSymbols(market,[...remain,...result.gaps],Date.now()):result.gaps;
+      const now=Date.now(),account=activeAccount.current;
+      const required=marketRequirements(account?.entries,now);
+      const gaps=result.scope?repairSymbols(market,[...remain,...result.gaps],now,required,account?.active):result.gaps;
       marketRef.current={market,scope:result.scope};
-      setMarketData(market);
-      schedule(gaps);
+      setMarketData(marketRef.current);
+      schedule(gaps,false,required);
+      // Try one bounded repair immediately, then use the normal backoff.
+      if(!repair && account?.scope && gaps.length && now-lastRepair.current>60000)
+        initialRepair=gaps.slice(0,marketPageSize);
       setMarketError(gaps.length?'部分证券的报价或日线缺失，正在按标的自动补取。':'');
     } catch (error) {
       if (current !== generation.current) return;
@@ -97,7 +107,7 @@ export function useWorkspace() {
         pendingMarket.current=null; setRefreshing(false);
         if(reload.current && generation.current===current){
           reload.current=false;void read();
-        }
+        }else if(initialRepair && generation.current===current)void read(initialRepair);
       }
     }
   }, [lock]);
@@ -107,16 +117,28 @@ export function useWorkspace() {
     return fetchHistory(targets.length?targets:undefined);
   },[fetchHistory]);
   const observeAccount=useCallback((view:SchwabView)=>{
-    const scope=marketScope(view);
-    const held=[...new Set(view.snapshot?.accounts.flatMap(a=>a.positions.map(p=>p.symbol)))].sort().join(',');
+    const account=observedMarket(view);
+    const {scope}=account;
     const prior=activeAccount.current;
-    activeAccount.current={scope,held};
+    activeAccount.current=account;
     const changed=prior ? scope!==prior.scope : !!marketRef.current && marketRef.current.scope!==scope;
     if(changed){
       marketRef.current=null;setMarketData(null);setMarketError('');setRepairInfo(undefined);
+      lastRepair.current=0;
       retries.current={symbols:[],attempts:0,due:Infinity};
     }
-    if(scope && (changed || (prior && held!==prior.held)))void fetchHistory();
+    if(scope && (changed || (prior && account.key!==prior.key)))void fetchHistory();
+    else if(scope && !prior && marketRef.current?.scope===scope && account.entries?.length){
+      // The market response may have arrived before the account snapshot.
+      const now=Date.now(),required=marketRequirements(account.entries,now);
+      const gaps=repairSymbols(marketRef.current.market,retries.current.symbols,now,required,account.active);
+      if(gaps.length)void fetchHistory(gaps.slice(0,marketPageSize));
+      else if(retries.current.symbols.length){
+        // The ledger can rule out gaps outside the actual holding period.
+        retries.current={symbols:[],attempts:0,due:Infinity};
+        setMarketError('');setRepairInfo(undefined);
+      }
+    }
   },[fetchHistory]);
   const load = useCallback(async () => {
     const current = ++generation.current;
@@ -207,6 +229,6 @@ export function useWorkspace() {
     }
     return root;
   }, [state.valuationMarks, state.ledgerSplits, marketData]);
-  return { user, state, brokerOnly, loading, message, saving, market, automaticMarket:marketData, marketError, refreshing, repairInfo,retryMissing,legacyAvailable, login, logout, load, save, refreshMarket, observeAccount };
+  return { user, state, brokerOnly, loading, message, saving, market, automaticMarket:marketData, automaticMarketScope:savedMarket?.scope, marketError, refreshing, repairInfo,retryMissing,legacyAvailable, login, logout, load, save, refreshMarket, observeAccount };
 }
 export type WorkspaceModel = ReturnType<typeof useWorkspace>;

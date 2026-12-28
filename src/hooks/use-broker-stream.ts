@@ -4,7 +4,7 @@ import type {Prices} from '../lib/broker-portfolio';
 import type {useSchwab} from './use-schwab';
 
 const offline={quotes:false,orders:false,prices:{} as Prices};
-type Stream=typeof offline & {activity?:{label:string;at:number}};
+type Stream=typeof offline & {owner?:string;activity?:{label:string;at:number}};
 
 export function useBrokerStream(enabled:boolean,sync:ReturnType<typeof useSchwab>['sync'],owner='',symbols='') {
   const [state,set]=useState<Stream>(offline);
@@ -13,14 +13,14 @@ export function useBrokerStream(enabled:boolean,sync:ReturnType<typeof useSchwab
   const refresh=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
   const check=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
   useEffect(()=>{
-    set(offline);
+    set({...offline,owner});
     return ()=>{
       clearTimeout(refresh.current);clearTimeout(check.current);
       refresh.current=check.current=undefined;
     };
   },[enabled,owner]);
   useEffect(()=>{
-    set(s=>({...offline,activity:s.activity}));
+    set(s=>({...offline,owner,activity:s.owner===owner?s.activity:undefined}));
     if(!enabled) return;
     let current:AbortController|undefined,failures=0;
     let buffered:Prices={},flush:ReturnType<typeof setTimeout>|undefined;
@@ -79,7 +79,7 @@ export function useBrokerStream(enabled:boolean,sync:ReturnType<typeof useSchwab
         c.abort();
         if(current===c) {
           current=undefined;clearTimeout(watch);clearQuotes();
-          set(s=>({...offline,activity:s.activity}));
+          set(s=>({...offline,owner,activity:s.activity}));
           retry=setTimeout(start,renew?250:Math.min(60000,3000*2**Math.min(failures++,5)));
         }
       }
@@ -89,7 +89,7 @@ export function useBrokerStream(enabled:boolean,sync:ReturnType<typeof useSchwab
       current?.abort();current=undefined;
     }
     function visible(){
-      if(document.hidden||!navigator.onLine) {stop();set(s=>({...offline,activity:s.activity}));}
+      if(document.hidden||!navigator.onLine) {stop();set(s=>({...offline,owner,activity:s.activity}));}
       else void start();
     }
     visible();
@@ -101,7 +101,8 @@ export function useBrokerStream(enabled:boolean,sync:ReturnType<typeof useSchwab
       window.removeEventListener('online',visible);window.removeEventListener('offline',visible);
     };
   },[enabled,sync,owner,symbols]);
-  return enabled?state:offline as Stream;
+  // Effects only disconnect the old socket after rendering the new account.
+  return enabled && state.owner===owner?state:offline as Stream;
 }
 
 export function advanceStream(previous:Prices,batch:Prices) {
