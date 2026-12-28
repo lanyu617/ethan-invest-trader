@@ -147,6 +147,7 @@ try{
  assert.deepEqual(await peakRow('累计最高成交收益').allTextContents(),['••••','••']);
  await page.locator('[data-action="mask"]').click();await curve.waitFor();
  await page.getByRole('button',{name:'成交记录',exact:true}).click();
+ assert.equal(await page.locator('[data-action="export"]').count(),0);
  await section('成交','历史清仓');
  await page.getByText(/暂无已清仓证券/).waitFor();
  await section('成交','当前持仓');
@@ -255,7 +256,7 @@ try{
  await page.getByRole('heading',{name:'短线方案',exact:true}).waitFor();
  assert.equal(await page.getByRole('button',{name:/^(网格|长期持有|综合比较)$/}).count(),0);
  await page.reload();await page.waitForSelector('.bottom-nav');await page.locator('[data-action="nav-analysis"]').click();await page.getByRole('heading',{name:'先观察趋势',exact:true}).waitFor();
- const aiDownload=page.waitForEvent('download');await page.getByRole('button',{name:'下载',exact:true}).click();assert.match((await aiDownload).suggestedFilename(),/^ETHAN_AI_/);
+ assert.equal(await page.getByRole('button',{name:/下载|导出/}).count(),0);
  await page.setViewportSize({width:320,height:844});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await page.locator('[data-action="mask"]').click();await page.getByText('报告包含持仓金额，已随隐私模式隐藏。').waitFor();assert.equal(await page.getByRole('heading',{name:'先观察趋势',exact:true}).count(),0);
  assert.equal(await page.getByLabel(/保留现金 \(USD\)/).count(),0);
@@ -263,7 +264,7 @@ try{
  await page.locator('[data-action="mask"]').click();await page.getByRole('heading',{name:'先观察趋势',exact:true}).waitFor();
  await fs.mkdir('.local-data/test-evidence/ai',{recursive:true});await page.screenshot({path:'.local-data/test-evidence/ai/report.png',fullPage:true});
  assert.equal((await(await page.request.get(base+'/api/state')).json()).state.aiReports,undefined);
- // Legacy reports (including old short mode) keep their original export but show only short-term advice.
+ // Legacy reports still show only the original short-term advice.
  await page.evaluate(()=>new Promise((resolve,reject)=>{
    const request=indexedDB.open('ethan-ai-reports-v1',1);
    request.onerror=()=>reject(request.error);
@@ -274,14 +275,14 @@ try{
    };
  }));
  await page.reload();await page.waitForSelector('.bottom-nav');await page.locator('[data-action="nav-analysis"]').click();
- await page.getByText('旧版报告仅展示短线部分，请重新生成完整短线分析。下载可保留原报告。',{exact:true}).waitFor();
+ await page.getByText('旧版报告仅展示短线部分。',{exact:true}).waitFor();
  assert.equal(await page.locator('.ai-strategy').count(),2);
  assert.equal(await page.getByText('LEGACY NONSHORT ADVICE',{exact:true}).count(),0);
  assert.equal(await page.getByText('LEGACY NEXT STEP',{exact:true}).count(),0);
  await page.getByRole('heading',{name:'短线方案',exact:true}).waitFor();
  await section('分析','决策档案');
  await page.getByRole('button',{name:'清除本机报告',exact:true}).click();await page.getByRole('button',{name:'确认清除',exact:true}).click();await page.getByRole('heading',{name:'短线方案',exact:true}).waitFor({state:'hidden'});
- console.log('PASS: AI navigation, local report persistence/export/delete, masking and 320px layout; no paid API calls');
+ console.log('PASS: AI navigation, local report persistence and deletion, masking and 320px layout; no paid API calls');
  await page.locator('[data-action="nav-decision"]').click();
  await fs.mkdir('.local-data/test-evidence/portfolio',{recursive:true});await page.screenshot({path:'.local-data/test-evidence/portfolio/overview.png',fullPage:true});
  await page.locator('.bottom-nav [data-action="nav-review"]').click();
@@ -298,9 +299,7 @@ try{
  await page.evaluate(()=>window.scrollTo(0,0));
  await page.screenshot({path:'.local-data/test-evidence/ui/attribution390.png'});
  await investment.getByText('个股收益贡献',{exact:true}).waitFor();
- const exportReport=page.waitForEvent('download');
- await investment.getByRole('button',{name:'下载报告'}).click();
- assert.match((await exportReport).suggestedFilename(),/^ETHAN-year-.*\.txt$/);
+ assert.equal(await investment.getByRole('button',{name:/下载|导出/}).count(),0);
  await investment.getByLabel('报告日期').selectOption('2026');
  const annualHeat=investment.getByRole('group',{name:'月度收益热力图'});
  assert.equal(await annualHeat.getByRole('button').count(),12);
@@ -352,7 +351,7 @@ try{
  await comparisons.getByRole('button',{name:'SPY'}).click();
  await page.locator('#profit-metric').selectOption('twr');
  await page.locator('#profit-metric').selectOption('amount');
- console.log('PASS: intraday, layout, saved filters, report download, benchmark choices and trade follow-up');
+ console.log('PASS: intraday, layout, saved filters, on-screen reports, benchmark choices and trade follow-up');
  assert.match(await page.locator('.performance-curve').innerText(),gap);
  await page.locator('.performance-curve').getByRole('button',{name:'查看当日'}).first().click();
  await calendar.getByRole('heading',{name:'2026-01-06'}).waitFor();
@@ -440,9 +439,10 @@ try{
  await context.setOffline(true);assert.equal(await page.locator('#review-note').inputValue(),'stale note');await context.setOffline(false);assert.equal(await page.locator('#review-note').inputValue(),'stale note');
  await tab.locator('.bottom-nav [data-action="nav-settings"]').click();
  await section('设置','数据管理',tab);
- const download=tab.waitForEvent('download');await tab.locator('[data-action="export"]').click();await(await download).saveAs('.local-data/browser.backup.json');
+ assert.equal(await tab.locator('[data-action="export"]').count(),0);
+ const oldBackup=Buffer.from(JSON.stringify((await (await tab.request.get(base+'/api/state')).json()).state));
  await tab.locator('[data-action="reset"]').click();await tab.locator('#reset-form [type=submit]').click();await tab.waitForSelector('#sheet',{state:'hidden'});
- await tab.locator('#backup-input').setInputFiles('.local-data/browser.backup.json');await tab.locator('#restore-form [type=submit]').click();await tab.waitForSelector('#sheet',{state:'hidden'});
+ await tab.locator('#backup-input').setInputFiles({name:'old.backup.json',mimeType:'application/json',buffer:oldBackup});await tab.locator('#restore-form [type=submit]').click();await tab.waitForSelector('#sheet',{state:'hidden'});
  assert.equal((await(await tab.request.get(base+'/api/state')).json()).state.reviewNote,'newer note');
  const capturedCookie=(await context.cookies()).map(c=>`${c.name}=${c.value}`).join('; ');
  await tab.locator('.bottom-nav [data-action="nav-settings"]').click();await section('设置','账户偏好',tab);await tab.locator('[data-action="logout"]').click();await tab.waitForSelector('#login-form');await page.waitForSelector('#login-form');
@@ -451,4 +451,4 @@ try{
  await login(page);await context.setOffline(true);await page.reload();await page.getByRole('heading',{name:'当前离线'}).waitFor();assert.equal(await page.locator('.bottom-nav').count(),0);
  assert.deepEqual(errors,[]);console.log('PASS: private login, mobile pages, account/trade, notes, conflict protection, backup restore, logout across tabs, revoked cookie, offline lock.');
 }catch(error){console.error('Browser runtime errors:',errors);await testPage?.screenshot({path:'.local-data/browser-failure.png'}).catch(()=>{});throw error;}
-finally{await browser?.close();server.kill();await fs.unlink(dataFile).catch(()=>{});await fs.unlink('.local-data/browser.backup.json').catch(()=>{});}
+finally{await browser?.close();server.kill();await fs.unlink(dataFile).catch(()=>{});}

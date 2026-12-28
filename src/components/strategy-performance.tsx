@@ -162,41 +162,17 @@ type Audit={detail:PaperDetail;bars:unknown[]};
 async function loadDay(day:string,snapshot=false) {
   const audit=await api<Audit>('performance?day='+encodeURIComponent(day)+(snapshot?'&origin=schwab':''));
   if(audit.detail?.day!==day || !Array.isArray(audit.bars)) throw Error('Missing trading day');
-  return audit;
-}
-
-function AuditDownload({name,load}:{name:string; load:()=>unknown}) {
-  const [state,setState]=useState<'ready'|'busy'|'failed'>('ready');
-  const download=async()=>{
-    setState('busy');
-    try {
-      const data=await load();
-      const href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
-      const a=document.createElement('a');
-      a.href=href;
-      a.download=name;
-      a.click();
-      setTimeout(()=>URL.revokeObjectURL(href),1000);
-      setState('ready');
-    } catch { setState('failed'); }
-  };
-  return <button type="button" className="text-button" disabled={state==='busy'} onClick={download}>
-    <Icon name="download" size={15}/>{state==='busy'?'准备中…':state==='failed'?'重新下载':'审计 JSON'}
-  </button>;
+  return audit.detail;
 }
 
 const loadSnapshotDay=(day:string)=>loadDay(day,true);
 
-function Day({detail:d,audit}:{detail:PaperDetail;audit?:Audit}) {
-  const snapshot=useContext(Snapshot);
+function Day({detail:d}:{detail:PaperDetail}) {
   const [selected,setSelected]=useState<PaperAccount>('ai');
   const orders=d.orders.filter(o=>o.account===selected);
   const decision=d.decision;
   return <div className={css.day}>
-    <div className={css.heading}>
-      <p className={css.meta}>美东 {time(d.asOf)} · TQQQ {dollars.format(d.price)} · {dayStatus(d)}</p>
-      <AuditDownload name={'ETHAN_TQQQ_'+(snapshot?'SCHWAB_':'')+d.day+'.json'} load={()=>audit??loadDay(d.day,snapshot)}/>
-    </div>
+    <p className={css.meta}>美东 {time(d.asOf)} · TQQQ {dollars.format(d.price)} · {dayStatus(d)}</p>
     {d.note && <p className={css.meta}>{d.note}</p>}
     {decision && <div className={css.decision}>
       <strong>{time(decision.at)} · {decisions[decision.verdict]}</strong>
@@ -223,17 +199,21 @@ function Day({detail:d,audit}:{detail:PaperDetail;audit?:Audit}) {
   </div>;
 }
 
-function Archive<T>({day,load,children}:{day:string;load:(day:string)=>Promise<T>;children:(audit:T)=>ReactNode}) {
-  const [audit,setAudit]=useState<T|null>(null);
+function Archive<T>({day,load,children}:{day:string;load:(day:string)=>Promise<T>;children:(detail:T)=>ReactNode}) {
+  const [detail,setDetail]=useState<T|null>(null);
   const [failed,setFailed]=useState(false);
   const [retry,setRetry]=useState(0);
   useEffect(()=>{
     let stop=false;
     setFailed(false);
-    void load(day).then(data=>{if(!stop)setAudit(data);}).catch(()=>{if(!stop)setFailed(true);});
+    // Don't fetch for a mount that React immediately discards.
+    queueMicrotask(()=>{
+      if(stop)return;
+      void load(day).then(data=>{if(!stop)setDetail(data);}).catch(()=>{if(!stop)setFailed(true);});
+    });
     return ()=>{stop=true;};
   },[day,retry,load]);
-  if(audit) return children(audit);
+  if(detail) return children(detail);
   return failed?<div className={css.heading}><p role="alert">暂时无法读取记录。</p>
     <button type="button" className="text-button" onClick={()=>setRetry(n=>n+1)}>重试</button>
   </div>:<p role="status">正在读取记录…</p>;
@@ -252,7 +232,7 @@ function DailyLog({details,points,origin}:Performance) {
       <optgroup label="更早的记录">{older.map(p=><option key={p.day} value={p.day}>{p.day}</option>)}</optgroup>
     </select>}
     {archive?<Archive key={archive} day={archive} load={origin?loadSnapshotDay:loadDay}>
-      {audit=><Day detail={audit.detail} audit={audit}/>}
+      {detail=><Day detail={detail}/>}
     </Archive>:details.map(d=><details key={d.day} className={css.entry} open={day===d.day}>
       <summary onClick={e=>{e.preventDefault();setDay(day===d.day?'':d.day);}}>
         <span>{d.day}</span>
@@ -317,17 +297,13 @@ type DerivativeAudit={detail:DerivativeState;bars:DerivativeTick[]};
 async function loadDerivativeDay(day:string,snapshot=false) {
   const audit=await api<DerivativeAudit>('performance?series=derivatives&day='+encodeURIComponent(day)+(snapshot?'&origin=schwab':''));
   if(audit.detail?.day!==day || !Array.isArray(audit.bars)) throw Error('Missing derivatives day');
-  return audit;
+  return audit.detail;
 }
 
 const loadSnapshotDerivativeDay=(day:string)=>loadDerivativeDay(day,true);
-function DerivativeDay({detail:d,audit,historical}:{detail:DerivativeState;audit?:DerivativeAudit;historical:boolean}) {
-  const snapshot=useContext(Snapshot);
+function DerivativeDay({detail:d,historical}:{detail:DerivativeState;historical:boolean}) {
   return <>
-    <div className={css.heading}>
-      <small>美东 {time(d.asOf)} · {d.closed?'已收盘':'盘中'}</small>
-      <AuditDownload name={'ETHAN_DERIVATIVES_'+(snapshot?'SCHWAB_':'')+d.day+'.json'} load={()=>audit??loadDerivativeDay(d.day,snapshot)}/>
-    </div>
+    <p className={css.meta}>美东 {time(d.asOf)} · {d.closed?'已收盘':'盘中'}</p>
     <div className={css.signal}>
       <span>QQQ 早盘 {d.changePct===null?'—':pct(d.changePct,true)}</span>
       <strong>{d.direction==='long'?'看多':d.direction==='short'?'看空':d.changePct!==null?'未达阈值':d.slot==='09:32'?'等待信号':'信号缺失'}</strong>
@@ -381,7 +357,7 @@ function DerivativeLog({points,details}:DerivativePerformance) {
       </option>)}
     </select>
     {detail?<DerivativeDay key={day} detail={detail} historical={!!selected}/>:<Archive key={day} day={day} load={snapshot?loadSnapshotDerivativeDay:loadDerivativeDay}>
-      {audit=><DerivativeDay detail={audit.detail} audit={audit} historical={!!selected}/>}
+      {record=><DerivativeDay detail={record} historical={!!selected}/>}
     </Archive>}
   </section>;
 }

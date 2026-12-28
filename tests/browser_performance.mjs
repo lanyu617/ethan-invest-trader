@@ -1,6 +1,5 @@
 import {isTradingDay,nextDay} from '../src/ai/market-session.ts';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
 import {researchFixture} from './fixtures/research-snapshot.mjs';
 
 function stats(){
@@ -43,7 +42,7 @@ export async function checkPerformance(browser,base,login){
   try {
     const page=await context.newPage();
     await page.clock.setFixedTime(new Date('2026-12-13T13:00:00Z'));
-    const requests=[],errors=[],model=[],days=[],imports=[],research=[],daily=[];
+    const requests=[],errors=[],model=[],days=[],derivativeDays=[],imports=[],research=[],daily=[];
     let mode='empty';
     page.on('pageerror',e=>errors.push(e.message));
     await context.route('**/api/market',route=>route.fulfill({status:503,json:{}}));
@@ -97,6 +96,7 @@ export async function checkPerformance(browser,base,login){
         data.short.points[0].equity.stock=2020;
       }
       if(day && new URL(route.request().url()).searchParams.get('series')==='derivatives') {
+        derivativeDays.push(day);
         return route.fulfill({json:{detail:{...data.derivatives.details[0],day},bars:[{day,slot:'09:32'}]}});
       }
       if(day){
@@ -171,24 +171,13 @@ export async function checkPerformance(browser,base,login){
     await log.getByText(/11:00 成交 \$46.48/).waitFor();
     await log.getByRole('button',{name:'长持',exact:true}).click();
     await log.getByText('当日无委托').waitFor();
-    const verifyDownload=async day=>{
-      const saved=page.waitForEvent('download');
-      await log.getByRole('button',{name:'审计 JSON'}).click();
-      const file=await saved;
-      assert.equal(file.suggestedFilename(),'ETHAN_TQQQ_'+day+'.json');
-      const audit=JSON.parse(await readFile(await file.path(),'utf8'));
-      assert.equal(audit.detail.day,day);
-      assert.equal(audit.detail.parameters.feeRate,.001);
-      assert.equal(audit.bars[0].at,day+'T14:31:00Z');
-    };
     assert.deepEqual(days,[]);
-    await verifyDownload('2026-12-11');
+    assert.equal(await log.getByRole('button',{name:/审计 JSON|下载/}).count(),0);
     const archive=log.getByLabel('查看历史交易日');
     await archive.selectOption('2026-12-09');
     await log.getByText('历史模拟记录').waitFor();
-    const loads=days.length;
-    await verifyDownload('2026-12-09');
-    assert.equal(loads,days.length,'Archive export should reuse the selected day');
+    assert.deepEqual(days,['2026-12-09']);
+    assert.equal(await log.getByRole('button',{name:/审计 JSON|下载/}).count(),0);
     await archive.selectOption('');
     await log.getByText('测试复核依据').waitFor();
     for(const width of [320,390,1100]){
@@ -213,11 +202,8 @@ export async function checkPerformance(browser,base,login){
     }
     await panel.getByLabel('选择衍生品交易日').selectOption('2026-12-10');
     await panel.getByText('净盈亏 +$109.70',{exact:true}).waitFor();
-    const auditFile=page.waitForEvent('download');
-    await panel.getByRole('button',{name:'审计 JSON'}).click();
-    const exported=await auditFile;
-    assert.equal(exported.suggestedFilename(),'ETHAN_DERIVATIVES_2026-12-10.json');
-    assert.equal(JSON.parse(await readFile(await exported.path(),'utf8')).bars[0].slot,'09:32');
+    assert.deepEqual(derivativeDays,['2026-12-10']);
+    assert.equal(await panel.getByRole('button',{name:/审计 JSON|下载/}).count(),0);
     await tab('短线');
     await panel.getByText('指数期权动量',{exact:true}).waitFor();
     await panel.getByText('强势股接力',{exact:true}).waitFor();
@@ -307,10 +293,13 @@ export async function checkPerformance(browser,base,login){
     await monitor.getByText('错过时点').waitFor();
     await log.getByText('2026-12-11',{exact:true}).click();
     await log.getByText('独立持仓模拟').waitFor();
-    const imported=page.waitForEvent('download');
-    await log.getByRole('button',{name:'审计 JSON'}).click();
-    assert.equal((await imported).suggestedFilename(),'ETHAN_TQQQ_SCHWAB_2026-12-11.json');
-    assert.equal(imports.at(-1),'2026-12-11');
+    assert.deepEqual(imports.filter(Boolean),[]);
+    assert.equal(await log.getByRole('button',{name:/审计 JSON|下载/}).count(),0);
+    await archive.selectOption('2026-12-09');
+    await log.getByText('历史模拟记录').waitFor();
+    assert.deepEqual(imports.filter(Boolean),['2026-12-09']);
+    await archive.selectOption('');
+    await log.getByText('独立持仓模拟').waitFor();
     await tab('短线');
     await panel.getByText('+1.00%',{exact:true}).first().waitFor();
     await toLab.click();

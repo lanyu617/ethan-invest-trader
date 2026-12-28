@@ -18,7 +18,6 @@ export function Icon({ name, size = 20 }: { name: string; size?: number }) {
     eye: <><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></>,
     eyeoff: <path d="M3 3l18 18M10 5a11 11 0 0 1 12 7 16 16 0 0 1-3 4M6 6a16 16 0 0 0-4 6s3 7 10 7a12 12 0 0 0 5-1"/>,
     trash: <path d="M4 6h16M9 6V3h6v3m3 0-1 15H7L6 6m4 4v7m4-7v7"/>,
-    download: <path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>,
     plus: <path d="M12 5v14M5 12h14"/>,
     edit: <><path d="M13 6l5 5m-2-8 5 5L8 21H3v-5z"/></>,
     refresh: <path d="M20 5v5h-5M4 19v-5h5M20 10a8.3 8.3 0 0 0-15-3M4 14a8.3 8.3 0 0 0 15 3"/>,

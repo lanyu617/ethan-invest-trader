@@ -4,7 +4,7 @@ import type { AppState } from '../core';
 import { isLegacyReport, portfolioFingerprint, type AnalysisReport, type Budget } from '../ai/types';
 import { ACTION_LABELS } from '../ai/plan';
 import { MAX_LOTS, STANDARD_RULE } from '../ai/snowball';
-import { clearLocalReports, downloadReport, localReports, saveLocalReport } from '../ai/local-reports';
+import { clearLocalReports, localReports, saveLocalReport } from '../ai/local-reports';
 import { api, errorMessage } from '../lib/client-api';
 import { Button, Field, Icon } from './ui';
 import { SectionNav } from './section-nav';
@@ -159,7 +159,7 @@ function ReportDetails({ report, stale, legacy }: { report:AnalysisReport; stale
 function ReportBody({ report, stale, legacy }: { report:AnalysisReport; stale:boolean; legacy:boolean }) {
   const {trading,plan,content,research}=report;
   return <article className={styles.report}>
-    {legacy && <p className="notice">旧版报告仅展示短线部分，请重新生成完整短线分析。下载可保留原报告。</p>}
+    {legacy && <p className="notice">旧版报告仅展示短线部分。</p>}
     {!legacy && <section className="card">
       <h2>{content.summary}</h2>
       <p>{content.regime}</p>
@@ -395,7 +395,7 @@ export const AiAnalysis = memo(function AiAnalysis({ state, owner, active, broke
                 onChange={e=>{setSelectedId(e.target.value);setConfirmClear(false);}}>
                 {reports.map(r=><option key={r.id} value={r.id}>{time(r.createdAt)} · {r.scheduled?'定时 · 两仓滚雪球':isLegacyReport(r)?'历史报告':r.research?'两仓滚雪球':'短线分析'}</option>)}
               </select>
-            </div>:<p className={styles.note}>本机暂无报告。在「今日分析」生成报告后，可在此查看和下载。</p>}
+            </div>:<p className={styles.note}>本机暂无报告。在「今日分析」生成报告后，可在这里回看。</p>}
           {report&&<p className={styles.note}>按北京时间排列。切换报告不会改变今日交易计划。</p>}
           {clearError&&<p role="alert" className="notice">{clearError}</p>}
           {historyReady && (reports.length>0||memory.result.rows.length>0) && <div className={styles.history}>
@@ -471,10 +471,7 @@ export const AiAnalysis = memo(function AiAnalysis({ state, owner, active, broke
           </>}
         </>}
         {report && <>
-          <div className="section-heading">
-            <h2>{report.scheduled?'定时分析报告':'分析报告'}</h2>
-            <button className="text-button" disabled={masked} onClick={()=>downloadReport(report)}>下载</button>
-          </div>
+          <h2 className="section-heading">{report.scheduled?'定时分析报告':'分析报告'}</h2>
           <details className={styles.usage}>
             <summary><span>{time(report.createdAt)} 北京</span><span>{money(report.cost)}</span></summary>
             <p className={styles.note}>{report.model} · 输入 {report.inputTokens} / 输出 {report.outputTokens} token{report.searches?' · 检索 '+report.searches+' 次':''}</p>

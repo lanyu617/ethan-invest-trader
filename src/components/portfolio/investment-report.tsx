@@ -7,40 +7,12 @@ import type { portfolioStats } from '../../lib/portfolio-stats';
 import { Figure, Gain } from './review-panels';
 import { signed } from './shared';
 import { ReportHighlights } from './report-highlights';
-import analytics from './portfolio-analytics.module.css';
 import css from './analysis.module.css';
 import review from './review.module.css';
 
 const {usd,pct}=formatters(false);
 type Report=NonNullable<ReturnType<typeof investmentReport>>;
 const periodList:ReportWindow[]=['day','month','year','all'];
-
-function download(report:Report,scope:ReportWindow){
-  const {start,end,flow}=report;
-  const lines=[
-    'ETHAN Trader · 投资'+(scope==='all'?'总览':windowNames[scope]),
-    start+' 至 '+end+'（美东） · 美元',
-    '期末估算净值 '+usd(report.lastAssets)+'，净入金 '+usd(report.net),
-    '区间损益 '+usd(report.total)+'，净值回报 '+pct(report.nav)+'，时间加权回报 '+pct(report.twr)+'，资金加权年化回报 '+pct(report.xirr),
-    '已实现 '+usd(flow.realized)+'，浮盈亏变化 '+usd(report.change)+'，分红与调整 '+usd(flow.income),
-    '买入 '+flow.buys+' 笔，卖出 '+flow.sold.length+' 笔，卖出胜率 '+pct(flow.stats.winRate)+'，费用 '+usd(flow.fees),
-    '估值点 '+report.days+' 个，含缺口 '+report.gaps+' 个。缺少估值或资金记录时，相应指标留空。','',
-    '个股贡献 · 按期末持仓状态',
-    ...report.rows.map(r=>[
-      r.symbol,r.closed?'已清仓':'持有中','盈亏 '+usd(r.pnl),'贡献 '+pct(r.contribution),
-      '已实现 '+usd(r.realized),'浮盈亏变化 '+usd(r.change),'分红 '+usd(r.dividends),
-      '费用 '+usd(r.fees),'卖出胜率 '+pct(r.stats.winRate),'平均持有 '+(r.stats.avgDays===null?'—':r.stats.avgDays.toFixed(1)+' 天'),
-    ].join(' · ')),
-    '未分配的现金调整及分红 '+usd(report.neutral),'',
-    '净值回报按期初净值加累计入金计算。时间加权回报按日连乘，资金加权回报按 365 天年化，不足 30 天留空。',
-    '费用已计入盈亏。贡献为个股盈亏占区间净盈亏的比例。盘中估值会更新。',
-  ];
-  const link=document.createElement('a');
-  link.download='ETHAN-'+scope+'-'+start+'-'+end+'.txt';
-  link.href=URL.createObjectURL(new Blob(['\ufeff',lines.join('\r\n')],{type:'text/plain;charset=utf-8'}));
-  link.click();
-  setTimeout(()=>URL.revokeObjectURL(link.href),3000);
-}
 
 function Contributions({report}:{report:Report}){
   const [status,setStatus]=usePageState('report.status','all');
@@ -88,10 +60,7 @@ export function InvestmentReport({entries,stats,today,onReview}:{
   return <section className="card" aria-label="投资报告">
     <div className={css.heading}>
       <h2>投资报告</h2>
-      <div className={analytics.links}>
-        <button type="button" className="text-button" onClick={openCapital}>资金管理</button>
-        {data && <button type="button" className="text-button" onClick={()=>download(data,scope)}>下载报告</button>}
-      </div>
+      <button type="button" className="text-button" onClick={openCapital}>资金管理</button>
     </div>
     <div className={css.heading}>
       <div className="range-picker" role="group" aria-label="报告区间">{periodList.map(s=>

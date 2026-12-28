@@ -1,5 +1,4 @@
 .anchor {scroll-margin-top:var(--section-offset)}
-.links {display:flex;gap:14px;flex-wrap:wrap}
 .list,.line,.spots {
   display:grid;
   grid-template-columns:repeat(2,minmax(0,1fr));

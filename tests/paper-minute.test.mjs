@@ -72,8 +72,11 @@ test('origin is insert-only under competing workers, encrypted and isolated by o
   const winner=await ensureOrigin(owner,source,secure);
   const second=await ensureOrigin(owner,{...source,origin:{initial:1}},secure);
   assert.deepEqual(winner,second);
-  assert.equal((await db('read')).revision,1);
-  assert.doesNotMatch(JSON.stringify(await db('read')),/ABC|cash|other|initial/);
+  const stored=await db('read');
+  assert.equal(stored.revision,1);
+  assert.deepEqual(Object.keys(stored.state).sort(),['day','sealed']);
+  // Check JSON keys and values, since the encoded ciphertext can contain e.g. ABC.
+  assert.doesNotMatch(JSON.stringify(stored),/"(?:ABC|cash|other|initial)"/);
   await assert.rejects(readOrigin(owner,protectedStore(snapshotOwner('another'),db)));
   assert.equal(protectedStore(owner,db),db);
 });

@@ -134,10 +134,6 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage,alertId 
     setPage('holdings');
     window.scrollTo({top:0});
   };
-  const exportBackup = () => {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(model.state, null, 2)], { type: 'application/json' }));
-    const a = document.createElement('a'); a.href = url; a.download = `ETHAN_TRADER_${new Date().toISOString().slice(0, 10)}.backup.json`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 3000); notify('备份已导出。');
-  };
   const onAction = (action: string) => {
     if (model.saving) { notify('正在保存，请稍候。'); return; }
     if(action==='manage-watch'||action==='alert-history'){
@@ -164,7 +160,7 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage,alertId 
       window.scrollTo({top:0});
       return;
     }
-    if (managed && (action.startsWith('ledger-') || ['manual-price','record-trade','import','import-legacy','export','reset'].includes(action))) return;
+    if (managed && (action.startsWith('ledger-') || ['manual-price','record-trade','import','import-legacy','reset'].includes(action))) return;
     if (action.startsWith('ledger-edit:')) { setDialog({ kind: 'trade', id: action.slice(12) }); return; }
     if (action.startsWith('ledger-delete:')) { setDialog({ kind: 'delete', id: action.slice(14) }); return; }
     switch (action) {
@@ -174,7 +170,6 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage,alertId 
       case 'mask': run(() => model.save(draft => { draft.preferences.mask = !draft.preferences.mask; })); break;
       case 'logout': run(model.logout); break;
       case 'reload-cloud': run(async () => { await model.load(); notify('已重新载入。'); }); break;
-      case 'export': exportBackup(); break;
       case 'import': fileInput.current?.click(); break;
       case 'import-legacy': try { const raw = localStorage.getItem(LEGACY_KEY); if (!raw) throw new Error('未找到旧版记录。'); setDialog({ kind: 'restore', state: decodeState(raw), legacy: true }); } catch (error) { notify(errorMessage(error)); } break;
       case 'install': run(async () => { if (!await pwa.install()) setDialog({ kind: 'install' }); }); break;
@@ -204,8 +199,8 @@ function PrivateWorkspace({ model, pwa, requestedPage, setRequestedPage,alertId 
       case 'mark': modal = wrap('更新估值', '', <MarkForm {...formProps}/>); break;
       case 'strategy': modal = wrap('策略参数', '', <StrategyForm {...formProps}/>); break;
       case 'delete': modal = wrap('删除这条记录？', '', <SaveForm id="delete-form" label="确认删除" onCancel={close} onSave={async () => { await model.save(draft => { draft.ledger = (draft.ledger ?? []).filter(t => t.id !== dialog.id); }); done('记录已删除。'); }}/>); break;
-      case 'restore': modal = wrap(dialog.legacy ? '导入旧版记录？' : '恢复这份备份？', '将覆盖云端记录，请先导出备份。', <SaveForm id="restore-form" label={dialog.legacy ? '确认导入' : '确认恢复'} onCancel={close} onSave={async () => { await model.save(dialog.state); done('备份已恢复。'); setPage('holdings'); }}><p>{dialog.state.ledger?.length ?? dialog.state.trades.length} 条成交记录</p></SaveForm>); break;
-      case 'reset': modal = wrap('清空云端记录？', '不可撤销，请先导出备份。', <><Button kind="secondary full" onClick={exportBackup}>先导出备份</Button><SaveForm id="reset-form" label="确认清空" onCancel={close} onSave={async () => { await model.save(freshState()); done('云端记录已清空。'); setPage('decision'); }}/></>); break;
+      case 'restore': modal = wrap(dialog.legacy ? '导入旧版记录？' : '恢复这份备份？', '将用备份中的数据替换当前记录，此操作无法撤销。', <SaveForm id="restore-form" label={dialog.legacy ? '确认导入' : '确认恢复'} onCancel={close} onSave={async () => { await model.save(dialog.state); done('备份已恢复。'); setPage('holdings'); }}><p>{dialog.state.ledger?.length ?? dialog.state.trades.length} 条成交记录</p></SaveForm>); break;
+      case 'reset': modal = wrap('清空云端记录？', '清空后无法撤销，请确认不再需要这些记录。', <SaveForm id="reset-form" label="确认清空" onCancel={close} onSave={async () => { await model.save(freshState()); done('云端记录已清空。'); setPage('decision'); }}/>); break;
       case 'privacy': modal = wrap('数据与隐私', '私人账户', <><div className="note-box"><h3>数据保存</h3><p>交易记录保存在云端。定时分析报告和嘉信快照在云端加密保存。</p><p>首页布局、手动报告、执行档案、决策复盘和独立模拟保存在本机。清除浏览器站点数据会移除这些记录。</p></div><div className="note-box"><h3>AI 分析</h3><p>分析使用持仓和可用现金摘要、未完成订单数量与行情。手动勾选后，才会附上相似决策的汇总统计。不会向模型发送账号或密钥，也不会自动下单。</p></div></>); break;
       case 'install': modal = wrap('添加到主屏幕', '在手机浏览器中打开。', <><div className="note-box"><h3>iPhone / iPad</h3><p>Safari → 分享 → 添加到主屏幕。</p></div><div className="note-box"><h3>Android</h3><p>Chrome → 菜单 → 安装应用。</p></div></>); break;
     }

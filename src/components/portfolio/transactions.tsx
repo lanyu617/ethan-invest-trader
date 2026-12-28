@@ -161,7 +161,7 @@ export function Transactions({ state, market, onAction, managed }: PortfolioProp
         </details>}
       </section>
       <section className="card activity">
-        <div className="between"><h2>交易记录 <small className="result-count">{rows.length} 笔</small></h2>{!managed && <button className="icon-button quiet" title="导出备份" aria-label="导出备份" data-action="export" onClick={()=>onAction('export')}><Icon name="download" size={18}/></button>}</div>
+        <h2>交易记录 <small className="result-count">{rows.length} 笔</small></h2>
         {totals&&<section className={style.subtotal} aria-label="筛选小计">
           <div className="between"><h3>筛选小计</h3><small>已计费用 {usd(totals.fees)}</small></div>
           <div>

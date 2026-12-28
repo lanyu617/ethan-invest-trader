@@ -68,7 +68,6 @@ export function Settings({model,onAction,schwab,managed,homeEditor,section,selec
         <h2>数据管理</h2>
         {!managed && model.legacyAvailable && row('导入旧版记录','import-legacy')}
         {row('从云端重新载入','reload-cloud')}
-        {!managed && row('导出备份','export')}
         {!managed && row('恢复备份','import')}
         {row('数据与隐私','privacy')}
         {!managed && row('清空我的记录','reset')}
