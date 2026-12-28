@@ -1,4 +1,5 @@
-import { useMemo,useState } from 'react';
+import { useMemo } from 'react';
+import { usePageState } from '../../hooks/use-page-state';
 import { formatters } from '../../lib/format';
 import { readNotes } from '../../lib/portfolio-review';
 import { securityHistory, type TradeRound } from '../../lib/transaction-insights';
@@ -39,10 +40,12 @@ function EventList({rows,notes,onDay}:{rows:Entry[];notes:Record<string,string>;
 
 export function RoundReview({rounds,reviewNote,onDay,onInspect}:{rounds:TradeRound[];reviewNote?:string;onDay:OnDay;onInspect?:(code:string)=>void}){
   const notes=useMemo(()=>readNotes(reviewNote??''),[reviewNote]);
-  const [limit,setLimit]=useState(20);
-  const [expanded,setExpanded]=useState<Set<string>>(()=>new Set());
+  const key=onInspect?'transactions.closed':'transactions.detail.'+rounds[0]?.symbol;
+  const [limit,setLimit]=usePageState(key+'.limit',20);
+  const [expanded,setExpanded]=usePageState(key+'.expanded',new Set<string>());
   function toggle(id:string,open:boolean){
     setExpanded(previous=>{
+      if(previous.has(id)===open)return previous;
       const next=new Set(previous);
       if(open)next.add(id);
       else next.delete(id);
@@ -59,7 +62,7 @@ export function RoundReview({rounds,reviewNote,onDay,onInspect}:{rounds:TradeRou
       <div><small>按轮胜率</small><strong>{pct(100*wins/closed.length)}</strong></div>
     </div>}
     <p className={style.note}>从建仓到清零计一轮，分批买卖合并。按美东日期计算持有天数，收益率按本轮累计买入支出计算。净盈亏已计费用和持有期间入账的分红。</p>
-    {rounds.slice(0,limit).map(r=><details key={r.rows[0].id} className={style.round}
+    {rounds.slice(0,limit).map(r=><details key={r.rows[0].id} open={expanded.has(r.rows[0].id)} className={style.round}
       onToggle={e=>toggle(r.rows[0].id,e.currentTarget.open)}>
       <summary>
         <span><b>{r.symbol} · 第 {r.index} 轮</b><small>{r.start} 至 {r.end??'持有中'}</small></span>
@@ -72,7 +75,7 @@ export function RoundReview({rounds,reviewNote,onDay,onInspect}:{rounds:TradeRou
         <span>已实现 <Amount n={r.totals.realized}/></span>
         <span>净分红 <b>{usd(r.totals.income)}</b></span>
         <span>费用 <b>{usd(r.totals.fees)}</b></span>
-        {onInspect&&<button type="button" className="text-button" onClick={()=>onInspect(r.symbol)}>{r.symbol} 个股详情 ›</button>}
+        {onInspect&&<button type="button" className="text-button" data-inspect={'round-'+r.rows[0].id} onClick={()=>onInspect(r.symbol)}>{r.symbol} 个股详情 ›</button>}
       </div>
       <EventList rows={r.rows} notes={notes} onDay={onDay}/></>}
     </details>)}

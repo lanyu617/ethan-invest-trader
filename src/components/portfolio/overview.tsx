@@ -1,5 +1,5 @@
 import { usePageState } from '../../hooks/use-page-state';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { marketFor } from '../../portfolio';
 import { portfolioStats } from '../../lib/portfolio-stats';
 import { formatters, localBeijing } from '../../lib/format';
@@ -11,13 +11,28 @@ import { ProfitChart } from './profit-chart';
 import { capitalReturn, currentReturn, rateNames, rateNotes, type RateBasis } from '../../lib/portfolio-returns';
 import { newYorkDay } from '../../ai/market-clock.mjs';
 import css from './analysis.module.css';
+import home from './overview.module.css';
 import styles from './asset-changes.module.css';
 import {AssetChanges} from './asset-changes';
+import {briefStatus,DailyBrief,type BriefProps} from './daily-brief';
 import {windowReturn} from '../../lib/overview-returns';
 
 const windows = [[1,'1日'],[7,'1周'],[30,'1月'],[90,'3月'],[365,'1年'],[0,'全部']] as const;
-const stamp=(at:number)=>localBeijing(new Date(at)).slice(5,16).replace('-','/').replace('T',' ');
+const stamp=(local:string)=>local.slice(5,16).replace('-','/').replace('T',' ');
 type Result = { amount:number|null; rate:number|null };
+
+function SourceTimes({snapshotAt,oldest,count}:{snapshotAt?:number;oldest:number;count:number}) {
+  if(!snapshotAt&&!count)return null;
+  const snapshot=snapshotAt?localBeijing(new Date(snapshotAt)):'';
+  const estimate=count&&Number.isFinite(oldest)?localBeijing(new Date(oldest)):'';
+  const sameDay=snapshot.slice(0,10)===estimate.slice(0,10);
+  return <small className={'source-stamp '+home.times}>
+    {snapshot && <span>快照 {stamp(snapshot)}</span>}
+    {count>0 && <span>{estimate?(count>1?'持仓最早报价 ':'估算报价 ')+(sameDay?estimate.slice(11,16):stamp(estimate)):
+      <strong>持仓报价不全</strong>}</span>}
+    {(snapshot||estimate) && <span>北京</span>}
+  </small>;
+}
 
 function ReturnRow({name,result,masked}:{name:string; result:Result; masked:boolean}) {
   return <tr><th scope="row">{name}</th>
@@ -29,13 +44,14 @@ function ReturnRow({name,result,masked}:{name:string; result:Result; masked:bool
 export function Overview({ state, market, onAction, quote, account, live, pending, snapshotAt, available, brief, historyWarning, intraday, layout }: PortfolioProps & {
   intraday?:React.ReactNode;layout?:{order:Record<string,number>;hidden:string[]};
   pending?:string|null;account?:BrokerAccount;live?:React.ReactNode;quote:React.ReactNode;
-  brief?:React.ReactNode;snapshotAt?:number;available?:number|null;historyWarning?:React.ReactNode;
+  brief?:BriefProps;snapshotAt?:number;available?:number|null;historyWarning?:React.ReactNode;
 }) {
   const masked=state.preferences.mask;
   const {usd,pct}=formatters(masked);
   const [range,setRange]=usePageState('overview.range',0);
   const [basis,setBasis]=usePageState<RateBasis>('overview.basis','nav');
-  const [showBasis,setShowBasis]=useState(false);
+  const [showBasis,setShowBasis]=usePageState('overview.showBasis',false);
+  const [showFormula,setShowFormula]=usePageState('overview.showFormula',false);
   const stats=useMemo(()=>portfolioStats(state.ledger??[],market,state.ledgerSplits),
     [state.ledger,state.ledgerSplits,market]);
   const {b,peaks,curve,daily,points}=stats;
@@ -62,6 +78,8 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
   const stock=account ? account.positions.every(p=>p.value!==null) ? account.positions.reduce((n,p)=>n+p.value!,0) : null : pending ? null : b.marketValue;
   const allocation=total && total>0 && stock!==null?stock/total*100:null;
   const oldest=held.length?Math.min(...held.map(p=>Date.parse(marketFor(market,p.symbol)?.at??''))):NaN;
+  const info=brief && briefStatus(brief);
+  const plan=brief && info && <DailyBrief info={info} onAction={brief.onAction}/>;
   return <>
     <h1 className="visually-hidden">投资总览</h1>
     <LegacyNotice state={state}/>
@@ -70,7 +88,6 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
         <div className="balance-line">
           <div><div className="account-label">{account?'账户净值':'总资产'} <span>USD</span></div>
             <div className="value-big num">{usd(total)}</div>
-            {snapshotAt && <small className="source-stamp">快照 {stamp(snapshotAt)} 北京</small>}
           </div>
           {daily && <div className="daily-change">
             <div className="account-label">美东 {daily.key.slice(5).replace('-','/')} 收益</div>
@@ -78,16 +95,8 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
           </div>}
           {!daily && !pending && b.bought>0 && <small>日收益待估值</small>}
         </div>
-        <div className="balance-detail">
-          <div><small>持仓市值</small><strong className="num">{usd(stock)}</strong></div>
-          <div><small>现金余额</small><strong className="num">{usd(account ? account.cash : pending ? null : b.cash)}</strong></div>
-          {account && <><div><small>可用现金</small><strong className="num">{usd(available)}</strong></div>
-          <div><small>持仓占比</small><strong className="num">{pct(allocation)}</strong></div></>}
-        </div>
-        {account && !masked && allocation!==null && allocation>=0 && allocation<=100 &&
-          <div className="allocation-bar" aria-hidden="true"><span style={{width:allocation+'%'}}/></div>}
-        {!masked && !pending && daily && <AssetChanges entries={state.ledger??[]} points={points} onAction={onAction}/>}
-        {brief}
+        <SourceTimes snapshotAt={snapshotAt} oldest={oldest} count={account&&!pending&&!masked?held.length:0}/>
+        {info?.priority && plan}
         {historyWarning}
         {pending ? <p className="small">对账完成后显示收益和持仓成本。</p> : <>
         {b.cash===null && <p className="small">等待账户资金信息</p>}
@@ -101,7 +110,6 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
               </select>}
             </div>
             <div className={`total-gain num ${tone(amount,masked)}`}>{signed(amount,masked)} <span className={tone(rate,masked)}>{signed(rate,masked,true)}{basis==='xirr' && !masked?' 年化':''}</span></div>
-            {account && held.length>0 && <small className="source-stamp">{Number.isFinite(oldest)?(held.length>1?'持仓最早报价 ':'估算报价 ')+stamp(oldest):'持仓报价不全'}</small>}
           </div>
           {!masked && (curve.length>1||!!intraday) && <div className="range-picker" role="group" aria-label="收益曲线时间">
             {windows.map(([days,title])=><button key={days} onClick={()=>setRange(days)} aria-pressed={days===range}>{title}</button>)}
@@ -116,11 +124,21 @@ export function Overview({ state, market, onAction, quote, account, live, pendin
         {!masked && (showIntraday ? intraday : visible.length>1 || visible[0]?.gapReason ? <ProfitChart curve={visible} metric="amount" year="" label={title+'走势'} compact onReview={day=>onAction('calendar:'+day)}/> :
           visible.length===1?<p className="section-note">当前区间只有一天数据，累计两天后显示收益曲线。</p>:
           <div className="empty chart-empty"><Icon name="chart" size={32}/><p>{b.bought ? '等待持仓估值' : '还没有收益记录'}</p></div>)}
-        {!masked && (b.bought>0 || b.deposits>0) && <details className={css.formula}>
+        {!masked && (b.bought>0 || b.deposits>0) && <details className={css.formula} open={showFormula} onToggle={e=>setShowFormula(e.currentTarget.open)}>
           <summary>{rate===null?'收益率待估值 · ':''}{rateNames[basis]}如何计算</summary>
           <p>{interval&&basis==='cost'?'区间收益除以期初持仓市值与期间买入支出之和。':rateNotes[basis]}{rate===null&&basis!=='cost'?' 请核对资金流水、持仓报价及有效天数。':''}</p>
         </details>}
         </>}
+        <div className="balance-detail">
+          <div><small>持仓市值</small><strong className="num">{usd(stock)}</strong></div>
+          <div><small>现金余额</small><strong className="num">{usd(account ? account.cash : pending ? null : b.cash)}</strong></div>
+          {account && <><div><small>可用现金</small><strong className="num">{usd(available)}</strong></div>
+          <div><small>持仓占比</small><strong className="num">{pct(allocation)}</strong></div></>}
+        </div>
+        {account && !masked && allocation!==null && allocation>=0 && allocation<=100 &&
+          <div className="allocation-bar" aria-hidden="true"><span style={{width:allocation+'%'}}/></div>}
+        {!masked && !pending && daily && <AssetChanges entries={state.ledger??[]} points={points} onAction={onAction}/>}
+        {!info?.priority && plan}
       </section>
       {!layout?.hidden.includes('market') && <div data-home="market" style={cardStyle('market')} className={'card market-card'+(!quote?' watchlist':'')}>
         {quote}

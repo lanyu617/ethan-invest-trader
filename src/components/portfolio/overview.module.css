@@ -1,0 +1,10 @@
+small.times {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:baseline;
+  gap:2px 8px;
+  color:var(--muted);
+  font-variant-numeric:tabular-nums;
+}
+.times strong {color:var(--amber)}
+.times span {white-space:nowrap}

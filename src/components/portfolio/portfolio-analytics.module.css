@@ -8,7 +8,7 @@
 .list {font-size:13px}
 .list dt,.line small,.spots small {display:block;color:var(--muted);font-size:12px}
 .list dd,.line strong,.spots strong {display:block;margin:2px 0 0;font-weight:600}
-.line strong {font-size:16px}
+.line strong {font-size:var(--figure-size)}
 .track {display:block;overflow:hidden;border-radius:12px;background:#dde6f5;height:5px;grid-column:1/-1}
 .track i {display:block;background:var(--accent);height:100%;border-radius:inherit}
 .picker {width:100%}

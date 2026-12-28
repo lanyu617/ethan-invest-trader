@@ -18,7 +18,13 @@
   --amber:#935c04;
   --soft-blue:#edf3ff;
   --gap:16px;
-  --pad:22px;
+  --pad:20px;
+  --card-radius:18px;
+  --control-radius:10px;
+  --control-height:36px;
+  --heading-size:17px;
+  --metric-size:20px;
+  --figure-size:16px;
   --page-width:1152px;
 }
 * { box-sizing:border-box }
@@ -38,7 +44,7 @@ svg { display:block; flex-shrink:0 }
 h1,h2,h3,p { margin:0 }
 h1,h2,h3,strong,th { font-weight:600 }
 h1 { font-size:24px; line-height:1.35; letter-spacing:-.02em }
-h2 { font-size:17px; line-height:1.45 }
+h2 { font-size:var(--heading-size); line-height:1.4; letter-spacing:-.012em }
 h3 { font-size:15px }
 p,small,.muted,.label { color:var(--muted) }
 small,.small,.label { font-size:13px }
@@ -51,17 +57,19 @@ small,.small,.label { font-size:13px }
 .skip-link:focus { position:fixed; z-index:100; top:8px; left:8px; padding:10px; background:var(--card) }
 .between,.actions,.form-actions,.section-heading { display:flex; align-items:center; gap:12px }
 .between,.section-heading { justify-content:space-between }
-.section-heading { margin:20px 0 12px }
+.section-heading { margin:var(--pad) 0 var(--gap) }
 .page-intro { margin:0 0 5px }
 .full { width:100% }
 .button,.text-button,.icon-button {
   display:inline-flex; align-items:center; justify-content:center; gap:6px;
-  font-weight:500; border-radius:8px; transition:background-color .15s,color .15s;
+  font-weight:500; border-radius:var(--control-radius); transition:background-color .15s,color .15s;
 }
 .button { min-height:42px; padding:8px 16px; font-weight:600; line-height:1.4; border:1px solid transparent }
 .button.primary { background:var(--accent); color:white }
 .button.secondary { background:var(--card); border-color:#ced3de; color:var(--ink) }
-.text-button { font-size:13px; color:var(--accent); min-height:36px }
+.text-button { font-size:13px; color:var(--accent); min-height:var(--control-height) }
+:is(.button,.text-button,.icon-button,.range-picker button,.period-tabs button,.calendar-metrics button):active:not(:disabled) {filter:brightness(.91)}
+.text-button:active:not(:disabled),.icon-button:active:not(:disabled) {background:var(--soft-blue)}
 .icon-button { color:var(--muted); width:38px; height:38px; flex:none }
 .icon-button.quiet { width:32px; height:32px; margin:-4px -5px -4px 0 }
 @media(hover:hover) {
@@ -69,7 +77,7 @@ small,.small,.label { font-size:13px }
   .button.secondary:hover:not(:disabled),.icon-button:hover:not(:disabled) { background:var(--surface); color:var(--ink) }
   .text-button:hover,.setting-row:hover { color:#174bcc }
 }
-.card { min-width:0; padding:var(--pad); margin:0 0 var(--gap); background:var(--card); border:1px solid var(--line); border-radius:19px; box-shadow:0 3px 12px #192e5a06,0 1px 2px #192e5a04; overflow-wrap:anywhere }
+.card { min-width:0; padding:var(--pad); margin:0 0 var(--gap); background:var(--card); border:1px solid var(--line); border-radius:var(--card-radius); box-shadow:0 3px 12px #192e5a06,0 1px 2px #192e5a04; overflow-wrap:anywhere }
 .card:last-child { margin-bottom:0 }
 .info-row,.setting-row { display:flex; align-items:center; gap:14px; min-height:50px; padding:11px 0; border-bottom:1px solid var(--line) }
 .info-row { justify-content:space-between }
@@ -83,7 +91,7 @@ small,.small,.label { font-size:13px }
 details>summary { cursor:pointer; font-size:14px; font-weight:500 }
 summary::marker { color:var(--dim) }
 details[open]>summary { margin-bottom:14px }
-.notice,.offline-bar,.form-error { color:var(--amber); background:#fff6e6; border-radius:8px; margin:0 0 14px; font-size:13px; padding:10px 14px }
+.notice,.offline-bar,.form-error { color:var(--amber); background:#fff6e6; border-radius:var(--control-radius); margin:0 0 var(--gap); font-size:13px; padding:10px 14px }
 .section-note { font-size:12px; margin:10px 0; color:var(--muted) }
 
 /* Navigation */
@@ -125,14 +133,14 @@ details[open]>summary { margin-bottom:14px }
 .balance-detail { justify-content:flex-start; margin:18px 0 4px; gap:0 }
 .balance-detail>div+div { padding-left:28px; margin-left:28px; border-left:1px solid var(--line) }
 .balance-detail small { margin-right:14px }
-.balance-detail strong { font-size:16px; letter-spacing:-.015em }
+.balance-detail strong { font-size:var(--figure-size); letter-spacing:-.015em }
 .curve-top { flex-wrap:wrap; border-top:1px solid var(--line); padding:18px 0 10px; margin-top:18px }
 .curve-top h2 { font-size:13px; font-weight:500; color:var(--muted) }
 .total-gain { font-size:21px; font-weight:600; margin-top:2px; letter-spacing:-.015em }
 .chart-empty { display:grid; place-content:center; min-height:185px; flex:1 }
-.range-picker,.period-tabs,.calendar-metrics { display:inline-flex; background:var(--surface); padding:3px; border-radius:8px }
-.range-picker button,.period-tabs button,.calendar-metrics button { min-height:29px; padding:2px 12px; font-size:13px; color:var(--muted); border-radius:6px; white-space:nowrap }
-.range-picker button[aria-pressed=true],.period-tabs button.active,.calendar-metrics button[aria-pressed=true] { color:var(--ink); background:white; box-shadow:0 1px 3px #13172217; font-weight:600 }
+.range-picker,.period-tabs,.calendar-metrics { display:inline-flex; background:var(--surface); padding:3px; border-radius:var(--control-radius) }
+.range-picker button,.period-tabs button,.calendar-metrics button { min-height:var(--control-height); padding:2px 12px; font-size:13px; color:var(--muted); border-radius:7px; white-space:nowrap }
+.range-picker button[aria-pressed=true],.period-tabs button.active,.calendar-metrics button[aria-pressed=true] { color:var(--accent); background:var(--card); box-shadow:0 1px 3px #13172217; font-weight:600 }
 .market-card { padding:0 }
 .quote-strip { display:grid; align-items:center; grid-template-columns:1fr auto; gap:12px }
 .market-card .quote-strip { padding:18px var(--pad) }
@@ -174,10 +182,10 @@ details[open]>summary { margin-bottom:14px }
 .ledger-grid { grid-template-columns:minmax(0,.92fr) minmax(0,1.08fr) }
 .ledger-grid>div,.settings-grid>div { min-width:0 }
 .review-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px }
-.metric-mini strong { display:block; font-size:20px; letter-spacing:-.015em; margin-top:4px }
+.metric-mini strong { display:block; font-size:var(--metric-size); letter-spacing:-.015em; margin-top:4px }
 .account-details { margin-top:16px; padding-top:12px; border-top:1px solid var(--line) }
 .account-details summary { font-size:13px; color:var(--muted) }
-.account-details .metric-mini strong { font-size:15px }
+.account-details .metric-mini strong { font-size:var(--figure-size) }
 .activity .range-picker { margin:16px 0 4px }
 .trade-row { border-bottom:1px solid var(--line); padding:16px 0 10px }
 .trade-row:last-child { border:0; padding-bottom:0 }
@@ -205,7 +213,7 @@ details[open]>summary { margin-bottom:14px }
 .journal .button { width:auto; margin-left:auto; display:flex }
 .journal .field span { color:var(--ink); font-size:16px; font-weight:600 }
 .period-tabs { display:flex; margin:18px 0 12px }
-.period-tabs button { flex:1; min-height:32px }
+.period-tabs button { flex:1 }
 .calendar-navigation strong { text-align:center; font-size:15px; flex:1 }
 .calendar-navigation button { width:38px; height:36px; border-radius:6px; font-size:24px; line-height:1 }
 .calendar-navigation button:disabled { opacity:.2 }
@@ -258,6 +266,7 @@ input[type=datetime-local],input[type=date] { font-size:14px; text-align:left }
 .note-box p { font-size:13px }
 .toast { position:fixed; z-index:20; left:50%; bottom:calc(32px + env(safe-area-inset-bottom)); transform:translate(-50%,6px); padding:11px 18px; background:var(--ink); color:white; border-radius:9px; opacity:0; pointer-events:none; font-size:13px; width:max-content; max-width:calc(100% - 30px); transition:opacity .16s,transform .16s }
 .toast.visible { opacity:1; transform:translate(-50%,0) }
+.toast.error {background:#852a35;overflow-wrap:anywhere}
 .login-page { grid-template-columns:minmax(0,396px) }
 .login-panel { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:34px }
 .login-panel h1 { margin:32px 0 20px; font-size:23px }
@@ -286,6 +295,7 @@ input[type=datetime-local],input[type=date] { font-size:14px; text-align:left }
 @media(max-width:800px) {
   :root {
     --gap:12px; --pad:16px; --mast-height:56px;
+    --card-radius:16px; --heading-size:16px; --metric-size:18px; --figure-size:15px;
     --nav-height:66px;
     --nav-bottom:max(14px,env(safe-area-inset-bottom,0px));
     --nav-clearance:calc(var(--nav-height) + var(--nav-bottom) + 16px);
@@ -293,14 +303,13 @@ input[type=datetime-local],input[type=date] { font-size:14px; text-align:left }
   }
   .page { max-width:620px; padding:16px 0 var(--nav-clearance) }
   .page-intro { margin:2px 2px 3px }
-  h1 { font-size:22px }
-  h2 { font-size:16px }
+  h1 { font-size:20px }
   .header-inner { height:55px; max-width:620px }
   .brand { gap:7px }
   .brand-mark { width:29px; height:29px; border-radius:8px }
   .brand strong { font-size:16px }
   .header-actions { gap:8px }
-  .header-actions .button { min-height:33px; font-size:13px; padding:6px 12px }
+  .header-actions .button { min-height:var(--control-height); font-size:13px; padding:6px 12px }
   .bottom-nav {
     --nav-pad:5px;
     position:fixed; z-index:12; left:0; right:0; bottom:var(--nav-bottom);
@@ -353,13 +362,12 @@ input[type=datetime-local],input[type=date] { font-size:14px; text-align:left }
   .balance-detail { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); margin:12px 0 0 }
   .balance-detail>div+div { padding:0 0 0 20px; margin:0 }
   .balance-detail small { margin-bottom:0; font-size:12px }
-  .balance-detail strong { font-size:15px }
   .curve-top { padding:13px 0 7px; margin-top:13px; gap:4px }
   .curve-top h2 { font-size:12px }
   .total-gain { font-size:17px; margin-top:0 }
   .total-gain span { font-size:12px; margin-left:0 }
-  .range-picker button,.calendar-metrics button { font-size:12px; min-height:28px; padding:1px 9px }
-  .curve-top .range-picker button { min-height:28px; padding-inline:7px }
+  .range-picker button,.calendar-metrics button { font-size:12px; padding:1px 9px }
+  .curve-top .range-picker button { padding-inline:7px }
   .market-card { grid-row:1; display:flex; align-items:center; justify-content:space-between; padding:0 var(--pad) }
   .quote-strip,.performance-curve .quote-strip { display:flex; flex:1; gap:12px; padding:0; justify-content:space-between; min-width:0 }
   .market-card .quote-strip { padding:10px 0 }
@@ -387,11 +395,9 @@ input[type=datetime-local],input[type=date] { font-size:14px; text-align:left }
   .journal .button { width:100% }
 }
 @media(max-width:520px) {
-  :root { --gap:10px }
   .page,.header-inner { width:calc(100% - 24px) }
   .header-inner { padding-inline:4px }
   .page { padding-top:12px }
-  .card { border-radius:17px }
   .login-page { background:white; align-content:start; padding-top:max(62px,14dvh) }
   .login-panel { border:0; border-radius:0; padding:0 }
   .login-panel h1 { margin:42px 0 26px; font-size:26px }
@@ -406,7 +412,7 @@ input[type=datetime-local],input[type=date] { font-size:14px; text-align:left }
   .profit-calendar { padding-inline:12px }
 }
 @media(max-width:375px) {
-  :root { --pad:12px }
+  :root { --pad:12px; --gap:10px; --figure-size:14px; --metric-size:17px }
   .page,.header-inner { width:calc(100% - 16px) }
   .header-actions { gap:3px }
   .brand strong { font-size:15px }
@@ -422,10 +428,8 @@ input[type=datetime-local],input[type=date] { font-size:14px; text-align:left }
   .returns-table td,.returns-table th { font-size:12px }
   .returns-table th:first-child { width:38% }
   .returns-table th:last-child { width:25% }
-  .balance-detail strong { font-size:14px }
   .position-row { gap:4px; font-size:11px }
   .position-row strong { font-size:12px }
-  .metric-mini strong { font-size:17px }
   .calendar-grid,.calendar-weekdays { gap:3px }
   .calendar-grid-day .calendar-cell-label { font-size:11px }
   .calendar-grid-week .calendar-cell-label { font-size:10px }
@@ -437,8 +441,6 @@ input[type=datetime-local],input[type=date] { font-size:14px; text-align:left }
   *,*::before,*::after { scroll-behavior:auto!important; transition:none!important }
 }
 .broker-status,.broker-quotes { font-size:13px; font-variant-numeric:tabular-nums; color:var(--muted) }
-.broker-status { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin:0 0 8px }
-.broker-status.warning { color:var(--amber) }
 .broker-quotes { padding:12px var(--pad); border-top:1px solid var(--line) }
 .broker-quotes summary { display:grid; grid-template-columns:1fr auto minmax(75px,auto); align-items:center; gap:8px; cursor:pointer; min-height:38px; color:var(--ink) }
 .broker-quotes summary span:last-child { text-align:right }
@@ -459,15 +461,19 @@ input[type=datetime-local],input[type=date] { font-size:14px; text-align:left }
 .header-actions [data-action="sync-broker"] {--accent:#2962ff}
 .header-actions [data-action="record-trade"] {color:#1852bc;background:#e9f1ff;border:1px solid #d7e6ff;min-height:36px;padding:6px 12px;border-radius:12px}
 .header-actions [data-action="record-trade"]:hover {color:#123f92;background:#dceaff}
-.broker-status {display:block;margin:0 3px 12px}
-.broker-health,.broker-orders {display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;font-size:13px}
-.broker-health .text-button,.broker-orders>span:last-child {flex-shrink:0}
-.broker-health .text-button {min-height:32px}
-.health-label {display:flex;gap:8px;align-items:center}
-.health-label::before {content:"";flex:none;width:7px;height:7px;border-radius:100%;background:var(--positive);box-shadow:0 0 0 3px #00857515}
-.warning .health-label::before {background:#c57b0e;box-shadow:0 0 0 3px #c57b0e15}
-.broker-orders {min-height:30px;text-align:left;color:var(--muted);font-size:12px}
-.broker-orders:hover {color:var(--accent)}
+.broker-status {margin:-8px 0 var(--gap)}
+.broker-health {display:flex;align-items:center;gap:clamp(10px,3vw,26px);padding:0 3px;flex-wrap:wrap}
+.broker-health button {display:inline-flex;border-radius:6px;align-items:center;gap:3px;min-height:var(--control-height);font-size:inherit}
+.health-label {margin-right:auto}
+.health-label svg {transform:rotate(90deg)}
+.health-label[aria-expanded=true] svg {transform:rotate(-90deg)}
+.health-label::before {content:"";width:7px;height:7px;margin-right:4px;border-radius:100%;background:var(--positive);box-shadow:0 0 0 3px #00857515}
+.health-label.warning {color:var(--amber)}
+.health-label.warning::before {background:#c57b0e;box-shadow:0 0 0 3px #c57b0e15}
+.broker-orders:hover,.health-label:hover,.health-label[aria-expanded=true] {color:var(--accent)}
+#sync-details {display:flex;flex-wrap:wrap;gap:4px 18px;padding:6px 3px;font-size:12px}
+.broker-alert {color:var(--amber);background:#fff5e2;padding:9px 12px;border-radius:var(--control-radius);overflow-wrap:anywhere}
+.broker-alert>div+div {margin-top:4px}
 .account-label span {background:#dfecfd;color:#3c5f91;font-weight:650;letter-spacing:.03em}
 .value-big {font-weight:720}
 .balance-detail small {display:block;font-size:13px;margin-bottom:3px}
@@ -505,8 +511,9 @@ input[type=datetime-local],input[type=date] { font-size:14px; text-align:left }
   .market-card.watchlist {grid-row:auto}
   .page-decision .market-card.watchlist .broker-quotes {flex:auto;order:0;padding:16px var(--pad) 6px}
   .app-header {background:var(--card)}
-  .broker-status {margin-bottom:10px}
-  .broker-health,.broker-health .text-button {font-size:12px}
+  .broker-status {margin:-6px 0 6px;font-size:12px}
+  .broker-health {row-gap:0}
+  .broker-alert {padding:8px 10px;margin-bottom:var(--gap)}
   .balance-detail {padding:12px}
   .balance-detail>div+div {padding-left:12px}
   .balance-detail small {font-size:12px}
@@ -514,8 +521,6 @@ input[type=datetime-local],input[type=date] { font-size:14px; text-align:left }
   .login-page {padding-inline:16px}
 }
 @media(min-width:801px) {
-  .broker-status {display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
-  .broker-health,.broker-orders {width:auto;gap:20px}
   .bottom-nav {align-items:center;gap:clamp(2px,.75vw,12px)}
   .nav-item {height:40px;padding:0 clamp(5px,1vw,16px);border:0;border-radius:12px}
   .nav-item.active {background:#eaf1ff}
@@ -557,7 +562,7 @@ input[type=datetime-local],input[type=date] { font-size:14px; text-align:left }
   .brief-detail,.daily-brief p {font-size:12px}
   .source-stamp {font-size:11px}
   .overview .curve-top .range-picker {display:grid;grid-template-columns:repeat(6,1fr);width:100%;margin-top:8px}
-  .overview .curve-top .range-picker button {min-height:32px;padding-inline:2px}
+  .overview .curve-top .range-picker button {min-height:var(--control-height);padding-inline:2px}
   .overview .market-card.watchlist {order:2}
   .overview .return-card {order:3}
   .overview .watchlist .analysis-link {width:100%}
@@ -568,7 +573,6 @@ input[type=datetime-local],input[type=date] { font-size:14px; text-align:left }
 .page:has([data-section-nav]) :is(input,textarea,select,summary,button):not([data-section]) {
   scroll-margin-top:var(--section-offset);
 }
-.app-header .button {border-radius:10px}
 .page-settings {max-width:1000px}
 .settings-grid>.card {margin-bottom:0}
 .settings-grid>.card:only-child {grid-column:1/-1}
@@ -600,18 +604,13 @@ input[type=datetime-local],input[type=date] { font-size:14px; text-align:left }
 .overview .curve-top {align-items:flex-end;gap:10px}
 .overview .section-note {margin:0 0 8px}
 .account-summary .range-picker {margin-bottom:1px}
-.account-summary .range-picker button {min-height:32px}
-.account-summary .range-picker button[aria-pressed=true] {color:var(--accent)}
 .overview .curve-top select {min-height:30px;padding-block:3px}
 .overview .return-card {display:flex;flex-direction:column}
 .return-card .review-shortcut {margin-top:auto;padding-top:12px}
-.overview .card>h2,.settings-grid h2 {letter-spacing:-.012em}
 @media(min-width:1080px) {
   .balance-detail>div:nth-child(3) {border-left:1px solid var(--line)}
 }
 @media(max-width:800px) {
-  .page .page-intro h1 {font-size:20px}
-  .overview .card {border-radius:16px}
   .balance-detail {padding-block:11px}
   .overview .curve-top {display:block;padding:0 0 7px;margin-top:15px}
   .overview .curve-top>div:first-child {display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap}
@@ -620,7 +619,6 @@ input[type=datetime-local],input[type=date] { font-size:14px; text-align:left }
   .overview .total-gain {font-size:19px;line-height:1.35;margin:0}
   .daily-change .num {flex-direction:column;align-items:flex-end;gap:3px}
   .balance-line .value-big {font-size:clamp(25px,7.9vw,34px);line-height:1.18}
-  .broker-orders {min-height:32px}
   .overview .review-shortcut {padding-top:8px}
   .settings-grid .setting-row {font-size:14px}
   .performance-controls {flex-wrap:wrap;gap:6px}

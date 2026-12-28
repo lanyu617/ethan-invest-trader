@@ -14,7 +14,7 @@
   border-radius:13px;
   background:var(--surface);
 }
-.summary strong {display:block;font-size:20px;letter-spacing:-.02em}
+.summary strong {display:block;font-size:var(--metric-size);letter-spacing:-.02em}
 .summary small {font-size:12px}
 .note {font-size:12px;line-height:1.65;margin-top:10px}
 .numbers {
@@ -63,16 +63,21 @@
   font-size:12px;
   color:var(--muted);
 }
+.legend {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 8px}
 .legend span,.markerKey span {display:inline-flex;align-items:center;gap:4px}
+.legend span {flex-wrap:wrap;row-gap:1px}
+.legend b {width:100%;color:var(--ink);font-size:13px}
 .legend span::before {content:"";display:inline-block;width:12px;border-top:2px solid var(--accent)}
 .legend span:nth-child(2)::before {border-top:2px dashed var(--amber)}
 .legend span:last-child::before {border-color:var(--positive)}
-.legend b {color:var(--ink)}
 .plot {
   height:210px;
   position:relative;
   margin:14px 4px 3px;
   touch-action:pan-y pinch-zoom;
+  user-select:none;
+  -webkit-user-select:none;
+  -webkit-touch-callout:none;
   cursor:crosshair;
 }
 .plot svg {width:100%;height:100%;overflow:visible;fill:none}
@@ -80,6 +85,20 @@
 .plot small {position:absolute;right:0;top:0;background:#ffffffcf;font-size:11px;pointer-events:none}
 .plot small+small {top:70%}
 .plot i {position:absolute;pointer-events:none}
+.dot {
+  width:10px;height:10px;
+  background:var(--accent);
+  border:2px solid white;
+  box-shadow:0 0 0 5px #225edb29;
+  border-radius:50%;
+  transform:translate(-50%,-50%);
+}
+.date {
+  position:absolute;top:4px;z-index:1;pointer-events:none;
+  background:#192233;color:white;border-radius:8px;
+  padding:5px 8px;font-size:12px;
+  box-shadow:0 3px 10px #12223a24;
+}
 .buy,.sell {display:inline-block;width:9px;height:9px;box-shadow:0 0 0 1px white}
 .buy {background:var(--positive);border-radius:50%}
 .sell {background:var(--negative);transform:rotate(45deg)}
@@ -88,14 +107,12 @@
 .axis {display:flex;justify-content:space-between;color:var(--muted);font-size:11px}
 .markerKey {margin:8px 0}
 .markerKey span:last-child {margin-left:auto}
-.selected {padding:3px 10px;border-radius:9px;background:var(--surface)}
+.selected {padding:6px 0;color:var(--ink);justify-content:center}
 @media(max-width:900px){.columns {grid-template-columns:minmax(0,1fr)}}
 @media(max-width:480px){
   .summary {gap:8px;padding:11px 12px}
-  .summary strong {font-size:17px}
   .round summary {grid-template-columns:minmax(0,1.35fr) minmax(0,1fr) 13px;gap:5px;font-size:13px}
   .round summary small {font-size:11px}
   .plot {height:175px}
   .numbers {font-size:12px;gap:6px 12px}
-  .legend {gap:4px 8px}
 }

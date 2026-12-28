@@ -1,4 +1,5 @@
 import {useMemo} from 'react';
+import {usePageState} from '../../hooks/use-page-state';
 import {dayChanges} from '../../lib/overview-returns';
 import type {Valuation} from '../../lib/portfolio-returns';
 import type {Entry} from '../../portfolio';
@@ -9,13 +10,14 @@ import css from './asset-changes.module.css';
 
 export function AssetChanges({points,entries,onAction}:{points:Valuation[];entries:Entry[];onAction:(action:string)=>void}){
   const report=useMemo(()=>dayChanges(points,entries),[points,entries]);
+  const [expandedDay,expand]=usePageState('overview.changesDay','');
   if(!report)return null;
   const {day,rows,pnl,neutral,fees,deposits,withdrawals,change}=report;
   const amount=(n:number|null)=><b className={tone(n,false)}>{signed(n,false)}</b>;
-  return <details className={css.changes}>
+  return <details className={css.changes} open={expandedDay===day} onToggle={e=>expand(e.currentTarget.open?day:'')}>
     <summary>当日资产变化 <span>美东 {day.slice(5).replace('-','/')}</span><Icon name="chevron" size={14}/></summary>
     <div className={css.content}>
-      {rows.map(row=><button type="button" className={css.line} key={row.symbol} onClick={()=>onAction('security:'+row.symbol)}>
+      {rows.map(row=><button type="button" className={css.line} key={row.symbol} data-inspect={'change-'+row.symbol} onClick={()=>onAction('security:'+row.symbol)}>
         <span>{row.symbol} <Icon name="chevron" size={12}/></span>{amount(row.pnl)}
       </button>)}
       {Math.abs(neutral)>=.005&&<div className={css.line}>分红、利息与调账{amount(neutral)}</div>}

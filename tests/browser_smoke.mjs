@@ -13,6 +13,8 @@ import {checkPush} from './browser_push.mjs';
 import {checkPerformance} from './browser_performance.mjs';
 import {checkSchwab} from './browser_schwab.mjs';
 import {checkPortfolio} from './browser_portfolio.mjs';
+import {checkChartCursor} from './browser_chart_cursor.mjs';
+import {checkLedgerFilters} from './browser_ledger_filters.mjs';
 const password=randomBytes(24).toString('hex');
 const dataFile=`.local-data/browser-test-${randomBytes(8).toString('hex')}.json`;
 const base='http://localhost:4174';
@@ -135,6 +137,7 @@ try{
  assert.match(await page.locator('.account-summary').innerText(),gap);
  await curve.press('Home');assert.match(await curve.getAttribute('aria-valuetext'),/2026-01-05.*900/);
  await curve.press('End');assert.match(await curve.getAttribute('aria-valuetext'),/549/);
+ await checkChartCursor(curve);
  await page.getByRole('button',{name:'1月',exact:true}).click();
  await page.getByRole('heading',{name:'近 30 天收益'}).waitFor();
  assert.match(await page.locator('.account-summary').innerText(),/缺少区间期初估值/);
@@ -153,6 +156,7 @@ try{
  await section('成交','当前持仓');
  await page.screenshot({path:'.local-data/test-evidence/ui/positions390.png'});
  await page.getByRole('button',{name:'查看 TQQQ 个股详情'}).click();
+ assert.equal(await page.locator('#toast').textContent(),'');
  const securityPlot=page.getByRole('slider',{name:'TQQQ 股价与持仓走势'});
  await securityPlot.press('Home');
  assert.match(await securityPlot.getAttribute('aria-valuetext'),/2026-01-05.*70\.00.*55\.00.*60 股/);
@@ -211,8 +215,9 @@ try{
  await section('设置','账户偏好');
  await custom.getByRole('button',{name:'恢复默认'}).click();
  await page.locator('[data-action="nav-holdings"]').click();
- await page.getByText(/组合筛选 ·/).click();
+ await page.getByRole('combobox',{name:'已实现盈亏',exact:true}).waitFor();
  assert.equal(await page.getByRole('combobox',{name:'已实现盈亏',exact:true}).inputValue(),'profit');
+ await checkLedgerFilters(page);
  await page.getByRole('button',{name:'清除筛选'}).click();
  await page.setViewportSize({width:390,height:844});
  await page.locator('[data-action="nav-decision"]').click();

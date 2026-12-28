@@ -60,7 +60,24 @@ export async function checkSchwab(page, base) {
   await page.locator('.broker-status').getByText(/已对账/).waitFor();
   await page.evaluate(()=>window.scrollTo(0,0));
   await page.setViewportSize({ width:320, height:844 });
+  const status=page.getByRole('region',{name:'账户状态'});
+  assert.equal(await status.count(),1);
+  const syncDetails=status.locator('#sync-details');
+  const showSync=status.getByRole('button',{name:'嘉信已对账'});
+  await status.getByText(/请在电脑上重新授权/).waitFor();
+  assert.equal(await syncDetails.isVisible(),false);
+  assert.ok(await page.evaluate(()=>{
+    const bottom=selector=>document.querySelector(selector).getBoundingClientRect().bottom;
+    const top=selector=>document.querySelector(selector).getBoundingClientRect().top;
+    return bottom('.broker-health')-top('.broker-health')<=44 &&
+      bottom('.account-summary .range-picker')<Math.min(top('.balance-detail'),top('.bottom-nav'));
+  }));
   await page.screenshot({path:'.local-data/test-evidence/ui/home320.png'});
+  await showSync.click();
+  await syncDetails.getByText(/账户快照/).waitFor();
+  await syncDetails.getByText(/订单推送已连接|订单定时同步/).waitFor();
+  await showSync.click();
+  assert.equal(await syncDetails.isVisible(),false);
   await page.setViewportSize({width:390,height:844});
   const sync = page.locator('[data-action="sync-broker"]');
   await page.route(base+'/api/portfolio/intraday',route=>route.fulfill({json:{
